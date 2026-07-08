@@ -10,6 +10,7 @@ export default defineConfig({
 	},
 	resolve: {
 		alias: {
+			"@foxscreen/cutti-core/timeline": path.resolve(__dirname, "../cutti-core/src/timeline/index.ts"),
 			"@foxscreen/cutti-core": path.resolve(__dirname, "../cutti-core/src/index.ts"),
 			"@": path.resolve(__dirname, "src"),
 		},

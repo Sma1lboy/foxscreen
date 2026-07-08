@@ -1,0 +1,12 @@
+/**
+ * The clip-based multi-track timeline model — pure, render-agnostic, node +
+ * browser safe. Moved here from the desktop package so the headless CLI (the
+ * editing agent's API surface) and the editor drive the SAME clip/track/
+ * transition logic. Exported as the `@foxscreen/cutti-core/timeline` subpath
+ * (not the root index — `TrackKind`/`makeTrack` would collide with the
+ * segment-engine model).
+ */
+export * from "./clipModel";
+export * from "./ops";
+export * from "./trackModel";
+export * from "./transitionModel";

@@ -4,6 +4,7 @@ import {
 	clipAtTime,
 	clipBlendMode,
 	clipColor,
+	clipColorMatrix,
 	clipCompositeOperation,
 	clipDuration,
 	clipEndSec,
@@ -453,6 +454,69 @@ describe("buildClipCanvasFilter", () => {
 	it("warm temperature emits sepia, cool emits hue-rotate", () => {
 		expect(buildClipCanvasFilter(clipColor(clip({ temperature: 50 })))).toBe("sepia(0.500)");
 		expect(buildClipCanvasFilter(clipColor(clip({ temperature: -50 })))).toBe("hue-rotate(-30deg)");
+	});
+});
+
+describe("clipColorMatrix", () => {
+	const apply = (m: number[], rgb: [number, number, number]) => [
+		m[0] * rgb[0] + m[1] * rgb[1] + m[2] * rgb[2] + m[4],
+		m[5] * rgb[0] + m[6] * rgb[1] + m[7] * rgb[2] + m[9],
+		m[10] * rgb[0] + m[11] * rgb[1] + m[12] * rgb[2] + m[14],
+	];
+
+	it("returns null for an untouched grade (parity with 'none')", () => {
+		expect(clipColorMatrix(clipColor(clip()))).toBeNull();
+	});
+
+	it("exposure scales RGB like CSS brightness", () => {
+		const m = clipColorMatrix(clipColor(clip({ exposure: 100 })));
+		expect(m).not.toBeNull();
+		expect(apply(m as number[], [0.25, 0.5, 0.1])).toEqual([0.5, 1, 0.2]);
+	});
+
+	it("contrast pivots around 0.5 like CSS contrast", () => {
+		const m = clipColorMatrix(clipColor(clip({ contrast: 100 }))) as number[];
+		// contrast(2): 0.5 stays put, 0.25 → 0, 0.75 → 1
+		const [r, g, b] = apply(m, [0.5, 0.25, 0.75]);
+		expect(r).toBeCloseTo(0.5, 6);
+		expect(g).toBeCloseTo(0, 6);
+		expect(b).toBeCloseTo(1, 6);
+	});
+
+	it("saturation −100 collapses to the luminance grey (CSS saturate(0))", () => {
+		const m = clipColorMatrix(clipColor(clip({ saturation: -100 }))) as number[];
+		const [r, g, b] = apply(m, [1, 0, 0]);
+		expect(r).toBeCloseTo(0.213, 6);
+		expect(g).toBeCloseTo(0.213, 6);
+		expect(b).toBeCloseTo(0.213, 6);
+	});
+
+	it("warm temperature is a partial sepia; full warm maps white to sepia white", () => {
+		const m = clipColorMatrix(clipColor(clip({ temperature: 100 }))) as number[];
+		const [r, g, b] = apply(m, [1, 1, 1]);
+		expect(r).toBeCloseTo(0.393 + 0.769 + 0.189, 6);
+		expect(g).toBeCloseTo(0.349 + 0.686 + 0.168, 6);
+		expect(b).toBeCloseTo(0.272 + 0.534 + 0.131, 6);
+	});
+
+	it("cool temperature leaves grey untouched (hue rotation preserves luma axis)", () => {
+		const m = clipColorMatrix(clipColor(clip({ temperature: -100 }))) as number[];
+		const [r, g, b] = apply(m, [0.5, 0.5, 0.5]);
+		expect(r).toBeCloseTo(0.5, 6);
+		expect(g).toBeCloseTo(0.5, 6);
+		expect(b).toBeCloseTo(0.5, 6);
+	});
+
+	it("composes in the buildClipCanvasFilter order (brightness before contrast)", () => {
+		// brightness(2) then contrast(2): 0.3 → 0.6 → 0.7. Reversed it'd be 0.3→0.1→0.2.
+		const m = clipColorMatrix(clipColor(clip({ exposure: 100, contrast: 100 }))) as number[];
+		const [r] = apply(m, [0.3, 0.3, 0.3]);
+		expect(r).toBeCloseTo(0.7, 6);
+	});
+
+	it("keeps alpha untouched", () => {
+		const m = clipColorMatrix(clipColor(clip({ exposure: 40 }))) as number[];
+		expect(m.slice(15)).toEqual([0, 0, 0, 1, 0]);
 	});
 });
 
