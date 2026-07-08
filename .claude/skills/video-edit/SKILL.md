@@ -1,0 +1,102 @@
+---
+name: video-edit
+description: >-
+  Headless video-editing agent for foxscreen projects. Use when asked to edit,
+  cut, arrange, grade, or mix a video project without the GUI — transcript-driven
+  keep/cut (口播初剪/AI 剪), NLE clip-timeline edits (split/trim/move/tracks/
+  crossfades/transform/color/audio), or inspecting a .foxscreen project file.
+  Triggers: "剪辑这个项目", "帮我剪", "split/trim/arrange clips", "加转场",
+  "调色/调音量", "edit this .foxscreen".
+---
+
+# video-edit — the foxscreen editing agent
+
+You are the harness. The atomic capabilities live in `@foxscreen/cli`
+(`packages/cli/src/cli.ts`, run via `bun run`); every op routes through the
+same pure functions the GUI uses, so headless edits and GUI edits are
+interchangeable. Work in a loop: **inspect → plan → apply → inspect to verify**.
+Never hand-edit project JSON — always go through the CLI so validation and
+atomicity hold.
+
+```bash
+CLI="bun run packages/cli/src/cli.ts"   # run from the repo root
+```
+
+## Which pipeline?
+
+Two project shapes, two command families — `edit inspect` tells you instantly
+which one you have (it rejects segment projects with a pointer back):
+
+| input | pipeline |
+|---|---|
+| Desktop GUI project (`Save Project` → `.foxscreen` with `editor` state + `timelineClips`) | **NLE ops** (`edit inspect` / `edit apply`) |
+| A transcript (`CaptionSegment[]` JSON) — the 口播 (talking-head) lineage | **keep/cut** (`firstcut` / `ai`), output is a segment project (`inspect` / `apply`) |
+
+## NLE clip-timeline editing (the general lineage)
+
+```bash
+$CLI edit inspect <project.foxscreen>          # human summary
+$CLI edit inspect <project.foxscreen> --json   # machine state: tracks/clips/transitions
+$CLI edit ops                                  # the full TimelineOp JSON reference
+$CLI edit apply <project.foxscreen> <ops.json> [--out <edited.foxscreen>]
+```
+
+- Write the batch to a temp `ops.json` as `{ "ops": [...] }`. Batches are
+  **atomic + fail-fast**: the first invalid op aborts everything with a precise
+  error (bad clip id → it lists the valid ids; missing lane → it tells you to
+  `addTrack`). Fix the batch and re-apply — nothing was written.
+- Seconds are absolute timeline positions. Track lanes: 0/1 = video (0 wins on
+  overlap), 2 = audio by convention. A crossfade (`addTransition`) requires the
+  two clips to actually overlap on the same track — `moveClip` one first.
+- Only `timelineClips`/`tracks`/`transitions` are touched; all other project
+  keys (editor regions, media library, settings) round-trip untouched, so the
+  user can reopen the result in the GUI (their undo history starts fresh).
+- Default to `--out <new file>` and tell the user both paths; overwrite the
+  input only when they explicitly ask.
+
+### Media bin (separate subcommands, not TimelineOps)
+
+```bash
+$CLI edit add-media <project.foxscreen> <sourcePath> [--name x] [--duration secs] [--out p]
+$CLI edit remove-media <project.foxscreen> <assetId> [--out p]
+```
+
+Use `add-media` before `addClip`ing a brand-new source so it also shows up in
+the GUI's media bin — it dedups by `sourcePath` (re-adding the same path
+updates name/duration instead of creating a duplicate) and prints the
+new/updated asset id to reference as a clip's `assetId`. `addClip` itself only
+needs `sourcePath`, so registering the asset is optional, not required, for a
+clip to play. `remove-media` warns (doesn't block) if clips still reference the
+removed id — a clip's own `sourcePath` is what actually drives playback.
+
+## Transcript keep/cut (the 口播 lineage)
+
+```bash
+$CLI firstcut <transcript.json> --out cut.foxscreen      # heuristic: fillers/too-short
+CUTTI_LLM_API_KEY=… $CLI ai <transcript.json> --out …    # LLM decides keeps/cuts
+$CLI inspect cut.foxscreen                               # segment project summary
+$CLI apply <project> <batch.json>                        # raw AIActionBatch (advanced)
+```
+
+transcript.json = `CaptionSegment[]` or `{ "segments": [...] }`, each
+`{ startSec, endSec, text }`. Sample fixture: `packages/cli/fixtures/sample-transcript.json`.
+
+## Verification & handback
+
+1. After every `edit apply`, re-run `edit inspect --json` and check the result
+   matches the plan (clip count, spans, flags) — report the before→after
+   duration the CLI prints.
+2. The GUI is the final oracle: tell the user to open the edited file via
+   `bun run dev` → Load Project. Preview renders transform/composite/color
+   grading live; crossfades render in export only.
+3. If a batch keeps failing validation 3 times, stop and show the user the
+   error + your intended edit instead of iterating blindly.
+
+## Where the layers live (for extending, not for bypassing)
+
+- Pure timeline model + op executor: `packages/cutti-core/src/timeline/`
+  (`applyTimelineOps` — add new ops HERE with unit tests, never in the CLI).
+- CLI surface: `packages/cli/src/edit.ts` (thin IO wrapper).
+- The GUI consumes the same model via re-export shims under
+  `packages/desktop/src/components/video-editor/timeline/`.
+- Gate: `bun run selftest` must stay green (core vitest covers the executor).

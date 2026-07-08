@@ -39,7 +39,8 @@ xcuserdata/
 *.sw?
 release/**
 *.kiro/
-.claude/
+.claude/*
+!.claude/skills/
 # npx electron-builder --mac --win
 
 # Playwright
