@@ -4,11 +4,17 @@
  * to exercise the cutti engine without the GUI. Thin wrapper over
  * `@foxscreen/cutti-core` (the same engine the desktop renderer runs) + node IO.
  *
+ *   cutti transcribe <media> [--out t.json] [--model id]   video/audio → transcript (ffmpeg+Whisper)
  *   cutti init     <project.json>                          fresh empty project
  *   cutti inspect  <project.json>                          dump tracks / segments / duration
  *   cutti apply    <project.json> <batch.json> [--out p]   run an AIActionBatch
  *   cutti firstcut <transcript.json> [--out p] [--src id]  transcript → heuristic keep/cut
  *   cutti ai       <transcript.json> [--out p] [--src id]  transcript → LLM keep/cut (env config)
+ *
+ * `firstcut`/`ai` with `--timeline <video path>` write the cut as a DESKTOP
+ * editor project (clip timeline) instead of a segment project — the bridge
+ * into the `edit` family below. transcribe → firstcut --timeline → edit is
+ * the full video-in → timeline-out headless chain.
  *
  * NLE clip-timeline editing on DESKTOP editor projects (GUI "Save Project" files):
  *   cutti edit inspect      <project.foxscreen> [--json]      media / tracks / clips / transitions
@@ -43,13 +49,16 @@ import {
 	runFirstCutAI,
 	serializeProject,
 } from "@foxscreen/cutti-core";
+import { clipsTotalDuration, timelineFromFlat } from "@foxscreen/cutti-core/timeline";
 import {
 	cmdEditAddMedia,
 	cmdEditApply,
 	cmdEditInspect,
 	cmdEditRemoveMedia,
 	EDIT_OPS_HELP,
+	writeFreshEditorProject,
 } from "./edit";
+import { cmdTranscribe } from "./transcribe";
 
 const fmt = (n: number): string => n.toFixed(3);
 
@@ -159,25 +168,69 @@ async function cmdApply(projectPath: string, batchPath: string, outPath: string)
 	console.log(`saved: ${outPath}`);
 }
 
-async function cmdFirstCut(transcriptPath: string, outPath: string, src: string): Promise<void> {
-	const captions = parseCaptions(await readFile(transcriptPath, "utf8"), transcriptPath);
-	await writeFirstCut(runFirstCut(captions, src), outPath, captions, "heuristic keep/cut");
+/**
+ * `--timeline <video>` output path: bake the keep/cut into a FRESH desktop
+ * editor project (clips on a clip timeline) instead of a segment project, so
+ * the GUI and `cutti edit` can keep refining the cut.
+ */
+async function writeFirstCutTimeline(
+	core: FirstCutCoreResult,
+	outPath: string,
+	videoPath: string,
+	label: string,
+): Promise<void> {
+	const assetId = randomUUID();
+	const { clips, tracks, warnings } = timelineFromFlat(core.flat, {
+		sourcePath: videoPath,
+		assetId,
+		makeId: () => randomUUID(),
+	});
+	await writeFreshEditorProject(outPath, { sourcePath: videoPath, assetId }, { clips, tracks });
+	console.log(
+		`${label}: ${core.total} phrases → cut ${core.applied}, kept ${core.total - core.applied}`,
+	);
+	for (const w of warnings) console.log(`  ⚠ ${w}`);
+	console.log(`timeline: ${clips.length} clips, ${fmt(clipsTotalDuration(clips))}s`);
+	console.log(`saved: ${outPath} (desktop editor project — GUI Load Project / cutti edit)`);
 }
 
-async function cmdAi(transcriptPath: string, outPath: string, src: string): Promise<void> {
+async function cmdFirstCut(
+	transcriptPath: string,
+	outPath: string,
+	src: string,
+	timelineVideo: string | undefined,
+): Promise<void> {
+	const captions = parseCaptions(await readFile(transcriptPath, "utf8"), transcriptPath);
+	const core = runFirstCut(captions, src);
+	if (timelineVideo) {
+		return writeFirstCutTimeline(core, outPath, timelineVideo, "heuristic keep/cut");
+	}
+	await writeFirstCut(core, outPath, captions, "heuristic keep/cut");
+}
+
+async function cmdAi(
+	transcriptPath: string,
+	outPath: string,
+	src: string,
+	timelineVideo: string | undefined,
+): Promise<void> {
 	const captions = parseCaptions(await readFile(transcriptPath, "utf8"), transcriptPath);
 	const core = await runFirstCutAI(captions, src, llmConfigFromEnv());
+	if (timelineVideo) {
+		return writeFirstCutTimeline(core, outPath, timelineVideo, "LLM keep/cut");
+	}
 	await writeFirstCut(core, outPath, captions, "LLM keep/cut");
 }
 
 function usage(): void {
 	console.log(`foxscreen cutti CLI
 Usage:
+  cutti transcribe <video-or-audio> [--out <transcript.json>] [--model <hf-id>]
   cutti init     <project.json>
   cutti inspect  <project.json>
   cutti apply    <project.json> <batch.json> [--out <project.json>]
-  cutti firstcut <transcript.json> [--out <project.json>] [--src <sourceVideoID>]
-  cutti ai       <transcript.json> [--out <project.json>] [--src <sourceVideoID>]
+  cutti firstcut <transcript.json> [--out <p>] [--src <sourceVideoID>] [--timeline <video path>]
+  cutti ai       <transcript.json> [--out <p>] [--src <sourceVideoID>] [--timeline <video path>]
 
   cutti edit inspect      <project.foxscreen> [--json]
   cutti edit apply        <project.foxscreen> <ops.json> [--out <project.foxscreen>]
@@ -186,7 +239,10 @@ Usage:
   cutti edit remove-media <project.foxscreen> <assetId> [--out <project.foxscreen>]
 
 transcript.json: CaptionSegment[] or { segments: [...] }, each { startSec, endSec, text }.
+\`transcribe\` needs ffmpeg on PATH; first run downloads Whisper weights, then offline.
 \`ai\` reads CUTTI_LLM_API_KEY (or OPENAI_API_KEY), CUTTI_LLM_BASE_URL, CUTTI_LLM_MODEL from env.
+\`--timeline <video>\` writes the keep/cut as a DESKTOP editor project (clips) instead of segments,
+so \`cutti transcribe v.mp4 | firstcut --timeline v.mp4 | edit …\` is the full headless chain.
 \`edit *\` works on desktop editor projects (GUI Save Project); \`edit ops\` prints the op schema.`);
 }
 
@@ -222,6 +278,7 @@ async function main(): Promise<void> {
 				rest[0],
 				flag(rest, "--out", "project.foxscreen"),
 				flag(rest, "--src", "cli-src"),
+				flagOpt(rest, "--timeline"),
 			);
 		case "ai":
 			if (!rest[0]) return usage();
@@ -229,7 +286,14 @@ async function main(): Promise<void> {
 				rest[0],
 				flag(rest, "--out", "project.foxscreen"),
 				flag(rest, "--src", "cli-src"),
+				flagOpt(rest, "--timeline"),
 			);
+		case "transcribe":
+			if (!rest[0]) return usage();
+			return cmdTranscribe(rest[0], {
+				outPath: flag(rest, "--out", "transcript.json"),
+				model: flag(rest, "--model", "Xenova/whisper-tiny"),
+			});
 		case "edit": {
 			const sub = rest[0];
 			const args = rest.slice(1);

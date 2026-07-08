@@ -109,4 +109,31 @@ assert(
 	"the error must name the failing op and hint valid ids",
 );
 
-console.log("cli edit smoke: inspect/apply/add-media/remove-media/atomicity all OK");
+// firstcut --timeline: the keep/cut → clip-timeline bridge must write a valid
+// editor project (contiguous clips from t=0, source windows preserved).
+const tlProject = join(dir, "firstcut-timeline.foxscreen");
+run(
+	"firstcut",
+	"packages/cli/fixtures/sample-transcript.json",
+	"--timeline",
+	"/tmp/smoke-source.mp4",
+	"--out",
+	tlProject,
+);
+const tl = JSON.parse(readFileSync(tlProject, "utf8"));
+assert(tl.timelineClips.length > 0, "firstcut --timeline must produce clips");
+assert(tl.mediaLibrary.length === 1, "firstcut --timeline must register the source asset");
+assert(
+	tl.timelineClips.every((c) => c.sourcePath === "/tmp/smoke-source.mp4"),
+	"clips must reference the --timeline source path",
+);
+let cursor = 0;
+for (const c of tl.timelineClips) {
+	assert(Math.abs(c.startSec - cursor) < 1e-9, "clips must be laid back-to-back from t=0");
+	cursor += c.outSec - c.inSec;
+}
+run("edit", "inspect", tlProject); // and it must parse as an editor project
+
+console.log(
+	"cli edit smoke: inspect/apply/add-media/remove-media/atomicity/firstcut-timeline all OK",
+);

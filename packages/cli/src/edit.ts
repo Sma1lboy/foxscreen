@@ -69,6 +69,38 @@ function baseName(path: string): string {
 	return parts[parts.length - 1] || path;
 }
 
+/**
+ * Write a FRESH desktop editor project holding just the given timeline —
+ * the `firstcut/ai --timeline` output path. Mirrors the GUI's Save Project
+ * shape (version 2 + empty editor regions) so it opens via Load Project.
+ */
+export async function writeFreshEditorProject(
+	outPath: string,
+	source: { sourcePath: string; assetId: string },
+	timeline: { clips: TimelineClip[]; tracks: TimelineTrack[] },
+): Promise<void> {
+	const size = await stat(source.sourcePath).then(
+		(s) => s.size,
+		() => undefined,
+	);
+	const asset: MediaAssetEntry = {
+		id: source.assetId,
+		name: baseName(source.sourcePath),
+		path: source.sourcePath,
+		type: classifyAsset(source.sourcePath),
+	};
+	if (size !== undefined) asset.size = size;
+	const project: EditorProjectFile = {
+		version: 2,
+		editor: { zoomRegions: [], trimRegions: [] },
+		mediaLibrary: [asset],
+		timelineClips: timeline.clips,
+		tracks: timeline.tracks,
+		transitions: [],
+	};
+	await writeFile(outPath, JSON.stringify(project, null, 2), "utf8");
+}
+
 async function loadEditorProject(path: string): Promise<EditorProjectFile> {
 	const data = JSON.parse(await readFile(path, "utf8")) as EditorProjectFile;
 	if (!data || typeof data !== "object") throw new Error(`${path}: not a JSON object`);
