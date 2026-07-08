@@ -1,0 +1,472 @@
+/**
+ * Atomic timeline operations — the editing agent's write API.
+ *
+ * Mirrors the segment engine's `AIActionExecutor` pattern for the clip
+ * timeline: a batch of declarative {@link TimelineOp}s is validated and applied
+ * to an immutable {@link TimelineState} via the SAME pure functions the editor
+ * UI uses (splitClipAt / rippleDeleteClip / addTrack / …), so an agent editing
+ * headless and a human dragging clips produce identical results.
+ *
+ * Batch semantics are ATOMIC + FAIL-FAST: the first invalid op throws
+ * {@link TimelineOpError} (naming the op index, the reason, and the valid ids
+ * when relevant) and the input state is returned unchanged to the caller —
+ * an agent gets one precise error to fix instead of a half-applied batch.
+ *
+ * Locked lanes are respected exactly like the editor: any op that edits a clip
+ * on a locked track is rejected.
+ */
+import {
+	CLIP_BLEND_MODES,
+	type ClipBlendMode,
+	clipDuration,
+	clipEndSec,
+	duplicateClip,
+	genClipId,
+	MIN_CLIP_LENGTH,
+	rippleDeleteClip,
+	splitClipAt,
+	type TimelineClip,
+	trackEndSec,
+} from "./clipModel";
+import {
+	addTrack,
+	defaultTracksForClips,
+	isTrackLocked,
+	reindexClipsForRemovedTrack,
+	removeTrack,
+	type TimelineTrack,
+	trackAtIndex,
+} from "./trackModel";
+import { clipsOverlap, genTransitionId, type Transition } from "./transitionModel";
+
+/** The full editable timeline: clips + lanes + crossfades. */
+export interface TimelineState {
+	clips: TimelineClip[];
+	tracks: TimelineTrack[];
+	transitions: Transition[];
+}
+
+/** Clip fields an agent may patch via `setClip` (audio + v2 visual + label). */
+export interface ClipPatch {
+	name?: string;
+	volume?: number;
+	muted?: boolean;
+	fadeInSec?: number;
+	fadeOutSec?: number;
+	posX?: number;
+	posY?: number;
+	scale?: number;
+	rotationDeg?: number;
+	opacity?: number;
+	blendMode?: ClipBlendMode;
+	exposure?: number;
+	contrast?: number;
+	saturation?: number;
+	temperature?: number;
+}
+
+const CLIP_PATCH_NUMERIC_KEYS = [
+	"volume",
+	"fadeInSec",
+	"fadeOutSec",
+	"posX",
+	"posY",
+	"scale",
+	"rotationDeg",
+	"opacity",
+	"exposure",
+	"contrast",
+	"saturation",
+	"temperature",
+] as const;
+
+/** Everything needed to place a new clip; `startSec` defaults to the lane's end. */
+export interface NewClipSpec {
+	sourcePath: string;
+	trackIndex: number;
+	inSec: number;
+	outSec: number;
+	startSec?: number;
+	assetId?: string;
+	name?: string;
+	id?: string;
+}
+
+/** One declarative timeline edit. */
+export type TimelineOp =
+	| { op: "addClip"; clip: NewClipSpec }
+	| { op: "splitClip"; clipId: string; atSec: number }
+	| { op: "trimClip"; clipId: string; edge: "start" | "end"; toSec: number }
+	| { op: "moveClip"; clipId: string; startSec?: number; trackIndex?: number }
+	| { op: "deleteClip"; clipId: string }
+	| { op: "rippleDeleteClip"; clipId: string }
+	| { op: "duplicateClip"; clipId: string }
+	| { op: "setClip"; clipId: string; patch: ClipPatch }
+	| { op: "addTrack" }
+	| { op: "removeTrack"; trackIndex: number }
+	| { op: "setTrack"; trackIndex: number; muted?: boolean; locked?: boolean; solo?: boolean }
+	| { op: "addTransition"; fromClipId: string; toClipId: string; id?: string }
+	| { op: "removeTransition"; id: string };
+
+/** Validation failure for one op in a batch; the batch is not applied. */
+export class TimelineOpError extends Error {
+	/** Index of the failing op within the submitted batch. */
+	readonly opIndex: number;
+	constructor(opIndex: number, message: string) {
+		super(`op[${opIndex}]: ${message}`);
+		this.name = "TimelineOpError";
+		this.opIndex = opIndex;
+	}
+}
+
+/** Result of a successfully applied batch. */
+export interface TimelineOpsResult {
+	state: TimelineState;
+	/** One human-readable line per applied op (agent-facing change log). */
+	applied: string[];
+}
+
+function findClip(state: TimelineState, opIndex: number, clipId: string): TimelineClip {
+	const clip = state.clips.find((c) => c.id === clipId);
+	if (!clip) {
+		const ids = state.clips.map((c) => c.id).join(", ") || "(timeline is empty)";
+		throw new TimelineOpError(opIndex, `no clip "${clipId}" — existing clip ids: ${ids}`);
+	}
+	return clip;
+}
+
+function assertUnlocked(state: TimelineState, opIndex: number, clip: TimelineClip): void {
+	if (isTrackLocked(state.tracks, clip.trackIndex)) {
+		throw new TimelineOpError(
+			opIndex,
+			`clip "${clip.id}" is on locked track ${clip.trackIndex} — unlock it first (setTrack)`,
+		);
+	}
+}
+
+function assertFinite(opIndex: number, label: string, value: number): void {
+	if (!Number.isFinite(value)) {
+		throw new TimelineOpError(opIndex, `${label} must be a finite number, got ${value}`);
+	}
+}
+
+function replaceClip(clips: TimelineClip[], next: TimelineClip): TimelineClip[] {
+	return clips.map((c) => (c.id === next.id ? next : c));
+}
+
+/** basename without directories, for a default clip display name. */
+function baseName(path: string): string {
+	const parts = path.split("/");
+	return parts[parts.length - 1] || path;
+}
+
+function applyOne(
+	state: TimelineState,
+	op: TimelineOp,
+	i: number,
+	makeId: () => string,
+): { state: TimelineState; note: string } {
+	switch (op.op) {
+		case "addClip": {
+			const spec = op.clip;
+			if (!spec || typeof spec.sourcePath !== "string" || spec.sourcePath.length === 0) {
+				throw new TimelineOpError(i, "addClip requires clip.sourcePath");
+			}
+			assertFinite(i, "inSec", spec.inSec);
+			assertFinite(i, "outSec", spec.outSec);
+			if (spec.outSec - spec.inSec < MIN_CLIP_LENGTH) {
+				throw new TimelineOpError(
+					i,
+					`source window [${spec.inSec}, ${spec.outSec}] is shorter than MIN_CLIP_LENGTH (${MIN_CLIP_LENGTH}s)`,
+				);
+			}
+			if (spec.inSec < 0) throw new TimelineOpError(i, `inSec must be >= 0, got ${spec.inSec}`);
+			if (!trackAtIndex(state.tracks, spec.trackIndex)) {
+				throw new TimelineOpError(
+					i,
+					`no track ${spec.trackIndex} — existing lanes 0..${state.tracks.length - 1} (use addTrack to append one)`,
+				);
+			}
+			if (isTrackLocked(state.tracks, spec.trackIndex)) {
+				throw new TimelineOpError(i, `track ${spec.trackIndex} is locked`);
+			}
+			const startSec = spec.startSec ?? trackEndSec(state.clips, spec.trackIndex);
+			assertFinite(i, "startSec", startSec);
+			if (startSec < 0) throw new TimelineOpError(i, `startSec must be >= 0, got ${startSec}`);
+			const clip: TimelineClip = {
+				id: spec.id ?? makeId(),
+				assetId: spec.assetId ?? spec.sourcePath,
+				name: spec.name ?? baseName(spec.sourcePath),
+				sourcePath: spec.sourcePath,
+				trackIndex: spec.trackIndex,
+				startSec,
+				inSec: spec.inSec,
+				outSec: spec.outSec,
+			};
+			return {
+				state: { ...state, clips: [...state.clips, clip] },
+				note: `addClip ${clip.id} (${clip.name}) on track ${clip.trackIndex} at ${startSec}s`,
+			};
+		}
+		case "splitClip": {
+			const clip = findClip(state, i, op.clipId);
+			assertUnlocked(state, i, clip);
+			assertFinite(i, "atSec", op.atSec);
+			const halves = splitClipAt(clip, op.atSec, makeId);
+			if (!halves) {
+				throw new TimelineOpError(
+					i,
+					`cannot split "${clip.id}" at ${op.atSec}s — the cut must fall inside [${clip.startSec}, ${clipEndSec(clip)}] leaving both halves >= ${MIN_CLIP_LENGTH}s`,
+				);
+			}
+			const [left, right] = halves;
+			const clips = state.clips.flatMap((c) => (c.id === clip.id ? [left, right] : [c]));
+			return {
+				state: { ...state, clips },
+				note: `splitClip ${clip.id} at ${op.atSec}s → ${right.id}`,
+			};
+		}
+		case "trimClip": {
+			const clip = findClip(state, i, op.clipId);
+			assertUnlocked(state, i, clip);
+			assertFinite(i, "toSec", op.toSec);
+			let next: TimelineClip;
+			if (op.edge === "start") {
+				// Move the left edge: startSec and inSec shift together (handle trim).
+				const delta = op.toSec - clip.startSec;
+				const inSec = clip.inSec + delta;
+				if (inSec < 0) {
+					throw new TimelineOpError(
+						i,
+						`trim start to ${op.toSec}s would need source before 0 (inSec ${inSec})`,
+					);
+				}
+				if (clip.outSec - inSec < MIN_CLIP_LENGTH) {
+					throw new TimelineOpError(
+						i,
+						`trim start to ${op.toSec}s leaves clip < ${MIN_CLIP_LENGTH}s`,
+					);
+				}
+				if (op.toSec < 0) throw new TimelineOpError(i, `left edge must be >= 0, got ${op.toSec}`);
+				next = { ...clip, startSec: op.toSec, inSec };
+			} else if (op.edge === "end") {
+				const outSec = clip.inSec + (op.toSec - clip.startSec);
+				if (outSec - clip.inSec < MIN_CLIP_LENGTH) {
+					throw new TimelineOpError(
+						i,
+						`trim end to ${op.toSec}s leaves clip < ${MIN_CLIP_LENGTH}s`,
+					);
+				}
+				next = { ...clip, outSec };
+			} else {
+				throw new TimelineOpError(i, `trimClip edge must be "start" or "end"`);
+			}
+			return {
+				state: { ...state, clips: replaceClip(state.clips, next) },
+				note: `trimClip ${clip.id} ${op.edge} → ${op.toSec}s`,
+			};
+		}
+		case "moveClip": {
+			const clip = findClip(state, i, op.clipId);
+			assertUnlocked(state, i, clip);
+			let next = clip;
+			if (op.startSec !== undefined) {
+				assertFinite(i, "startSec", op.startSec);
+				if (op.startSec < 0)
+					throw new TimelineOpError(i, `startSec must be >= 0, got ${op.startSec}`);
+				next = { ...next, startSec: op.startSec };
+			}
+			if (op.trackIndex !== undefined) {
+				if (!trackAtIndex(state.tracks, op.trackIndex)) {
+					throw new TimelineOpError(i, `no track ${op.trackIndex} (use addTrack first)`);
+				}
+				if (isTrackLocked(state.tracks, op.trackIndex)) {
+					throw new TimelineOpError(i, `target track ${op.trackIndex} is locked`);
+				}
+				next = { ...next, trackIndex: op.trackIndex };
+			}
+			return {
+				state: { ...state, clips: replaceClip(state.clips, next) },
+				note: `moveClip ${clip.id} → track ${next.trackIndex} @ ${next.startSec}s`,
+			};
+		}
+		case "deleteClip": {
+			const clip = findClip(state, i, op.clipId);
+			assertUnlocked(state, i, clip);
+			return {
+				state: { ...state, clips: state.clips.filter((c) => c.id !== clip.id) },
+				note: `deleteClip ${clip.id}`,
+			};
+		}
+		case "rippleDeleteClip": {
+			const clip = findClip(state, i, op.clipId);
+			assertUnlocked(state, i, clip);
+			return {
+				state: { ...state, clips: rippleDeleteClip(state.clips, clip.id) },
+				note: `rippleDeleteClip ${clip.id} (later clips on track ${clip.trackIndex} shifted left ${clipDuration(clip)}s)`,
+			};
+		}
+		case "duplicateClip": {
+			const clip = findClip(state, i, op.clipId);
+			assertUnlocked(state, i, clip);
+			const copy = duplicateClip(clip, makeId);
+			return {
+				state: { ...state, clips: [...state.clips, copy] },
+				note: `duplicateClip ${clip.id} → ${copy.id} @ ${copy.startSec}s`,
+			};
+		}
+		case "setClip": {
+			const clip = findClip(state, i, op.clipId);
+			assertUnlocked(state, i, clip);
+			const patch = op.patch;
+			if (!patch || typeof patch !== "object") {
+				throw new TimelineOpError(i, "setClip requires a patch object");
+			}
+			for (const key of Object.keys(patch)) {
+				const isKnown =
+					key === "name" ||
+					key === "muted" ||
+					key === "blendMode" ||
+					(CLIP_PATCH_NUMERIC_KEYS as readonly string[]).includes(key);
+				if (!isKnown) {
+					throw new TimelineOpError(
+						i,
+						`setClip does not accept "${key}" — patchable fields: name, muted, blendMode, ${CLIP_PATCH_NUMERIC_KEYS.join(", ")} (use trimClip/moveClip for edges & position)`,
+					);
+				}
+			}
+			for (const key of CLIP_PATCH_NUMERIC_KEYS) {
+				const v = patch[key];
+				if (v !== undefined) assertFinite(i, key, v);
+			}
+			if (
+				patch.blendMode !== undefined &&
+				!(CLIP_BLEND_MODES as readonly string[]).includes(patch.blendMode)
+			) {
+				throw new TimelineOpError(
+					i,
+					`unknown blendMode "${patch.blendMode}" — one of: ${CLIP_BLEND_MODES.join(", ")}`,
+				);
+			}
+			const next = { ...clip, ...patch };
+			return {
+				state: { ...state, clips: replaceClip(state.clips, next) },
+				note: `setClip ${clip.id} { ${Object.keys(patch).join(", ")} }`,
+			};
+		}
+		case "addTrack": {
+			const tracks = addTrack(state.tracks);
+			return { state: { ...state, tracks }, note: `addTrack → track ${tracks.length - 1}` };
+		}
+		case "removeTrack": {
+			if (!trackAtIndex(state.tracks, op.trackIndex)) {
+				throw new TimelineOpError(i, `no track ${op.trackIndex}`);
+			}
+			if (state.tracks.length <= 1) {
+				throw new TimelineOpError(i, "cannot remove the last track");
+			}
+			const removedClipIds = state.clips
+				.filter((c) => c.trackIndex === op.trackIndex)
+				.map((c) => c.id);
+			const clips = reindexClipsForRemovedTrack(state.clips, op.trackIndex);
+			const tracks = removeTrack(state.tracks, op.trackIndex);
+			const transitions = state.transitions.filter(
+				(t) => !removedClipIds.includes(t.fromClipId) && !removedClipIds.includes(t.toClipId),
+			);
+			return {
+				state: { clips, tracks, transitions },
+				note: `removeTrack ${op.trackIndex} (dropped ${removedClipIds.length} clips)`,
+			};
+		}
+		case "setTrack": {
+			const track = trackAtIndex(state.tracks, op.trackIndex);
+			if (!track) throw new TimelineOpError(i, `no track ${op.trackIndex}`);
+			const next = {
+				...track,
+				...(op.muted !== undefined ? { muted: op.muted } : {}),
+				...(op.locked !== undefined ? { locked: op.locked } : {}),
+				...(op.solo !== undefined ? { solo: op.solo } : {}),
+			};
+			return {
+				state: {
+					...state,
+					tracks: state.tracks.map((t) => (t.index === op.trackIndex ? next : t)),
+				},
+				note: `setTrack ${op.trackIndex} muted=${next.muted} locked=${next.locked} solo=${next.solo}`,
+			};
+		}
+		case "addTransition": {
+			const from = findClip(state, i, op.fromClipId);
+			const to = findClip(state, i, op.toClipId);
+			if (!clipsOverlap(from, to)) {
+				throw new TimelineOpError(
+					i,
+					`clips "${from.id}" and "${to.id}" do not overlap on the same track — a crossfade needs an overlap (moveClip one of them first)`,
+				);
+			}
+			const exists = state.transitions.some(
+				(t) =>
+					(t.fromClipId === from.id && t.toClipId === to.id) ||
+					(t.fromClipId === to.id && t.toClipId === from.id),
+			);
+			if (exists) {
+				throw new TimelineOpError(
+					i,
+					`a transition between "${from.id}" and "${to.id}" already exists`,
+				);
+			}
+			const transition: Transition = {
+				id: op.id ?? genTransitionId(),
+				fromClipId: from.id,
+				toClipId: to.id,
+			};
+			return {
+				state: { ...state, transitions: [...state.transitions, transition] },
+				note: `addTransition ${transition.id} (${from.id} ⇢ ${to.id})`,
+			};
+		}
+		case "removeTransition": {
+			const found = state.transitions.find((t) => t.id === op.id);
+			if (!found) {
+				const ids = state.transitions.map((t) => t.id).join(", ") || "(none)";
+				throw new TimelineOpError(i, `no transition "${op.id}" — existing: ${ids}`);
+			}
+			return {
+				state: { ...state, transitions: state.transitions.filter((t) => t.id !== op.id) },
+				note: `removeTransition ${op.id}`,
+			};
+		}
+		default:
+			throw new TimelineOpError(
+				i,
+				`unknown op "${(op as { op?: string }).op}" — see TimelineOp for the supported set`,
+			);
+	}
+}
+
+/**
+ * Apply a batch of {@link TimelineOp}s to a state. Atomic + fail-fast: throws
+ * {@link TimelineOpError} on the first invalid op and never partially applies.
+ * `makeId` is injectable for deterministic tests; defaults to {@link genClipId}.
+ *
+ * When `state.tracks` is empty the lanes are derived from the clips
+ * ({@link defaultTracksForClips}) so a minimal project file still validates.
+ */
+export function applyTimelineOps(
+	state: TimelineState,
+	ops: TimelineOp[],
+	makeId: () => string = genClipId,
+): TimelineOpsResult {
+	let current: TimelineState = {
+		clips: state.clips,
+		tracks: state.tracks.length > 0 ? state.tracks : defaultTracksForClips(state.clips),
+		transitions: state.transitions,
+	};
+	const applied: string[] = [];
+	ops.forEach((op, i) => {
+		const { state: next, note } = applyOne(current, op, i, makeId);
+		current = next;
+		applied.push(note);
+	});
+	return { state: current, applied };
+}

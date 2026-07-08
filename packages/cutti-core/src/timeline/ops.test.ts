@@ -1,0 +1,234 @@
+import { describe, expect, it } from "vitest";
+import { clipEndSec, type TimelineClip } from "./clipModel";
+import { applyTimelineOps, type TimelineOp, TimelineOpError, type TimelineState } from "./ops";
+import { DEFAULT_TRACKS, makeTrack } from "./trackModel";
+
+// Why these tests matter: applyTimelineOps is the editing agent's ONLY write
+// path into a project's clip timeline. Every branch here is a contract the
+// agent (and the CLI) relies on — precise errors on bad input, atomicity, and
+// exact parity with the pure functions the editor UI uses.
+
+let n = 0;
+const makeId = () => `new-${++n}`;
+
+function clip(over: Partial<TimelineClip> = {}): TimelineClip {
+	return {
+		id: "c1",
+		assetId: "a1",
+		name: "x.mp4",
+		sourcePath: "/x.mp4",
+		trackIndex: 0,
+		startSec: 0,
+		inSec: 0,
+		outSec: 5,
+		...over,
+	};
+}
+
+function state(over: Partial<TimelineState> = {}): TimelineState {
+	return { clips: [clip()], tracks: DEFAULT_TRACKS, transitions: [], ...over };
+}
+
+function apply(s: TimelineState, ...ops: TimelineOp[]) {
+	return applyTimelineOps(s, ops, makeId);
+}
+
+describe("applyTimelineOps — clip ops", () => {
+	it("addClip appends at the lane end by default and fills defaults", () => {
+		const { state: next, applied } = apply(state(), {
+			op: "addClip",
+			clip: { sourcePath: "/media/b.mp4", trackIndex: 0, inSec: 1, outSec: 4 },
+		});
+		const added = next.clips[1];
+		expect(added.startSec).toBe(5); // after c1's right edge
+		expect(added.name).toBe("b.mp4");
+		expect(added.assetId).toBe("/media/b.mp4");
+		expect(applied).toHaveLength(1);
+	});
+
+	it("addClip rejects a missing lane with a hint", () => {
+		expect(() =>
+			apply(state(), {
+				op: "addClip",
+				clip: { sourcePath: "/b.mp4", trackIndex: 9, inSec: 0, outSec: 1 },
+			}),
+		).toThrow(/no track 9.*addTrack/);
+	});
+
+	it("splitClip replaces the clip with two contiguous halves", () => {
+		const { state: next } = apply(state(), { op: "splitClip", clipId: "c1", atSec: 2 });
+		expect(next.clips).toHaveLength(2);
+		const [l, r] = next.clips;
+		expect(l.outSec).toBe(2);
+		expect(r.inSec).toBe(2);
+		expect(clipEndSec(l)).toBe(r.startSec);
+	});
+
+	it("trimClip start moves startSec and inSec together", () => {
+		const s = state({ clips: [clip({ startSec: 10, inSec: 2, outSec: 8 })] });
+		const { state: next } = apply(s, { op: "trimClip", clipId: "c1", edge: "start", toSec: 12 });
+		expect(next.clips[0].startSec).toBe(12);
+		expect(next.clips[0].inSec).toBe(4);
+		expect(next.clips[0].outSec).toBe(8);
+	});
+
+	it("trimClip end adjusts outSec from the timeline edge position", () => {
+		const s = state({ clips: [clip({ startSec: 10, inSec: 2, outSec: 8 })] });
+		const { state: next } = apply(s, { op: "trimClip", clipId: "c1", edge: "end", toSec: 13 });
+		expect(next.clips[0].outSec).toBe(5); // 2 + (13 - 10)
+	});
+
+	it("trimClip refuses to trim below MIN_CLIP_LENGTH", () => {
+		expect(() =>
+			apply(state(), { op: "trimClip", clipId: "c1", edge: "end", toSec: 0.01 }),
+		).toThrow(TimelineOpError);
+	});
+
+	it("moveClip changes start and lane, validating the target lane", () => {
+		const { state: next } = apply(state(), {
+			op: "moveClip",
+			clipId: "c1",
+			startSec: 3,
+			trackIndex: 1,
+		});
+		expect(next.clips[0]).toMatchObject({ startSec: 3, trackIndex: 1 });
+		expect(() => apply(state(), { op: "moveClip", clipId: "c1", trackIndex: 7 })).toThrow(
+			/no track 7/,
+		);
+	});
+
+	it("rippleDeleteClip closes the gap on the same track only", () => {
+		const s = state({
+			clips: [
+				clip({ id: "a", startSec: 0, outSec: 2 }),
+				clip({ id: "b", startSec: 2, outSec: 3 }),
+				clip({ id: "other", trackIndex: 1, startSec: 5, outSec: 1 }),
+			],
+		});
+		const { state: next } = apply(s, { op: "rippleDeleteClip", clipId: "a" });
+		expect(next.clips.find((c) => c.id === "b")?.startSec).toBe(0);
+		expect(next.clips.find((c) => c.id === "other")?.startSec).toBe(5);
+	});
+
+	it("setClip patches whitelisted fields and rejects unknown keys", () => {
+		const { state: next } = apply(state(), {
+			op: "setClip",
+			clipId: "c1",
+			patch: { opacity: 0.5, blendMode: "multiply", exposure: 20 },
+		});
+		expect(next.clips[0]).toMatchObject({ opacity: 0.5, blendMode: "multiply", exposure: 20 });
+		expect(() =>
+			apply(state(), { op: "setClip", clipId: "c1", patch: { startSec: 3 } as never }),
+		).toThrow(/does not accept "startSec"/);
+		expect(() =>
+			apply(state(), { op: "setClip", clipId: "c1", patch: { blendMode: "glow" as never } }),
+		).toThrow(/unknown blendMode/);
+	});
+
+	it("unknown clip id fails with the list of valid ids", () => {
+		expect(() => apply(state(), { op: "deleteClip", clipId: "nope" })).toThrow(
+			/existing clip ids: c1/,
+		);
+	});
+
+	it("edits on a locked lane are rejected", () => {
+		const lockedTracks = [{ ...makeTrack(0), locked: true }, makeTrack(1), makeTrack(2)];
+		expect(() =>
+			apply(state({ tracks: lockedTracks }), { op: "deleteClip", clipId: "c1" }),
+		).toThrow(/locked track 0/);
+	});
+});
+
+describe("applyTimelineOps — tracks & transitions", () => {
+	it("addTrack appends a lane; removeTrack drops its clips, reindexes, prunes transitions", () => {
+		const s: TimelineState = {
+			clips: [
+				clip({ id: "a", trackIndex: 0, startSec: 0, outSec: 4 }),
+				clip({ id: "b", trackIndex: 0, startSec: 3, outSec: 4 }), // overlaps a
+				clip({ id: "up", trackIndex: 1, startSec: 0, outSec: 2 }),
+			],
+			tracks: DEFAULT_TRACKS,
+			transitions: [],
+		};
+		const withXfade = apply(s, { op: "addTransition", fromClipId: "a", toClipId: "b" }).state;
+		expect(withXfade.transitions).toHaveLength(1);
+
+		const { state: next } = apply(withXfade, { op: "removeTrack", trackIndex: 0 });
+		expect(next.clips.map((c) => c.id)).toEqual(["up"]);
+		expect(next.clips[0].trackIndex).toBe(0); // shifted down
+		expect(next.transitions).toHaveLength(0); // referenced clips died with the lane
+		expect(next.tracks).toHaveLength(2);
+	});
+
+	it("setTrack sets absolute flags (not toggles)", () => {
+		const { state: next } = apply(state(), {
+			op: "setTrack",
+			trackIndex: 0,
+			muted: true,
+			solo: true,
+		});
+		expect(next.tracks[0]).toMatchObject({ muted: true, solo: true, locked: false });
+	});
+
+	it("addTransition requires a same-track overlap and no duplicate", () => {
+		const s = state({
+			clips: [clip({ id: "a", startSec: 0, outSec: 4 }), clip({ id: "b", startSec: 6, outSec: 4 })],
+		});
+		expect(() => apply(s, { op: "addTransition", fromClipId: "a", toClipId: "b" })).toThrow(
+			/do not overlap/,
+		);
+		const overlapping = state({
+			clips: [clip({ id: "a", startSec: 0, outSec: 4 }), clip({ id: "b", startSec: 3, outSec: 4 })],
+		});
+		const once = apply(overlapping, { op: "addTransition", fromClipId: "a", toClipId: "b" }).state;
+		expect(() => apply(once, { op: "addTransition", fromClipId: "b", toClipId: "a" })).toThrow(
+			/already exists/,
+		);
+	});
+});
+
+describe("applyTimelineOps — batch semantics", () => {
+	it("is atomic: a failing later op leaves the input state usable and unchanged", () => {
+		const s = state();
+		expect(() =>
+			apply(
+				s,
+				{ op: "splitClip", clipId: "c1", atSec: 2 },
+				{ op: "deleteClip", clipId: "ghost" }, // fails
+			),
+		).toThrow(TimelineOpError);
+		// input untouched (pure): still exactly one clip
+		expect(s.clips).toHaveLength(1);
+	});
+
+	it("ops see the effects of earlier ops in the same batch", () => {
+		let k = 0;
+		const { state: next } = applyTimelineOps(
+			state(),
+			[
+				{ op: "duplicateClip", clipId: "c1" },
+				{ op: "moveClip", clipId: "dup-1", startSec: 20 }, // id minted by the previous op
+			],
+			() => `dup-${++k}`,
+		);
+		expect(next.clips).toHaveLength(2);
+		expect(next.clips[1].startSec).toBe(20);
+	});
+
+	it("derives lanes from clips when tracks are absent", () => {
+		const s: TimelineState = { clips: [clip({ trackIndex: 1 })], tracks: [], transitions: [] };
+		const { state: next } = apply(s, { op: "setTrack", trackIndex: 1, muted: true });
+		expect(next.tracks).toHaveLength(2);
+		expect(next.tracks[1].muted).toBe(true);
+	});
+
+	it("names the failing op index in the error", () => {
+		try {
+			apply(state(), { op: "deleteClip", clipId: "c1" }, { op: "deleteClip", clipId: "c1" });
+			expect.unreachable();
+		} catch (e) {
+			expect((e as TimelineOpError).opIndex).toBe(1);
+			expect((e as Error).message).toMatch(/^op\[1\]/);
+		}
+	});
+});
