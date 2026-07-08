@@ -22,10 +22,12 @@ Whisper 端上字幕 + 导出**),迁到 **Tauri**(Rust 壳 + 系统 WebView),在
 │   │     │                     + ops.ts(原子 TimelineOp 执行器)——子路径导出 ./timeline(根 index 会撞名)
 │   │     src/llm.ts            自带 key 的 OpenAI 兼容 keep/cut
 │   │     src/pipeline.ts       转写→keep/cut→编辑后 flat Project(无渲染类型)
+│   │     src/transcribe.ts     纯转写算法 runTranscription(desktop worker 与 CLI 共用)
 │   │     src/captionSegment.ts CaptionSegment 单一真相源
 │   ├── cli/                    @foxscreen/cli —— 剪辑 agent 的软件 API(headless,见下)
-│   │     src/cli.ts            init / inspect / apply / firstcut / ai / edit(inspect|apply|ops|add-media|remove-media)
+│   │     src/cli.ts            transcribe / init / inspect / apply / firstcut / ai / edit(inspect|apply|ops|add-media|remove-media)
 │   │     src/edit.ts           edit 子命令:直接操作 desktop .foxscreen 项目
+│   │     src/transcribe.ts     transcribe 子命令:ffmpeg+Whisper(node)→ transcript.json
 │   │     fixtures/             sample-transcript.json
 │   └── desktop/                @foxscreen/desktop —— Tauri app(openscreen 真身)
 │         src/                  renderer(React/TS)+ src/lib/cutti(desktop 桥,接 core)
@@ -45,6 +47,12 @@ cutti 引擎已抽成共享包,"导入视频 → 转写 → 真 keep/cut → 真
    - `pipeline.ts` = 转写→`runFirstCut`/`runFirstCutAI`→编辑后 flat Project(启发式去口头禅 / LLM 决策器 / 真 `applyActionBatch`)
 2. **packages/cli**(`@foxscreen/cli`):headless harness + **剪辑 agent 的软件 API**。
    `firstcut <transcript.json>` = 转写→真 keep/cut→`project.foxscreen` + 剪除摘要;`inspect` 验证产物。
+   **端到端链(视频进→时间线出,全 headless)**:`transcribe <media>` = ffmpeg 抽 mono16k → 与 desktop
+   captioning worker 同一份 core `runTranscription`(Transformers.js node 后端跑 whisper-tiny,首跑下模型后离线)
+   → transcript.json;`firstcut/ai --timeline <video>` = keep/cut 结果经 core `timeline/fromFlat.ts`
+   (`timelineFromFlat`,有单测)烘成 **desktop editor 项目**(每句留存 = track 0 一个 clip 首尾相接、
+   源窗口保留、视频注册进媒体库;speedRate≠1 等有损处打 warning)——GUI 可直接 Load,`edit` ops 可继续精修。
+   已实测:`say` 合成语音 → transcribe(21 词级 segments)→ firstcut 剪 14 留 7 → edit inspect 验证。
    **`edit inspect/apply/ops`** = NLE 链路:对 **desktop GUI 保存的项目文件** 做原子 TimelineOp 批
    (split/trim/move/删/ripple/复制/setClip 变换·校色·音频/轨道/转场),批 = 原子 + fail-fast(报错带合法 id 列表),
    只碰 `timelineClips/tracks/transitions` 三键,其余(editor regions/mediaLibrary)原样 round-trip,GUI 可直接重开。
@@ -159,6 +167,11 @@ bun run --cwd packages/desktop tauri:build   # 本机平台安装包(mac=.dmg);b
 bun run packages/cli/src/cli.ts firstcut packages/cli/fixtures/sample-transcript.json --out /tmp/p.foxscreen
 bun run packages/cli/src/cli.ts inspect /tmp/p.foxscreen
 # LLM 版:CUTTI_LLM_API_KEY=sk-... bun run packages/cli/src/cli.ts ai <transcript.json> --out p.foxscreen
+
+# 端到端(视频进→时间线出,全 headless;transcribe 需 ffmpeg,首跑下 whisper-tiny 权重)
+bun run packages/cli/src/cli.ts transcribe talk.mp4 --out /tmp/t.json
+bun run packages/cli/src/cli.ts firstcut /tmp/t.json --timeline talk.mp4 --out /tmp/cut.foxscreen
+bun run packages/cli/src/cli.ts edit inspect /tmp/cut.foxscreen
 
 # 剪辑 agent NLE 链路(对 desktop GUI 保存的项目;op schema 见 `edit ops` 或 core timeline/ops.ts)
 bun run packages/cli/src/cli.ts edit inspect <project.foxscreen> --json

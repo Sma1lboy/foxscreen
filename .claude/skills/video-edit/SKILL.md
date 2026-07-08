@@ -31,6 +31,23 @@ which one you have (it rejects segment projects with a pointer back):
 |---|---|
 | Desktop GUI project (`Save Project` → `.foxscreen` with `editor` state + `timelineClips`) | **NLE ops** (`edit inspect` / `edit apply`) |
 | A transcript (`CaptionSegment[]` JSON) — the 口播 (talking-head) lineage | **keep/cut** (`firstcut` / `ai`), output is a segment project (`inspect` / `apply`) |
+| A raw video/audio **file** with speech | `transcribe` it first, then keep/cut (below) |
+
+### The full headless chain (video in → timeline out)
+
+```bash
+$CLI transcribe talk.mp4 --out t.json          # ffmpeg + Whisper (needs ffmpeg on PATH;
+                                               # first run downloads whisper-tiny, then offline)
+$CLI firstcut t.json --timeline talk.mp4 --out cut.foxscreen   # keep/cut baked as clips
+$CLI edit inspect cut.foxscreen                # now it's a normal NLE project — refine with ops
+```
+
+`--timeline <video path>` (on `firstcut` and `ai`) writes the cut as a fresh
+DESKTOP editor project instead of a segment project: each kept phrase becomes a
+clip on track 0 laid back-to-back, source windows preserved, the video
+registered in the media bin. Warnings are printed for anything lossy
+(speed ≠ 1× has no clip equivalent). Prefer this whenever the user will touch
+the result again — in the GUI or with `edit` ops.
 
 ## NLE clip-timeline editing (the general lineage)
 
@@ -96,7 +113,11 @@ transcript.json = `CaptionSegment[]` or `{ "segments": [...] }`, each
 
 - Pure timeline model + op executor: `packages/cutti-core/src/timeline/`
   (`applyTimelineOps` — add new ops HERE with unit tests, never in the CLI).
-- CLI surface: `packages/cli/src/edit.ts` (thin IO wrapper).
+  `fromFlat.ts` = the keep/cut → clip-timeline bridge (`--timeline`).
+- Pure transcription algorithm: `packages/cutti-core/src/transcribe.ts`
+  (`runTranscription` — shared by the desktop captioning worker and
+  `cutti transcribe`'s node backend).
+- CLI surface: `packages/cli/src/edit.ts` + `src/transcribe.ts` (thin IO wrappers).
 - The GUI consumes the same model via re-export shims under
   `packages/desktop/src/components/video-editor/timeline/`.
 - Gate: `bun run selftest` must stay green (core vitest covers the executor).
