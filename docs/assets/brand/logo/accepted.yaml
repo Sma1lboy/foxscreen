@@ -1,0 +1,28 @@
+schema_version: "1.0"
+owner:
+  kind: repo
+  id: foxscreen
+domain: promo
+revision: 1
+accepted:
+  - id: mark
+    concept: "hexagonal aperture — cuttio/foxscreen logo mark"
+    round: "round 2 · f6 (kobe family style)"
+    modality: image
+    asset_type: logo
+    variant: primary
+    path: docs/assets/brand/logo/foxscreen-mark.svg
+    note: "flat SVG, no glow — use everywhere"
+    checksum_sha256: 482f68174ed60f24786a3d325076dbacf7fadc193a7c7ecb0c0c296e57b38e82
+    accepted_at: "2026-07-01"
+  - id: mark-glow
+    concept: "aperture — glowing raster variant"
+    round: "round 2 · f6"
+    modality: image
+    asset_type: logo
+    variant: glow
+    source: .studio/out/foxscreen-logo/fx2-06.png
+    path: docs/assets/brand/logo/foxscreen-mark-glow.png
+    note: "glow version for landing page etc."
+    checksum_sha256: c0fbe15b0c37467dc1e16f9e195fce15be8ac37c8f011954e6a4ce1dad90ff65
+    accepted_at: "2026-07-01"

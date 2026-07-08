@@ -73,3 +73,6 @@ ref/cutti-swift/.swiftpm/
 **/*.xcuserdata/
 examples/test-media/
 .gstack/
+
+# brand-studio scratch (generated candidates / round reviews; keepers settle into docs/assets)
+.studio/
