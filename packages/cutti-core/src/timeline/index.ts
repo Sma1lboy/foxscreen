@@ -7,6 +7,7 @@
  * segment-engine model).
  */
 export * from "./clipModel";
+export * from "./fromFlat";
 export * from "./ops";
 export * from "./trackModel";
 export * from "./transitionModel";
