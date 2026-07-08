@@ -1,15 +1,11 @@
-import type { CaptionSegment } from "@foxscreen/cutti-core";
+import type {
+	CaptionSegment,
+	CaptionTimestampGranularity,
+	TranscribeMono16kResult,
+} from "@foxscreen/cutti-core";
 import type { TrimRegion } from "@/components/video-editor/types";
 
-export type { CaptionSegment };
-
-/** How caption layout should interpret `CaptionSegment` times from `transcribeMono16kToSegments`. */
-export type CaptionTimestampGranularity = "word" | "phrase";
-
-export interface TranscribeMono16kResult {
-	segments: CaptionSegment[];
-	granularity: CaptionTimestampGranularity;
-}
+export type { CaptionSegment, CaptionTimestampGranularity, TranscribeMono16kResult };
 
 /** Request payload posted from the renderer to the transcription worker. */
 export interface TranscribeWorkerRequest {

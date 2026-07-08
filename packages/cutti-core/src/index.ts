@@ -16,4 +16,5 @@ export * from "./engine/model";
 export * from "./engine/persistence/projectFile";
 export * from "./llm";
 export * from "./pipeline";
+export * from "./transcribe";
 export * from "./types";
