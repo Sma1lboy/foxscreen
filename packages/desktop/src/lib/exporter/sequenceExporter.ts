@@ -101,9 +101,9 @@ function clearToBlack(ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingCo
  * alpha/filter/composite — those shape only the drawn frame. Defaults are no-ops,
  * so an untouched clip renders as a plain centered "contain" fit on black.
  *
- * NOTE: The live Pixi preview (VideoPlayback) does NOT yet apply these — that is
- * deferred to a later slice (S4), mirroring how crossfade transitions are
- * export-only today (headless cannot verify the WebGL preview anyway).
+ * The live Pixi preview (VideoPlayback.applyClipVisuals) mirrors these from the
+ * same clipModel helpers (colour via clipColorMatrix, the ColorMatrixFilter
+ * twin of buildClipCanvasFilter). Crossfade transitions remain export-only.
  */
 function drawClipFrame(
 	ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,

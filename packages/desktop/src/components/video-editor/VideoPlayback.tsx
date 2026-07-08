@@ -1,12 +1,16 @@
 import {
 	Application,
 	BlurFilter,
+	ColorMatrixFilter,
 	Container,
 	Graphics,
 	Sprite,
 	Texture,
 	VideoSource,
 } from "pixi.js";
+// Registers overlay/darken/lighten/difference blend modes on the renderer
+// (Pixi core only ships normal/add/multiply/screen).
+import "pixi.js/advanced-blend-modes";
 import { MotionBlurFilter } from "pixi-filters/motion-blur";
 import type React from "react";
 import {
@@ -77,6 +81,14 @@ import {
 	PixiCursorOverlay,
 	preloadCursorAssets,
 } from "./videoPlayback/cursorRenderer";
+import {
+	clipBlendMode,
+	clipColor,
+	clipColorMatrix,
+	clipOpacity,
+	clipTransform,
+	type TimelineClip,
+} from "./timeline/clipModel";
 import { clampFocusToScale } from "./videoPlayback/focusUtils";
 import { layoutVideoContent as layoutVideoContentUtil } from "./videoPlayback/layoutUtils";
 import { clamp01 } from "./videoPlayback/mathUtils";
@@ -124,6 +136,12 @@ interface VideoPlaybackProps {
 	cropRegion?: import("./types").CropRegion;
 	trimRegions?: TrimRegion[];
 	speedRegions?: SpeedRegion[];
+	/**
+	 * The timeline clip under the playhead. Its v2 visual adjustments
+	 * (transform/opacity/blend/colour grade) are applied to the live Pixi
+	 * preview, mirroring the export compositor's drawClipFrame.
+	 */
+	activeClip?: TimelineClip | null;
 	aspectRatio: AspectRatio;
 	cursorRecordingData?: CursorRecordingData | null;
 	annotationRegions?: AnnotationRegion[];
@@ -251,6 +269,7 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 			cropRegion,
 			trimRegions = [],
 			speedRegions = [],
+			activeClip = null,
 			aspectRatio,
 			cursorRecordingData,
 			annotationRegions = [],
@@ -322,6 +341,9 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 		const prevZoomTimeMsRef = useRef<number | null>(null);
 		const blurFilterRef = useRef<BlurFilter | null>(null);
 		const motionBlurFilterRef = useRef<MotionBlurFilter | null>(null);
+		const clipColorFilterRef = useRef<ColorMatrixFilter | null>(null);
+		const activeClipRef = useRef<TimelineClip | null>(null);
+		activeClipRef.current = activeClip;
 		const isDraggingFocusRef = useRef(false);
 		const isDraggingWebcamRef = useRef(false);
 		const webcamDragOffsetRef = useRef({ dx: 0, dy: 0 });
@@ -518,6 +540,44 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 			[],
 		);
 
+		// Mirror the export compositor's per-clip visual adjustments (drawClipFrame)
+		// onto the live Pixi stage: transform on videoContainer (mask/cursor overlay
+		// are children, so they follow the picture, matching the exported frame),
+		// opacity/blend/colour grade on the video sprite itself. Defaults collapse to
+		// identity so untouched clips render exactly as before.
+		const applyClipVisuals = useCallback(() => {
+			const videoContainer = videoContainerRef.current;
+			const videoSprite = videoSpriteRef.current;
+			if (!videoContainer || !videoSprite) return;
+			const clip = activeClipRef.current;
+			const stage = stageSizeRef.current;
+			const cx = stage.width / 2;
+			const cy = stage.height / 2;
+			const t = clip ? clipTransform(clip) : { tx: 0, ty: 0, scale: 1, rotateRad: 0 };
+			// posX/posY are stored in export-output pixels; the export canvas defaults
+			// to the source resolution, so scale offsets by stage/source width.
+			// ponytail: exact export resolution is a quality-time choice the preview
+			// can't know — this is proportional, which is what the eye checks.
+			const srcW = videoSizeRef.current.width;
+			const k = srcW > 0 && stage.width > 0 ? stage.width / srcW : 1;
+			videoContainer.pivot.set(cx, cy);
+			videoContainer.position.set(cx + t.tx * k, cy + t.ty * k);
+			videoContainer.scale.set(t.scale);
+			videoContainer.rotation = t.rotateRad;
+			videoSprite.alpha = clip ? clipOpacity(clip) : 1;
+			videoSprite.blendMode = clip ? clipBlendMode(clip) : "normal";
+			const matrix = clip ? clipColorMatrix(clipColor(clip)) : null;
+			if (matrix) {
+				if (!clipColorFilterRef.current) {
+					clipColorFilterRef.current = new ColorMatrixFilter();
+				}
+				clipColorFilterRef.current.matrix = matrix as ColorMatrixFilter["matrix"];
+				videoSprite.filters = [clipColorFilterRef.current];
+			} else if (Array.isArray(videoSprite.filters) && videoSprite.filters.length > 0) {
+				videoSprite.filters = [];
+			}
+		}, []);
+
 		const layoutVideoContent = useCallback(() => {
 			const container = containerRef.current;
 			const app = appRef.current;
@@ -586,8 +646,11 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 					: null;
 
 				updateOverlayForRegion(activeRegion);
+				// Stage size may have changed — re-anchor the per-clip transform pivot.
+				applyClipVisuals();
 			}
 		}, [
+			applyClipVisuals,
 			updateOverlayForRegion,
 			cropRegion,
 			borderRadius,
@@ -602,6 +665,13 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 		useEffect(() => {
 			layoutVideoContentRef.current = layoutVideoContent;
 		}, [layoutVideoContent]);
+
+		// Re-apply per-clip visuals whenever the active clip (or its adjustments)
+		// changes; clip edits are immutable updates, so identity is the signal.
+		useEffect(() => {
+			if (!pixiReady || !videoReady) return;
+			applyClipVisuals();
+		}, [pixiReady, videoReady, applyClipVisuals, activeClip]);
 
 		const setOverlayRefs = useCallback((node: HTMLDivElement | null) => {
 			overlayRef.current = node;
@@ -1297,6 +1367,10 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 				if (motionBlurFilterRef.current) {
 					motionBlurFilterRef.current.destroy();
 					motionBlurFilterRef.current = null;
+				}
+				if (clipColorFilterRef.current) {
+					clipColorFilterRef.current.destroy();
+					clipColorFilterRef.current = null;
 				}
 				videoTexture.destroy(true);
 

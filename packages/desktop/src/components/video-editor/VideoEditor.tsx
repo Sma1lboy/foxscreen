@@ -4098,6 +4098,7 @@ export default function VideoEditor() {
 														cursorRecordingData={cursorRecordingData}
 														trimRegions={trimRegions}
 														speedRegions={speedRegions}
+														activeClip={activeClip}
 														annotationRegions={annotationOnlyRegions}
 														selectedAnnotationId={selectedAnnotationId}
 														onSelectAnnotation={handleSelectAnnotation}
