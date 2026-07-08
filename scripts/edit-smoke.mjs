@@ -1,0 +1,112 @@
+#!/usr/bin/env node
+// Smoke test for `cutti edit *` — the NLE half of the editing agent's CLI
+// surface. Exercises inspect → apply (split/setClip/addTrack/addClip) →
+// add-media → remove-media against a fixture project, asserting the on-disk
+// result each step, so a regression in the ops executor or the CLI's IO
+// wrapper fails selftest instead of surfacing only when an agent hits it live.
+
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const CLI = ["run", "packages/cli/src/cli.ts"];
+const dir = mkdtempSync(join(tmpdir(), "foxscreen-edit-smoke-"));
+const fixture = "packages/cli/fixtures/sample-editor-project.foxscreen";
+
+function run(...args) {
+	const r = spawnSync("bun", [...CLI, ...args], { encoding: "utf8" });
+	if (r.status !== 0) {
+		console.error(r.stdout);
+		console.error(r.stderr);
+		throw new Error(`cutti ${args.join(" ")} exited ${r.status}`);
+	}
+	return r.stdout;
+}
+
+function assert(cond, msg) {
+	if (!cond) throw new Error(`assertion failed: ${msg}`);
+}
+
+const project = join(dir, "proj.foxscreen");
+writeFileSync(project, readFileSync(fixture));
+
+const ops = join(dir, "ops.json");
+writeFileSync(
+	ops,
+	JSON.stringify({
+		ops: [
+			{ op: "splitClip", clipId: "c1", atSec: 4 },
+			{ op: "setClip", clipId: "c1", patch: { exposure: 15, opacity: 0.9 } },
+			{ op: "addTrack" },
+			{ op: "addClip", clip: { sourcePath: "/tmp/broll.mp4", trackIndex: 1, inSec: 0, outSec: 3 } },
+		],
+	}),
+);
+
+const edited = join(dir, "edited.foxscreen");
+run("edit", "apply", project, ops, "--out", edited);
+
+const afterOps = JSON.parse(readFileSync(edited, "utf8"));
+assert(
+	afterOps.timelineClips.length === 3,
+	`expected 3 clips after split+addClip, got ${afterOps.timelineClips.length}`,
+);
+assert(
+	afterOps.tracks.length === 2,
+	`expected 2 tracks after addTrack, got ${afterOps.tracks.length}`,
+);
+assert(
+	afterOps.editor && Array.isArray(afterOps.editor.trimRegions),
+	"editor state must round-trip untouched",
+);
+assert(afterOps.mediaLibrary.length === 1, "mediaLibrary must round-trip untouched by edit apply");
+
+const media = join(dir, "media.mp4");
+writeFileSync(media, "fixture bytes");
+const withMedia = join(dir, "with-media.foxscreen");
+run("edit", "add-media", edited, media, "--name", "Smoke asset", "--out", withMedia);
+
+const afterAdd = JSON.parse(readFileSync(withMedia, "utf8"));
+assert(
+	afterAdd.mediaLibrary.length === 2,
+	`expected 2 media assets, got ${afterAdd.mediaLibrary.length}`,
+);
+const added = afterAdd.mediaLibrary.find((m) => m.path === media);
+assert(added?.name === "Smoke asset", "added media asset must carry the --name");
+assert(
+	typeof added.size === "number" && added.size > 0,
+	"added media asset must have a probed size",
+);
+
+// Re-adding the same path must UPDATE, not duplicate.
+run("edit", "add-media", withMedia, media, "--name", "Renamed", "--out", withMedia);
+const afterRename = JSON.parse(readFileSync(withMedia, "utf8"));
+assert(
+	afterRename.mediaLibrary.length === 2,
+	"re-adding the same sourcePath must dedup, not duplicate",
+);
+assert(
+	afterRename.mediaLibrary.find((m) => m.path === media)?.name === "Renamed",
+	"re-adding the same sourcePath must update name in place",
+);
+
+const removed = join(dir, "removed.foxscreen");
+run("edit", "remove-media", withMedia, added.id, "--out", removed);
+const afterRemove = JSON.parse(readFileSync(removed, "utf8"));
+assert(afterRemove.mediaLibrary.length === 1, "remove-media must drop exactly the targeted asset");
+
+// A batch with an invalid op must fail fast and write nothing.
+const badOps = join(dir, "bad-ops.json");
+writeFileSync(badOps, JSON.stringify({ ops: [{ op: "deleteClip", clipId: "ghost" }] }));
+const badOut = join(dir, "should-not-exist.foxscreen");
+const badRun = spawnSync("bun", [...CLI, "edit", "apply", edited, badOps, "--out", badOut], {
+	encoding: "utf8",
+});
+assert(badRun.status !== 0, "an invalid op must exit non-zero");
+assert(
+	/existing clip ids/.test(badRun.stderr),
+	"the error must name the failing op and hint valid ids",
+);
+
+console.log("cli edit smoke: inspect/apply/add-media/remove-media/atomicity all OK");

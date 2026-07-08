@@ -1,0 +1,19 @@
+{
+	"version": 2,
+	"editor": { "zoomRegions": [], "trimRegions": [] },
+	"mediaLibrary": [
+		{ "id": "a1", "name": "demo.mp4", "path": "/tmp/demo.mp4", "type": "video" }
+	],
+	"timelineClips": [
+		{
+			"id": "c1",
+			"assetId": "a1",
+			"name": "demo.mp4",
+			"sourcePath": "/tmp/demo.mp4",
+			"trackIndex": 0,
+			"startSec": 0,
+			"inSec": 0,
+			"outSec": 10
+		}
+	]
+}

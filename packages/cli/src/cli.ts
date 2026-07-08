@@ -10,6 +10,13 @@
  *   cutti firstcut <transcript.json> [--out p] [--src id]  transcript → heuristic keep/cut
  *   cutti ai       <transcript.json> [--out p] [--src id]  transcript → LLM keep/cut (env config)
  *
+ * NLE clip-timeline editing on DESKTOP editor projects (GUI "Save Project" files):
+ *   cutti edit inspect      <project.foxscreen> [--json]      media / tracks / clips / transitions
+ *   cutti edit apply        <project.foxscreen> <ops.json> [--out p]   atomic TimelineOp batch
+ *   cutti edit ops                                            print the TimelineOp reference
+ *   cutti edit add-media    <project.foxscreen> <src> [--name] [--duration secs] [--out p]
+ *   cutti edit remove-media <project.foxscreen> <assetId> [--out p]
+ *
  * transcript.json is a CaptionSegment[] (or { segments: CaptionSegment[] }),
  * each { startSec, endSec, text }. The firstcut/ai commands are the test harness:
  * feed a transcript, get a project.json + a keep/cut summary, all from the CLI.
@@ -36,6 +43,13 @@ import {
 	runFirstCutAI,
 	serializeProject,
 } from "@foxscreen/cutti-core";
+import {
+	cmdEditAddMedia,
+	cmdEditApply,
+	cmdEditInspect,
+	cmdEditRemoveMedia,
+	EDIT_OPS_HELP,
+} from "./edit";
 
 const fmt = (n: number): string => n.toFixed(3);
 
@@ -165,13 +179,25 @@ Usage:
   cutti firstcut <transcript.json> [--out <project.json>] [--src <sourceVideoID>]
   cutti ai       <transcript.json> [--out <project.json>] [--src <sourceVideoID>]
 
+  cutti edit inspect      <project.foxscreen> [--json]
+  cutti edit apply        <project.foxscreen> <ops.json> [--out <project.foxscreen>]
+  cutti edit ops
+  cutti edit add-media    <project.foxscreen> <sourcePath> [--name x] [--duration secs] [--out p]
+  cutti edit remove-media <project.foxscreen> <assetId> [--out <project.foxscreen>]
+
 transcript.json: CaptionSegment[] or { segments: [...] }, each { startSec, endSec, text }.
-\`ai\` reads CUTTI_LLM_API_KEY (or OPENAI_API_KEY), CUTTI_LLM_BASE_URL, CUTTI_LLM_MODEL from env.`);
+\`ai\` reads CUTTI_LLM_API_KEY (or OPENAI_API_KEY), CUTTI_LLM_BASE_URL, CUTTI_LLM_MODEL from env.
+\`edit *\` works on desktop editor projects (GUI Save Project); \`edit ops\` prints the op schema.`);
 }
 
 function flag(rest: string[], name: string, fallback: string): string {
 	const i = rest.indexOf(name);
 	return i >= 0 && rest[i + 1] ? (rest[i + 1] as string) : fallback;
+}
+
+function flagOpt(rest: string[], name: string): string | undefined {
+	const i = rest.indexOf(name);
+	return i >= 0 && rest[i + 1] ? rest[i + 1] : undefined;
 }
 
 async function main(): Promise<void> {
@@ -204,6 +230,38 @@ async function main(): Promise<void> {
 				flag(rest, "--out", "project.foxscreen"),
 				flag(rest, "--src", "cli-src"),
 			);
+		case "edit": {
+			const sub = rest[0];
+			const args = rest.slice(1);
+			if (sub === "ops") {
+				console.log(EDIT_OPS_HELP);
+				return;
+			}
+			if (sub === "inspect" && args[0]) {
+				return cmdEditInspect(args[0], args.includes("--json"));
+			}
+			if (sub === "apply" && args[0] && args[1]) {
+				return cmdEditApply(args[0], args[1], flag(args, "--out", args[0]));
+			}
+			if (sub === "add-media" && args[0] && args[1]) {
+				const durationStr = flagOpt(args, "--duration");
+				const duration = durationStr !== undefined ? Number(durationStr) : undefined;
+				if (duration !== undefined && !Number.isFinite(duration)) {
+					throw new Error(`--duration must be a number, got ${JSON.stringify(durationStr)}`);
+				}
+				return cmdEditAddMedia(args[0], args[1], {
+					name: flagOpt(args, "--name"),
+					duration,
+					outPath: flag(args, "--out", args[0]),
+				});
+			}
+			if (sub === "remove-media" && args[0] && args[1]) {
+				return cmdEditRemoveMedia(args[0], args[1], flag(args, "--out", args[0]));
+			}
+			usage();
+			process.exitCode = 1;
+			return;
+		}
 		default:
 			usage();
 			if (cmd !== undefined && cmd !== "help" && cmd !== "--help") {
