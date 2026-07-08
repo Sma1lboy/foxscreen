@@ -29,5 +29,6 @@
 **S3 — Inspector 分页 shell + 音频 tab(`SettingsPanel`/`ClipInspector`)**:重构成 属性/颜色/音频 三 tab;音频 tab 接**现有** gain/mute/fade(clip 模型已有);属性 tab = 现有 clip 信息 + 不透明度;颜色 tab 先放 UI(引擎后置)。结构可验。
 
 **S4 — 引擎能力(重,preview/导出,headless 验不了)**:Transform(位置/缩放/旋转)、Composite(不透明度/混合)、Color grading → clip 模型 + `sequenceExporter` 合成 + Pixi 预览滤镜。需用户跑 Tauri 实测。**最后做。**
+✅ 已落地(除预览转场):导出与 Pixi 预览均生效,预览经 `VideoPlayback.applyClipVisuals` 复用 clipModel 纯函数(校色 = 新 `clipColorMatrix` → `ColorMatrixFilter`)。Pixi 视觉待 Tauri 实测。
 
 S1–S3 让 app **看起来/用起来**像 mockup(可验);S4 才补真能力。每片仍 `selftest` 8/8 + i18n 同步 + 主题变量(不硬编码 hex)。

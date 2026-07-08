@@ -18,17 +18,20 @@ Whisper 端上字幕 + 导出**),迁到 **Tauri**(Rust 壳 + 系统 WebView),在
 ├── packages/
 │   ├── cutti-core/             @foxscreen/cutti-core —— 可移植引擎(browser+node 都安全)
 │   │     src/engine/           model + AIActionExecutor + persistence(纯,Web Crypto)
+│   │     src/timeline/         NLE clip 时间线单一真相源:clipModel/trackModel/transitionModel
+│   │     │                     + ops.ts(原子 TimelineOp 执行器)——子路径导出 ./timeline(根 index 会撞名)
 │   │     src/llm.ts            自带 key 的 OpenAI 兼容 keep/cut
 │   │     src/pipeline.ts       转写→keep/cut→编辑后 flat Project(无渲染类型)
 │   │     src/captionSegment.ts CaptionSegment 单一真相源
-│   ├── cli/                    @foxscreen/cli —— 无 GUI 的 agent 测试入口(见下)
-│   │     src/cli.ts            init / inspect / apply / firstcut / ai
+│   ├── cli/                    @foxscreen/cli —— 剪辑 agent 的软件 API(headless,见下)
+│   │     src/cli.ts            init / inspect / apply / firstcut / ai / edit(inspect|apply|ops|add-media|remove-media)
+│   │     src/edit.ts           edit 子命令:直接操作 desktop .foxscreen 项目
 │   │     fixtures/             sample-transcript.json
 │   └── desktop/                @foxscreen/desktop —— Tauri app(openscreen 真身)
 │         src/                  renderer(React/TS)+ src/lib/cutti(desktop 桥,接 core)
 │         src-tauri/            Tauri main/lib/conf/capabilities(Rust 壳)
 ├── examples/                   sample cutti project.json
-├── scripts/selftest.mjs        自测 harness(8 步)
+├── scripts/selftest.mjs        自测 harness(10 步)
 ├── docs/                       计划 / 决策记录(含 tauri-migration.md)
 └── ref/cutti-swift/            原 Swift cutti,移植真相源
 ```
@@ -40,8 +43,17 @@ cutti 引擎已抽成共享包,"导入视频 → 转写 → 真 keep/cut → 真
 1. **packages/cutti-core**(`@foxscreen/cutti-core`):纯引擎,**无渲染类型、browser+node 安全**。
    desktop 渲染层(Web Crypto)和 cli(node)从这**一份**源跑同一套逻辑——消灭了原 daemon 的重复副本。
    - `pipeline.ts` = 转写→`runFirstCut`/`runFirstCutAI`→编辑后 flat Project(启发式去口头禅 / LLM 决策器 / 真 `applyActionBatch`)
-2. **packages/cli**(`@foxscreen/cli`):headless harness,**让 agent 不开窗口就能测全链路**。
+2. **packages/cli**(`@foxscreen/cli`):headless harness + **剪辑 agent 的软件 API**。
    `firstcut <transcript.json>` = 转写→真 keep/cut→`project.foxscreen` + 剪除摘要;`inspect` 验证产物。
+   **`edit inspect/apply/ops`** = NLE 链路:对 **desktop GUI 保存的项目文件** 做原子 TimelineOp 批
+   (split/trim/move/删/ripple/复制/setClip 变换·校色·音频/轨道/转场),批 = 原子 + fail-fast(报错带合法 id 列表),
+   只碰 `timelineClips/tracks/transitions` 三键,其余(editor regions/mediaLibrary)原样 round-trip,GUI 可直接重开。
+   **`edit add-media/remove-media`** = 独立子命令(不进 ops 批,mediaLibrary 是项目级概念不进纯 timeline 模型):
+   按 `sourcePath` 去重(重复添加 = 更新 name/duration,不重复建条目),`stat` 兜底探测文件大小;
+   `addClip` 本身只需 `sourcePath` 就能播,注册进 mediaLibrary 只是为了 GUI 媒体库里看得见,非必需。
+   **剪辑 agent 模式(参考 mc-launcher)**:原子能力 = core `timeline/ops.ts` 纯执行器;API = 本 CLI;
+   harness = Claude Code + repo skill **`.claude/skills/video-edit/SKILL.md`**(inspect→计划 ops→apply→inspect 验证的循环,
+   口播 keep/cut 与 NLE ops 两条链路统一在一个 agent 下)。加新 op 加在 core ops.ts + 单测,CLI 只做 IO。
 3. **packages/desktop/src/lib/cutti**(desktop 桥,依赖 core):
    - `adapter.ts` flat Project→openscreen region(耦合 `@/components/video-editor/types`、`@/hooks/useEditorHistory`)
    - `firstCut.ts` / `integration.ts` = 调 core 的纯 pipeline,再 `cuttiToRegions` 映射成 region
@@ -53,7 +65,8 @@ cutti 引擎已抽成共享包,"导入视频 → 转写 → 真 keep/cut → 真
 - **③ trim 真剪**:`VideoPlayback` 播放跳过 cut gap(`playback.ts`;无 trim 时 no-op)
 - (`cutti 字幕` = demo 按钮,跑引擎 deleteSegment+setSpeed)
 
-**标准 NLE 时间线**(`timeline/`,在转写驱动之上长出的常规剪辑器骨架):
+**标准 NLE 时间线**(在转写驱动之上长出的常规剪辑器骨架;**纯模型已搬到 core `src/timeline/`**,
+desktop `video-editor/timeline/{clipModel,trackModel,transitionModel}.ts` 只是 re-export shim,单测随代码在 core):
 - `clipModel.ts` = `TimelineClip` 模型 + 纯函数(split/duplicate/nudge/offset/paste/rippleDelete/gainAt…,均单测)。
 - `trackModel.ts` = `TimelineTrack`(mute/solo/lock/kind)+ 纯函数(`isTrackAudible` solo 优先、`effectiveClipGain`、
   add/removeTrack 重排、lock 查询;均单测)。playback(`timelineRender.planAudioGainAt`)与导出
@@ -81,14 +94,20 @@ cutti 引擎已抽成共享包,"导入视频 → 转写 → 真 keep/cut → 真
 - **分页 inspector**(`ClipInspector`):属性 / 颜色 / 音频 三 tab。clip 模型加 `posX/posY/scale/rotationDeg/opacity/blendMode`
   + 校色 `exposure/contrast/saturation/temperature`(均可选默认 + 可撤销 + 持久化 + 单测;`buildClipCanvasFilter`/`clipTransform` 纯函数)。
   **按转场先例:导出 `sequenceExporter.drawClipFrame` 应用 transform/globalAlpha/合成/`ctx.filter`,Pixi 预览留到 S4**。音频 tab 接现有 gain/mute/fade。
-- **S4(待做)**:Pixi 预览渲染 transform/composite/校色 + 转场(目前只导出生效);颜色直方图(暂略)。
+- **S4(已落地,除转场)**:Pixi 预览渲染 transform/composite/校色 —— `VideoEditor` 把 `activeClip` 传进
+  `VideoPlayback`,`applyClipVisuals` 复用同一批 clipModel 纯函数:transform 挂 `videoContainer`(pivot=舞台中心,
+  posX/posY 按 stage/源宽比例近似导出像素)、opacity/blendMode 挂 videoSprite(`pixi.js/advanced-blend-modes` 补
+  overlay 等)、校色走新纯函数 `clipColorMatrix`(CSS filter 规范的色彩矩阵合成,`ColorMatrixFilter` 消费,与
+  `buildClipCanvasFilter` 同序同值,单测 8 例)。**预览转场 crossfade 仍未做**(需第二 video 源 + 双 sprite,继续
+  export-only);颜色直方图暂略。Pixi 视觉效果 headless 验不了,待用户跑 Tauri 实测。
 
 **主题**:terracotta 暖橙(取自 kobe Claude 品牌色 + codefox shadcn 变量结构);`ThemeContext` + 工具栏
 `ThemeToggle`(light/dark/system,持久化 localStorage `foxscreen.theme`)。light 模式已基本补齐(media/preview/
 时间线/面板都走变量);openscreen 个别深色面板仍有零星硬编码,见到即接变量(emerald→`--primary` 已扫多处)。
 
 **自助冒烟(headless QA)**:`bun run dev:web`(:17420)+ `browserDevMock`(非 Tauri+DEV 装惰性 native-bridge mock,
-对 cursor 等按真 shape 返回空数据)→ `?seed=demo` 渲染**完整带 clip 的编辑器**(媒体库+多轨时间线+clip inspector)。
+对 cursor 等按真 shape 返回空数据)→ **`?windowType=editor&seed=demo`** 渲染**完整带 clip 的编辑器**(媒体库+
+多轨时间线+clip inspector)。⚠️ 非 Tauri 下 `windowType` 默认为空 = 黑屏启动窗,少了这个参数会误判成回归。
 `scripts/ui-gallery.sh` 截所有页面(空/各面板/light/dark/populated)供 `/browse` 复核;`main.tsx` DEV 全局 error
 logger 把真实抛错打到 console(React 只打组件栈)。预览 `VideoPlayback`(Pixi/WebGL)在 headless 仍崩,故预览本身验不了。
 
@@ -97,7 +116,7 @@ clip/轨道)。拖动/trim 一次手势 = 一条 undo(手势末提交);split/dup
 加/删轨各一条(删轨 = 轨+其 clip 原子一条)。派生 seed effect 走 `replacePresent`(不进历史)。`applyLoadedProject`
 把 clips/tracks 折进同一 `pushState`(载入后不能 Cmd+Z 回上一个项目)。纯 reducer 已导出+单测。
 
-**已验证**:`bun run selftest` **8/8 全绿** —— desktop/core/cli 三处 tsc=0、biome 干净、
+**已验证**:`bun run selftest` **10/10 全绿** —— desktop/core/cli 三处 tsc=0、biome 干净、
 vitest 全绿(含 clipModel/trackModel/useEditorHistory 纯函数)、cli firstcut 冒烟、cargo build、tauri-mode vite build。
 clip 编辑 / 轨道控制 / 载入经 `?seed=demo` headless 实测无回归(Cmd+D 复制、mute 高亮、+加轨)。
 
@@ -130,7 +149,7 @@ bun install                      # 装依赖(workspace,bun.lock;依赖 hoist 在
 
 # desktop 真身(默认 = Tauri;端口 17420)—— 导入/编辑/预览/导出
 bun run dev                      # 根脚本 → cd packages/desktop && tauri dev;见 docs/tauri-migration.md
-bun run selftest                 # 8 步自测:desktop/core/cli tsc + biome + vitest + cli 冒烟 + cargo + vite build
+bun run selftest                 # 10 步自测:desktop/core/cli tsc + biome + core/desktop vitest + cli firstcut/edit 冒烟 + cargo + vite build
 
 # 发版构建(安装包)
 bun run --cwd packages/desktop tauri:build   # 本机平台安装包(mac=.dmg);bundle.active 已开
@@ -140,6 +159,12 @@ bun run --cwd packages/desktop tauri:build   # 本机平台安装包(mac=.dmg);b
 bun run packages/cli/src/cli.ts firstcut packages/cli/fixtures/sample-transcript.json --out /tmp/p.foxscreen
 bun run packages/cli/src/cli.ts inspect /tmp/p.foxscreen
 # LLM 版:CUTTI_LLM_API_KEY=sk-... bun run packages/cli/src/cli.ts ai <transcript.json> --out p.foxscreen
+
+# 剪辑 agent NLE 链路(对 desktop GUI 保存的项目;op schema 见 `edit ops` 或 core timeline/ops.ts)
+bun run packages/cli/src/cli.ts edit inspect <project.foxscreen> --json
+bun run packages/cli/src/cli.ts edit apply <project.foxscreen> ops.json --out edited.foxscreen
+bun run packages/cli/src/cli.ts edit ops
+bun run packages/cli/src/cli.ts edit add-media <project.foxscreen> <src.mp4> --name "B-roll" --out edited.foxscreen
 ```
 
 > 环境注:`electron`/`sharp` 二进制从 github 下载会撞企业 TLS 拦截。已在用户授权下用
