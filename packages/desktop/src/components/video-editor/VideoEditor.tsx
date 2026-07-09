@@ -3674,7 +3674,7 @@ export default function VideoEditor() {
 
 			<div
 				data-tauri-drag-region
-				className="h-12 flex-shrink-0 bg-panel/95 backdrop-blur-xl border-b border-border flex items-center gap-3 px-3 z-50"
+				className="h-12 flex-shrink-0 bg-panel border-b border-border flex items-center gap-3 px-3 z-50"
 				style={{ WebkitAppRegion: "drag" } as CSSProperties}
 			>
 				{/* Left cluster: wordmark, menu bar, project name + autosave indicator */}
