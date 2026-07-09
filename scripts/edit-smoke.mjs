@@ -5,7 +5,7 @@
 // result each step, so a regression in the ops executor or the CLI's IO
 // wrapper fails selftest instead of surfacing only when an agent hits it live.
 
-import { spawnSync } from "node:child_process";
+import { execSync, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -134,6 +134,94 @@ for (const c of tl.timelineClips) {
 }
 run("edit", "inspect", tlProject); // and it must parse as an editor project
 
+// remove-words: transcript-driven word removal must map source spans onto the
+// timeline and ripple-close (speed/trim-aware via sourceRangesToTimeline).
+const transcript = join(dir, "transcript.json");
+writeFileSync(
+	transcript,
+	JSON.stringify({
+		segments: [
+			{ startSec: 0.5, endSec: 1.0, text: "hello" },
+			{ startSec: 1.0, endSec: 1.5, text: " Um," },
+			{ startSec: 2.0, endSec: 2.5, text: "world" },
+		],
+	}),
+);
+const noWords = join(dir, "no-words.foxscreen");
+run("edit", "remove-words", project, transcript, "--match", "um", "--out", noWords);
+const afterWords = JSON.parse(readFileSync(noWords, "utf8"));
+const wordsDuration = afterWords.timelineClips.reduce(
+	(acc, c) => Math.max(acc, c.startSec + (c.outSec - c.inSec) / (c.speed ?? 1)),
+	0,
+);
+assert(
+	Math.abs(wordsDuration - 9.5) < 1e-6,
+	`expected 9.5s after cutting " Um," (0.5s), got ${wordsDuration}`,
+);
+assert(afterWords.editor, "remove-words must round-trip the editor state");
+
+// remove-silence needs ffmpeg + real audio; run it only when ffmpeg is present
+// (generated tone with a silent middle) so the gate stays green without it.
+let hasFfmpeg = true;
+try {
+	execSync("ffmpeg -version", { stdio: "ignore" });
+} catch {
+	hasFfmpeg = false;
+	console.log("  (ffmpeg not found — remove-silence smoke skipped)");
+}
+if (hasFfmpeg) {
+	const wav = join(dir, "tone-gap.wav");
+	// 0.8s tone + 0.8s silence + 0.8s tone.
+	execSync(
+		`ffmpeg -v error -f lavfi -i "sine=frequency=440:duration=0.8" -f lavfi -i "anullsrc=r=44100:cl=mono:d=0.8" -f lavfi -i "sine=frequency=440:duration=0.8" -filter_complex "[0][1][2]concat=n=3:v=0:a=1" ${JSON.stringify(wav)}`,
+		{ stdio: "ignore" },
+	);
+	const silenceProject = join(dir, "silence.foxscreen");
+	writeFileSync(
+		silenceProject,
+		JSON.stringify({
+			version: 2,
+			editor: { zoomRegions: [], trimRegions: [] },
+			mediaLibrary: [{ id: "w1", name: "tone-gap.wav", path: wav, type: "audio" }],
+			timelineClips: [
+				{
+					id: "c1",
+					assetId: "w1",
+					name: "tone-gap.wav",
+					sourcePath: wav,
+					trackIndex: 0,
+					startSec: 0,
+					inSec: 0,
+					outSec: 2.4,
+				},
+			],
+		}),
+	);
+	const noSilence = join(dir, "no-silence.foxscreen");
+	run(
+		"edit",
+		"remove-silence",
+		silenceProject,
+		"--min-dur",
+		"0.3",
+		"--keep",
+		"0.05",
+		"--out",
+		noSilence,
+	);
+	const afterSilence = JSON.parse(readFileSync(noSilence, "utf8"));
+	const silenceDuration = afterSilence.timelineClips.reduce(
+		(acc, c) => Math.max(acc, c.startSec + (c.outSec - c.inSec) / (c.speed ?? 1)),
+		0,
+	);
+	assert(
+		silenceDuration < 2.1 && silenceDuration > 1.5,
+		`expected ~1.7-2.0s after cutting the silent middle, got ${silenceDuration}`,
+	);
+}
+
 console.log(
-	"cli edit smoke: inspect/apply/add-media/remove-media/atomicity/firstcut-timeline all OK",
+	"cli edit smoke: inspect/apply/add-media/remove-media/atomicity/firstcut-timeline/remove-words" +
+		(hasFfmpeg ? "/remove-silence" : "") +
+		" all OK",
 );

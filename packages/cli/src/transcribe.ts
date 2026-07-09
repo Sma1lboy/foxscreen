@@ -12,9 +12,25 @@
  */
 import { spawn } from "node:child_process";
 import { writeFile } from "node:fs/promises";
-import { runTranscription, type TranscriberFn } from "@foxscreen/cutti-core";
+import { type CaptionSegment, runTranscription, type TranscriberFn } from "@foxscreen/cutti-core";
 
 const fmt = (n: number): string => n.toFixed(3);
+
+/** Parse a transcript.json (CaptionSegment[] or { segments: [...] }) with validation. */
+export function parseCaptions(raw: string, sourcePath: string): CaptionSegment[] {
+	const data: unknown = JSON.parse(raw);
+	const arr = Array.isArray(data) ? data : (data as { segments?: unknown })?.segments;
+	if (!Array.isArray(arr)) {
+		throw new Error(`${sourcePath}: expected CaptionSegment[] or { segments: [...] }`);
+	}
+	return arr.map((c, i) => {
+		const seg = c as Partial<CaptionSegment>;
+		if (typeof seg.startSec !== "number" || typeof seg.endSec !== "number") {
+			throw new Error(`${sourcePath}: segment #${i} missing numeric startSec/endSec`);
+		}
+		return { startSec: seg.startSec, endSec: seg.endSec, text: String(seg.text ?? "") };
+	});
+}
 
 /** ffmpeg → mono 16 kHz float32 PCM, the input shape Whisper expects. */
 async function extractMono16k(mediaPath: string): Promise<Float32Array> {

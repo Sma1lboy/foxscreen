@@ -11,6 +11,7 @@
  * the same pure functions the editor UI uses, batch-atomic with fail-fast,
  * agent-readable errors.
  */
+import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFile, stat, writeFile } from "node:fs/promises";
 import {
@@ -19,12 +20,15 @@ import {
 	clipEndSec,
 	clipsTotalDuration,
 	defaultTracksForClips,
+	padRanges,
+	sourceRangesToTimeline,
 	type TimelineClip,
 	type TimelineOp,
 	type TimelineState,
 	type TimelineTrack,
 	type Transition,
 } from "@foxscreen/cutti-core/timeline";
+import { parseCaptions } from "./transcribe";
 
 const fmt = (n: number): string => n.toFixed(3);
 
@@ -189,22 +193,16 @@ export async function cmdEditInspect(path: string, asJson: boolean): Promise<voi
 	console.log(`timeline duration: ${fmt(clipsTotalDuration(state.clips))}s`);
 }
 
-export async function cmdEditApply(
-	projectPath: string,
-	opsPath: string,
+/** Apply an op batch to a loaded project and save; prints the per-op change log + duration delta. */
+async function applyOpsAndSave(
+	data: EditorProjectFile,
+	ops: TimelineOp[],
 	outPath: string,
 ): Promise<void> {
-	const data = await loadEditorProject(projectPath);
-	const parsed: unknown = JSON.parse(await readFile(opsPath, "utf8"));
-	const ops = Array.isArray(parsed) ? parsed : (parsed as { ops?: unknown })?.ops;
-	if (!Array.isArray(ops)) {
-		throw new Error(`${opsPath}: expected TimelineOp[] or { ops: [...] }`);
-	}
-
 	const before = timelineStateOf(data);
 	const { state, applied } = applyTimelineOps(
 		before,
-		ops as TimelineOp[],
+		ops,
 		() => `clip-${randomUUID().slice(0, 8)}`,
 	);
 
@@ -221,6 +219,248 @@ export async function cmdEditApply(
 		`timeline duration: ${fmt(clipsTotalDuration(before.clips))}s → ${fmt(clipsTotalDuration(state.clips))}s`,
 	);
 	console.log(`saved: ${outPath}`);
+}
+
+export async function cmdEditApply(
+	projectPath: string,
+	opsPath: string,
+	outPath: string,
+): Promise<void> {
+	const data = await loadEditorProject(projectPath);
+	const parsed: unknown = JSON.parse(await readFile(opsPath, "utf8"));
+	const ops = Array.isArray(parsed) ? parsed : (parsed as { ops?: unknown })?.ops;
+	if (!Array.isArray(ops)) {
+		throw new Error(`${opsPath}: expected TimelineOp[] or { ops: [...] }`);
+	}
+	await applyOpsAndSave(data, ops as TimelineOp[], outPath);
+}
+
+/**
+ * The single source file a transcript/silence pass runs against. Explicit
+ * `--source` wins; otherwise the project must use exactly one source.
+ */
+function resolveSourcePath(clips: TimelineClip[], explicit?: string): string {
+	if (explicit) return explicit;
+	const paths = [...new Set(clips.map((c) => c.sourcePath))];
+	if (paths.length === 1 && paths[0]) return paths[0];
+	throw new Error(
+		paths.length === 0
+			? "the timeline has no clips — nothing to edit"
+			: `the timeline uses ${paths.length} sources — pass --source <path>. Sources:\n  ${paths.join("\n  ")}`,
+	);
+}
+
+/** Lowercased, punctuation/whitespace-stripped token for word-face matching. */
+function normalizeWord(text: string): string {
+	return text.toLowerCase().replace(/[^\p{L}\p{N}']+/gu, "");
+}
+
+/** Parse "3,7,12-18" into segment indices (spans inclusive). */
+function parseIndexList(spec: string): number[] {
+	const out: number[] = [];
+	for (const part of spec.split(",")) {
+		const token = part.trim();
+		if (!token) continue;
+		const m = token.match(/^(\d+)(?:-(\d+))?$/);
+		if (!m) throw new Error(`--indices: expected N or N-M, got "${token}"`);
+		const a = Number(m[1]);
+		const b = m[2] !== undefined ? Number(m[2]) : a;
+		if (b < a) throw new Error(`--indices: span ${token} is reversed`);
+		for (let i = a; i <= b; i++) out.push(i);
+	}
+	return out;
+}
+
+/**
+ * How much of the pause AROUND a removed word to take with it, in source
+ * seconds. Positive eats into the surrounding silence (snappier); negative
+ * leaves a beat of it. Mirrors palmier's cutAggressiveness.
+ */
+const WORD_PAD_SEC: Record<string, number> = {
+	tight: 0.05,
+	balanced: 0,
+	loose: -0.04,
+};
+
+/**
+ * `edit remove-words` — Descript-style word removal on a saved editor project.
+ *
+ * The transcript is SOURCE-time (`foxscreen transcribe` output for the same
+ * media the clips play). Matched segments' spans are padded per `--pad`,
+ * mapped onto the timeline (speed/trim-aware; occurrences already cut away
+ * are skipped automatically), then removed with one atomic
+ * `rippleDeleteRanges` across all tracks.
+ */
+export async function cmdEditRemoveWords(
+	projectPath: string,
+	transcriptPath: string,
+	opts: {
+		match?: string;
+		indices?: string;
+		source?: string;
+		pad: string;
+		outPath: string;
+	},
+): Promise<void> {
+	if ((opts.match ? 1 : 0) + (opts.indices ? 1 : 0) !== 1) {
+		throw new Error('pass exactly one of --match "um,uh,…" or --indices "3,7,12-18"');
+	}
+	if (!(opts.pad in WORD_PAD_SEC)) {
+		throw new Error(
+			`--pad must be one of ${Object.keys(WORD_PAD_SEC).join("|")}, got "${opts.pad}"`,
+		);
+	}
+	const data = await loadEditorProject(projectPath);
+	const state = timelineStateOf(data);
+	const sourcePath = resolveSourcePath(state.clips, opts.source);
+	const segments = parseCaptions(await readFile(transcriptPath, "utf8"), transcriptPath);
+
+	let picked: Array<{ index: number; text: string; startSec: number; endSec: number }> = [];
+	if (opts.match) {
+		const wanted = new Set(
+			opts.match
+				.split(",")
+				.map((w) => normalizeWord(w))
+				.filter(Boolean),
+		);
+		if (wanted.size === 0) throw new Error("--match resolved to no tokens");
+		picked = segments
+			.map((s, index) => ({ index, ...s }))
+			.filter((s) => wanted.has(normalizeWord(s.text)));
+	} else if (opts.indices) {
+		const indices = parseIndexList(opts.indices);
+		for (const i of indices) {
+			const seg = segments[i];
+			if (!seg) {
+				throw new Error(
+					`--indices: segment #${i} out of range (transcript has ${segments.length})`,
+				);
+			}
+			picked.push({ index: i, ...seg });
+		}
+	}
+	if (picked.length === 0) {
+		console.log("no matching segments — nothing removed");
+		console.log(`saved: ${opts.outPath} (unchanged copy)`);
+		await writeFile(opts.outPath, JSON.stringify(data, null, 2), "utf8");
+		return;
+	}
+
+	const sourceRanges = padRanges(
+		picked.map((s) => [s.startSec, s.endSec] as [number, number]),
+		WORD_PAD_SEC[opts.pad] ?? 0,
+	);
+	const timelineRanges = sourceRangesToTimeline(state.clips, sourceRanges, sourcePath);
+
+	console.log(`matched ${picked.length} segment(s):`);
+	for (const s of picked.slice(0, 12)) {
+		console.log(`  ✂ #${s.index} [${fmt(s.startSec)}→${fmt(s.endSec)}]s ${JSON.stringify(s.text)}`);
+	}
+	if (picked.length > 12) console.log(`  … ${picked.length - 12} more`);
+	if (timelineRanges.length === 0) {
+		console.log("all matched words were already cut from the timeline — nothing removed");
+		await writeFile(opts.outPath, JSON.stringify(data, null, 2), "utf8");
+		console.log(`saved: ${opts.outPath} (unchanged copy)`);
+		return;
+	}
+	await applyOpsAndSave(data, [{ op: "rippleDeleteRanges", ranges: timelineRanges }], opts.outPath);
+}
+
+/** One `[start, end)` silence window in SOURCE seconds, from ffmpeg silencedetect. */
+async function detectSilence(
+	sourcePath: string,
+	noiseDb: number,
+	minDurSec: number,
+): Promise<Array<[number, number]>> {
+	const args = [
+		"-i",
+		sourcePath,
+		"-af",
+		`silencedetect=noise=${noiseDb}dB:d=${minDurSec}`,
+		"-f",
+		"null",
+		"-",
+	];
+	let stderr = "";
+	const code = await new Promise<number>((resolve, reject) => {
+		const proc = spawn("ffmpeg", args, { stdio: ["ignore", "ignore", "pipe"] });
+		proc.on("error", (e: NodeJS.ErrnoException) => {
+			reject(
+				e.code === "ENOENT"
+					? new Error("ffmpeg not found on PATH — install it (e.g. `brew install ffmpeg`)")
+					: e,
+			);
+		});
+		proc.stderr.on("data", (c: Buffer) => {
+			stderr += c.toString();
+		});
+		proc.on("close", (c) => resolve(c ?? -1));
+	});
+	if (code !== 0) {
+		throw new Error(
+			`ffmpeg silencedetect failed (exit ${code}) on ${sourcePath}:\n${stderr.slice(-500)}`,
+		);
+	}
+	const ranges: Array<[number, number]> = [];
+	let pendingStart: number | null = null;
+	for (const line of stderr.split("\n")) {
+		const start = line.match(/silence_start:\s*(-?[\d.]+)/);
+		if (start?.[1] !== undefined) pendingStart = Number(start[1]);
+		const end = line.match(/silence_end:\s*(-?[\d.]+)/);
+		if (end?.[1] !== undefined && pendingStart !== null) {
+			ranges.push([Math.max(0, pendingStart), Number(end[1])]);
+			pendingStart = null;
+		}
+	}
+	// Trailing silence runs to the end of the file (no silence_end line).
+	if (pendingStart !== null) {
+		const dur = stderr.match(/Duration:\s*(\d+):(\d+):([\d.]+)/);
+		if (dur) {
+			const endSec = Number(dur[1]) * 3600 + Number(dur[2]) * 60 + Number(dur[3]);
+			if (endSec > pendingStart) ranges.push([Math.max(0, pendingStart), endSec]);
+		}
+	}
+	return ranges;
+}
+
+/**
+ * `edit remove-silence` — cut dead air out of a saved editor project.
+ *
+ * Real audio-level detection (ffmpeg silencedetect on the SOURCE file, so it's
+ * language-independent and needs no transcript): windows quieter than
+ * `--noise` dB for at least `--min-dur` seconds are shrunk by `--keep` on both
+ * sides (a natural breathing beat stays), mapped onto the timeline
+ * (speed/trim-aware) and removed with one atomic rippleDeleteRanges across
+ * all tracks.
+ */
+export async function cmdEditRemoveSilence(
+	projectPath: string,
+	opts: {
+		source?: string;
+		noiseDb: number;
+		minDurSec: number;
+		keepPadSec: number;
+		outPath: string;
+	},
+): Promise<void> {
+	const data = await loadEditorProject(projectPath);
+	const state = timelineStateOf(data);
+	const sourcePath = resolveSourcePath(state.clips, opts.source);
+
+	const silences = await detectSilence(sourcePath, opts.noiseDb, opts.minDurSec);
+	console.log(
+		`silencedetect (${opts.noiseDb}dB, ≥${opts.minDurSec}s): ${silences.length} window(s) in source`,
+	);
+	// Shrink each window by the keep-pad so cuts don't feel clipped.
+	const trimmed = padRanges(silences, -opts.keepPadSec).filter(([a, b]) => b > a);
+	const timelineRanges = sourceRangesToTimeline(state.clips, trimmed, sourcePath);
+	if (timelineRanges.length === 0) {
+		console.log("no removable silence survives on the timeline — nothing removed");
+		await writeFile(opts.outPath, JSON.stringify(data, null, 2), "utf8");
+		console.log(`saved: ${opts.outPath} (unchanged copy)`);
+		return;
+	}
+	await applyOpsAndSave(data, [{ op: "rippleDeleteRanges", ranges: timelineRanges }], opts.outPath);
 }
 
 /**

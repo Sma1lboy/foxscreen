@@ -55,10 +55,12 @@ import {
 	cmdEditApply,
 	cmdEditInspect,
 	cmdEditRemoveMedia,
+	cmdEditRemoveSilence,
+	cmdEditRemoveWords,
 	EDIT_OPS_HELP,
 	writeFreshEditorProject,
 } from "./edit";
-import { cmdTranscribe } from "./transcribe";
+import { cmdTranscribe, parseCaptions } from "./transcribe";
 
 const fmt = (n: number): string => n.toFixed(3);
 
@@ -72,21 +74,6 @@ async function loadProject(path: string): Promise<Project> {
 
 async function saveProject(path: string, project: Project): Promise<void> {
 	await writeFile(path, serializeProject(project), "utf8");
-}
-
-function parseCaptions(raw: string, sourcePath: string): CaptionSegment[] {
-	const data: unknown = JSON.parse(raw);
-	const arr = Array.isArray(data) ? data : (data as { segments?: unknown })?.segments;
-	if (!Array.isArray(arr)) {
-		throw new Error(`${sourcePath}: expected CaptionSegment[] or { segments: [...] }`);
-	}
-	return arr.map((c, i) => {
-		const seg = c as Partial<CaptionSegment>;
-		if (typeof seg.startSec !== "number" || typeof seg.endSec !== "number") {
-			throw new Error(`${sourcePath}: segment #${i} missing numeric startSec/endSec`);
-		}
-		return { startSec: seg.startSec, endSec: seg.endSec, text: String(seg.text ?? "") };
-	});
 }
 
 function llmConfigFromEnv(): CuttiLlmConfig {
@@ -238,6 +225,12 @@ Usage:
   foxscreen edit add-media    <project.foxscreen> <sourcePath> [--name x] [--duration secs] [--out p]
   foxscreen edit remove-media <project.foxscreen> <assetId> [--out <project.foxscreen>]
 
+  foxscreen edit remove-words   <project.foxscreen> <transcript.json>
+      (--match "um,uh,so" | --indices "3,7,12-18") [--pad tight|balanced|loose]
+      [--source <path>] [--out p]      # transcript is SOURCE-time (from \`transcribe\`)
+  foxscreen edit remove-silence <project.foxscreen>
+      [--noise -30] [--min-dur 0.35] [--keep 0.08] [--source <path>] [--out p]
+
 transcript.json: CaptionSegment[] or { segments: [...] }, each { startSec, endSec, text }.
 \`transcribe\` needs ffmpeg on PATH; first run downloads Whisper weights, then offline.
 \`ai\` reads CUTTI_LLM_API_KEY (or OPENAI_API_KEY), CUTTI_LLM_BASE_URL, CUTTI_LLM_MODEL from env.
@@ -321,6 +314,34 @@ async function main(): Promise<void> {
 			}
 			if (sub === "remove-media" && args[0] && args[1]) {
 				return cmdEditRemoveMedia(args[0], args[1], flag(args, "--out", args[0]));
+			}
+			if (sub === "remove-words" && args[0] && args[1]) {
+				return cmdEditRemoveWords(args[0], args[1], {
+					match: flagOpt(args, "--match"),
+					indices: flagOpt(args, "--indices"),
+					source: flagOpt(args, "--source"),
+					pad: flag(args, "--pad", "balanced"),
+					outPath: flag(args, "--out", args[0]),
+				});
+			}
+			if (sub === "remove-silence" && args[0]) {
+				const noiseDb = Number(flag(args, "--noise", "-30"));
+				const minDurSec = Number(flag(args, "--min-dur", "0.35"));
+				const keepPadSec = Number(flag(args, "--keep", "0.08"));
+				for (const [label, v] of [
+					["--noise", noiseDb],
+					["--min-dur", minDurSec],
+					["--keep", keepPadSec],
+				] as const) {
+					if (!Number.isFinite(v)) throw new Error(`${label} must be a number`);
+				}
+				return cmdEditRemoveSilence(args[0], {
+					source: flagOpt(args, "--source"),
+					noiseDb,
+					minDurSec,
+					keepPadSec,
+					outPath: flag(args, "--out", args[0]),
+				});
 			}
 			usage();
 			process.exitCode = 1;
