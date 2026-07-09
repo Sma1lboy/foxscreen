@@ -32,6 +32,10 @@
 		   regresses; the dark theme below pulls them to the v2 mockup shades. */
 		--chrome: 30 30% 98%;
 		--panel: 30 40% 99%;
+		/* Timeline clip-kind hues (v3): audio = warm gold, text/caption = soft
+		   violet — terracotta stays reserved for interaction/selection. */
+		--audio: 42 75% 42%;
+		--textclip: 285 40% 48%;
 		--chart-1: 12 76% 61%;
 		--chart-2: 173 58% 39%;
 		--chart-3: 197 37% 24%;
@@ -64,6 +68,9 @@
 		/* App chrome (#0d0e10) + panel surfaces (#121417) for the v2 redesign. */
 		--chrome: 220 11% 6%;
 		--panel: 214 12% 8%;
+		/* v3 clip-kind hues on dark: bright gold audio, soft violet text. */
+		--audio: 44 85% 62%;
+		--textclip: 285 55% 72%;
 		--chart-1: 220 70% 50%;
 		--chart-2: 160 60% 45%;
 		--chart-3: 30 80% 55%;

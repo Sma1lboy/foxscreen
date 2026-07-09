@@ -30,6 +30,7 @@ import { useScopedT } from "@/contexts/I18nContext";
 import { ASSET_DRAG_MIME, type MediaAsset } from "../MediaBin";
 import {
 	clipDuration,
+	clipSpeed,
 	clipEndSec,
 	clipsInMarquee,
 	clipsTotalDuration,
@@ -889,9 +890,11 @@ export const ClipTimeline = forwardRef<ClipTimelineHandle, ClipTimelineProps>(fu
 										const left = TRACK_HEADER_WIDTH + clip.startSec * pxPerSec;
 										const width = Math.max(2, clipDuration(clip) * pxPerSec);
 										const isAudio = track.kind === "audio";
+										const isText = clip.kind === "text";
 										const locked = track.locked;
-										const thumb = isAudio ? null : thumbs[clip.sourcePath];
+										const thumb = isAudio || isText ? null : thumbs[clip.sourcePath];
 										const peaks = isAudio ? waveforms[clip.sourcePath] : null;
+										const speed = clipSpeed(clip);
 										return (
 											<div
 												key={clip.id}
@@ -901,10 +904,12 @@ export const ClipTimeline = forwardRef<ClipTimelineHandle, ClipTimelineProps>(fu
 														: "cursor-grab active:cursor-grabbing"
 												} ${
 													isSelected
-														? "border-primary bg-primary/30 ring-1 ring-primary"
-														: isAudio
-															? "border-emerald-500/40 bg-emerald-500/20 hover:bg-emerald-500/30"
-															: "border-primary/40 bg-primary/15 hover:bg-primary/25"
+														? "border-[1.5px] border-primary bg-primary/15"
+														: isText
+															? "border-[hsl(var(--textclip)/0.5)] bg-[hsl(var(--textclip)/0.15)] hover:bg-[hsl(var(--textclip)/0.24)]"
+															: isAudio
+																? "border-[hsl(var(--audio)/0.45)] bg-[hsl(var(--audio)/0.14)] hover:bg-[hsl(var(--audio)/0.22)]"
+																: "border-foreground/20 bg-foreground/10 hover:bg-foreground/[0.15]"
 												}`}
 												style={{ left, width }}
 												onPointerDown={(e) => beginDrag(e, clip, "move")}
@@ -928,7 +933,7 @@ export const ClipTimeline = forwardRef<ClipTimelineHandle, ClipTimelineProps>(fu
 												{/* Audio waveform from downsampled peaks. */}
 												{peaks && peaks.length > 0 && (
 													<svg
-														className="pointer-events-none absolute inset-0 h-full w-full text-emerald-400"
+														className="pointer-events-none absolute inset-0 h-full w-full text-[hsl(var(--audio))]"
 														viewBox={`0 0 ${peaks.length} 100`}
 														preserveAspectRatio="none"
 														aria-hidden="true"
@@ -948,11 +953,21 @@ export const ClipTimeline = forwardRef<ClipTimelineHandle, ClipTimelineProps>(fu
 													/>
 												)}
 												<span
-													className={`pointer-events-none z-[1] mx-2 truncate text-foreground ${
+													className={`pointer-events-none z-[1] mx-2 flex min-w-0 items-center gap-1 text-foreground ${
 														thumb ? "rounded bg-background/55 px-1 py-0.5 backdrop-blur-[1px]" : ""
 													}`}
 												>
-													{clip.name}
+													{isText && (
+														<span className="font-mono text-[10px] font-bold text-[hsl(var(--textclip))]">
+															T
+														</span>
+													)}
+													<span className="truncate">{clip.name}</span>
+													{speed !== 1 && (
+														<span className="rounded bg-background/60 px-1 font-mono text-[10px] text-foreground/90">
+															{speed}x
+														</span>
+													)}
 												</span>
 												{/* Right trim handle (hidden on locked lanes) */}
 												{!locked && (
