@@ -57,6 +57,7 @@ import {
 	cmdEditExportFcpxml,
 	cmdEditInspect,
 	cmdEditInspectColor,
+	cmdEditMediaStatus,
 	cmdEditRemoveMedia,
 	cmdEditRemoveSilence,
 	cmdEditRemoveWords,
@@ -227,7 +228,9 @@ Usage:
   foxscreen edit inspect      <project.foxscreen> [--json]
   foxscreen edit apply        <project.foxscreen> <ops.json> [--out <project.foxscreen>]
   foxscreen edit ops
-  foxscreen edit add-media    <project.foxscreen> <sourcePath> [--name x] [--duration secs] [--out p]
+  foxscreen edit add-media    <project.foxscreen> <sourcePath> [--name x] [--duration secs]
+      [--origin <kind>:<composition path>] [--out p]   # 生成式素材:记原文件索引+指纹
+  foxscreen edit media-status <project.foxscreen>      # 生成式素材新鲜度报告(stale=需外部重渲)
   foxscreen edit remove-media <project.foxscreen> <assetId> [--out <project.foxscreen>]
 
   foxscreen edit remove-words   <project.foxscreen> <transcript.json>
@@ -321,8 +324,12 @@ async function main(): Promise<void> {
 				return cmdEditAddMedia(args[0], args[1], {
 					name: flagOpt(args, "--name"),
 					duration,
+					origin: flagOpt(args, "--origin"),
 					outPath: flag(args, "--out", args[0]),
 				});
+			}
+			if (sub === "media-status" && args[0]) {
+				return cmdEditMediaStatus(args[0]);
 			}
 			if (sub === "remove-media" && args[0] && args[1]) {
 				return cmdEditRemoveMedia(args[0], args[1], flag(args, "--out", args[0]));

@@ -89,6 +89,10 @@ keep/cut 初剪(启发式去口头禅 / 自带 key LLM)→ 标准 NLE 多轨时�
    口播链全覆盖;transform/crop/调色/字幕/多层合成属 GUI 导出,缺什么打什么 warning);
    `edit export-fcpxml` = core `timeline/fcpxml.ts` 纯生成(spine+gap/连接 clip/title/timeMap 变速/
    adjust-transform/crop/音量 dB,调色与 flip 不带并警告),Resolve/FCP 可直接导入。
+   **生成式素材(Remotion/HyperFrames 等渲染产物)**:引擎零耦合——clip 只认渲染出的 sourcePath;
+   `add-media --origin "<kind>:<comp路径>"` 在 mediaLibrary 资产上记**原文件索引 + 指纹**(mtime:size),
+   `edit media-status` 报 fresh/stale/missing(源 comp 改了 = stale + 指路重渲)。foxscreen 不负责渲染,
+   重渲循环归外部工具/skill,再 add-media 刷新指纹——dynamic-link 的解耦版。
    **`edit add-media/remove-media`** = 独立子命令(不进 ops 批,mediaLibrary 是项目级概念不进纯 timeline 模型):
    按 `sourcePath` 去重(重复添加 = 更新 name/duration,不重复建条目),`stat` 兜底探测文件大小;
    `addClip` 本身只需 `sourcePath` 就能播,注册进 mediaLibrary 只是为了 GUI 媒体库里看得见,非必需。

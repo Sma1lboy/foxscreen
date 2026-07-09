@@ -48,7 +48,29 @@ interface MediaAssetEntry {
 	size?: number;
 	thumbnail?: string | null;
 	peaks?: number[];
+	/**
+	 * For GENERATED media (a Remotion/HyperFrames/etc. render): where it came
+	 * from. foxscreen never renders these itself — the origin is an index back
+	 * to the source composition plus a freshness fingerprint, so tooling can
+	 * detect staleness and re-render externally. Engine-agnostic by design.
+	 */
+	origin?: {
+		/** Renderer family, free-form ("hyperframes", "remotion", …). */
+		kind: string;
+		/** The source composition file the rendered media came from. */
+		path: string;
+		/** `mtime:size` of the origin at registration — staleness check basis. */
+		fingerprint?: string;
+	};
 	[key: string]: unknown;
+}
+
+/** Cheap freshness fingerprint of a file (mtime ms + size). */
+async function fileFingerprint(path: string): Promise<string | undefined> {
+	return stat(path).then(
+		(st) => `${Math.round(st.mtimeMs)}:${st.size}`,
+		() => undefined,
+	);
 }
 
 /** The slice of a desktop editor project file this command reads/writes. */
@@ -600,6 +622,57 @@ export async function cmdEditSync(
 	);
 }
 
+/**
+ * `edit media-status` — freshness report for GENERATED assets (those with an
+ * `origin` index). foxscreen never re-renders; it only tells the agent which
+ * rendered files are stale (source composition changed since registration) or
+ * broken (files missing), so the external renderer (HyperFrames/Remotion/…)
+ * can be re-run and the asset re-registered via add-media.
+ */
+export async function cmdEditMediaStatus(projectPath: string): Promise<void> {
+	const data = await loadEditorProject(projectPath);
+	const assets = data.mediaLibrary ?? [];
+	const report = [];
+	for (const asset of assets) {
+		const rendered = asset.path ? await fileFingerprint(asset.path) : undefined;
+		if (!asset.origin) {
+			report.push({
+				id: asset.id,
+				path: asset.path,
+				status: rendered ? "plain" : "missing-file",
+			});
+			continue;
+		}
+		const originNow = await fileFingerprint(asset.origin.path);
+		let status: string;
+		if (!rendered) status = "missing-render";
+		else if (!originNow) status = "missing-origin";
+		else if (!asset.origin.fingerprint) status = "unknown-freshness";
+		else if (originNow !== asset.origin.fingerprint) status = "stale";
+		else status = "fresh";
+		report.push({
+			id: asset.id,
+			path: asset.path,
+			origin: { kind: asset.origin.kind, path: asset.origin.path },
+			status,
+		});
+	}
+	const stale = report.filter((r) => r.status === "stale" || r.status.startsWith("missing"));
+	console.log(
+		JSON.stringify(
+			{
+				assets: report,
+				hint:
+					stale.length > 0
+						? "stale/missing: re-render with the origin's own tool, then `edit add-media <rendered> --origin <kind>:<path>` to refresh the fingerprint"
+						: "all generated assets are fresh",
+			},
+			null,
+			2,
+		),
+	);
+}
+
 /** Break between caption groups when the source gap between segments exceeds this. */
 const CAPTION_GAP_BREAK_SEC = 1.0;
 
@@ -802,7 +875,13 @@ export async function cmdEditRemoveSilence(
 export async function cmdEditAddMedia(
 	projectPath: string,
 	sourcePath: string,
-	opts: { name?: string; duration?: number; outPath: string },
+	opts: {
+		name?: string;
+		duration?: number;
+		/** "kind:/abs/path" — index back to the generating composition. */
+		origin?: string;
+		outPath: string;
+	},
 ): Promise<void> {
 	const data = await loadEditorProject(projectPath);
 	const library = data.mediaLibrary ?? [];
@@ -810,6 +889,24 @@ export async function cmdEditAddMedia(
 		(s) => s.size,
 		() => undefined,
 	);
+
+	let origin: MediaAssetEntry["origin"];
+	if (opts.origin) {
+		const sep = opts.origin.indexOf(":");
+		if (sep <= 0 || sep === opts.origin.length - 1) {
+			throw new Error(`--origin must be "<kind>:<composition path>", got "${opts.origin}"`);
+		}
+		const kind = opts.origin.slice(0, sep);
+		const originPath = opts.origin.slice(sep + 1);
+		origin = {
+			kind,
+			path: originPath,
+			...(await fileFingerprint(originPath).then((f) => (f ? { fingerprint: f } : {}))),
+		};
+		if (!origin.fingerprint) {
+			console.log(`  ⚠ origin ${originPath} is not readable here — staleness checks disabled`);
+		}
+	}
 
 	const existing = library.find((m) => m.path === sourcePath);
 	let entry: MediaAssetEntry;
@@ -820,6 +917,7 @@ export async function cmdEditAddMedia(
 			...(opts.name !== undefined ? { name: opts.name } : {}),
 			...(opts.duration !== undefined ? { duration: opts.duration } : {}),
 			...(size !== undefined ? { size } : {}),
+			...(origin !== undefined ? { origin } : {}),
 		};
 		verb = "updated";
 	} else {
@@ -830,6 +928,7 @@ export async function cmdEditAddMedia(
 			type: classifyAsset(opts.name ?? sourcePath),
 			...(opts.duration !== undefined ? { duration: opts.duration } : {}),
 			...(size !== undefined ? { size } : {}),
+			...(origin !== undefined ? { origin } : {}),
 		};
 		verb = "added";
 	}

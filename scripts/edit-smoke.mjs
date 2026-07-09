@@ -6,7 +6,7 @@
 // wrapper fails selftest instead of surfacing only when an agent hits it live.
 
 import { execSync, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -90,6 +90,21 @@ assert(
 	afterRename.mediaLibrary.find((m) => m.path === media)?.name === "Renamed",
 	"re-adding the same sourcePath must update name in place",
 );
+
+// Generated-asset origin tracking: register with --origin, then touching the
+// composition must flip the freshness report to stale.
+const comp = join(dir, "comp.html");
+writeFileSync(comp, "<html>v1</html>");
+const gen = join(dir, "generated.mp4");
+writeFileSync(gen, "rendered bytes");
+const withGen = join(dir, "with-gen.foxscreen");
+run("edit", "add-media", withMedia, gen, "--origin", `hyperframes:${comp}`, "--out", withGen);
+const freshOut = run("edit", "media-status", withGen);
+assert(freshOut.includes('"status": "fresh"'), "just-registered generated asset must be fresh");
+const later = new Date(Date.now() + 2000);
+utimesSync(comp, later, later);
+const staleOut = run("edit", "media-status", withGen);
+assert(staleOut.includes('"status": "stale"'), "touched composition must report stale");
 
 const removed = join(dir, "removed.foxscreen");
 run("edit", "remove-media", withMedia, added.id, "--out", removed);

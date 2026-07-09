@@ -123,6 +123,13 @@ $CLI edit add-media <project.foxscreen> <sourcePath> [--name x] [--duration secs
 $CLI edit remove-media <project.foxscreen> <assetId> [--out p]
 ```
 
+For GENERATED media (a HyperFrames/Remotion render), register with
+`--origin "<kind>:<composition path>"` — foxscreen indexes the source
+composition + a freshness fingerprint. `$CLI edit media-status <project>`
+reports stale assets (composition changed since the render): re-render with
+that tool, then re-run add-media to refresh. foxscreen never renders
+compositions itself.
+
 Use `add-media` before `addClip`ing a brand-new source so it also shows up in
 the GUI's media bin — it dedups by `sourcePath` (re-adding the same path
 updates name/duration instead of creating a duplicate) and prints the
