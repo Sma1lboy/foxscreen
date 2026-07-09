@@ -78,6 +78,13 @@ export interface TimelineClip {
 	flipH?: boolean;
 	/** Mirror the picture vertically (default false). */
 	flipV?: boolean;
+	/**
+	 * Canvas-feasible effects (defaults off). blur in output px (0–100);
+	 * vignette 0–1 darkened-corner strength; grain 0–1 film-noise strength.
+	 * Convolution/pixel effects (glow, sharpen, chroma-key) need the planned
+	 * WebGL pipeline and are not modelled yet.
+	 */
+	effects?: { blur?: number; vignette?: number; grain?: number };
 
 	// --- text clips (kind "text") — overlays drawn on top of the picture ---
 	/** Clip kind (default "video"). Text clips are excluded from video sequencing/audio. */
@@ -150,6 +157,28 @@ export function clipCrop(clip: Pick<TimelineClip, "crop">): ClipCrop {
 		right *= k;
 	}
 	return { top, right, bottom, left };
+}
+
+/** Defaulted + clamped effects (see {@link TimelineClip.effects}). */
+export interface ClipEffects {
+	blur: number;
+	vignette: number;
+	grain: number;
+}
+
+export function clipEffects(clip: Pick<TimelineClip, "effects">): ClipEffects {
+	const clamp = (v: number | undefined, max: number) =>
+		v !== undefined && Number.isFinite(v) ? Math.max(0, Math.min(max, v)) : 0;
+	return {
+		blur: clamp(clip.effects?.blur, 100),
+		vignette: clamp(clip.effects?.vignette, 1),
+		grain: clamp(clip.effects?.grain, 1),
+	};
+}
+
+/** True when any effect is active. */
+export function hasEffects(fx: ClipEffects): boolean {
+	return fx.blur > 0 || fx.vignette > 0 || fx.grain > 0;
 }
 
 /** True when any inset is non-zero (callers can skip crop work entirely). */

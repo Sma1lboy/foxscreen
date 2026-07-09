@@ -94,6 +94,8 @@ export interface ClipPatch {
 	/** Mirror horizontally / vertically (default false). */
 	flipH?: boolean;
 	flipV?: boolean;
+	/** Canvas effects: blur px (0–100), vignette 0–1, grain 0–1; `null` clears. */
+	effects?: { blur?: number; vignette?: number; grain?: number } | null;
 	/** New content for a text clip (rejected on video clips). */
 	text?: string;
 	/** Style patch for a text clip; `null` clears back to defaults. */
@@ -581,6 +583,7 @@ function applyOne(
 					key === "crop" ||
 					key === "flipH" ||
 					key === "flipV" ||
+					key === "effects" ||
 					key === "text" ||
 					key === "textStyle" ||
 					(CLIP_PATCH_NUMERIC_KEYS as readonly string[]).includes(key);
@@ -613,6 +616,17 @@ function applyOne(
 					`speed must be within [${MIN_CLIP_SPEED}, ${MAX_CLIP_SPEED}], got ${patch.speed}`,
 				);
 			}
+			if (patch.effects !== undefined && patch.effects !== null) {
+				const FX_MAX: Record<string, number> = { blur: 100, vignette: 1, grain: 1 };
+				for (const [k, v] of Object.entries(patch.effects) as Array<[string, number | undefined]>) {
+					if (!(k in FX_MAX)) {
+						throw new TimelineOpError(i, `effects only accepts blur/vignette/grain, got "${k}"`);
+					}
+					if (v !== undefined && (!Number.isFinite(v) || v < 0 || v > (FX_MAX[k] as number))) {
+						throw new TimelineOpError(i, `effects.${k} must be within [0, ${FX_MAX[k]}], got ${v}`);
+					}
+				}
+			}
 			if (patch.crop !== undefined && patch.crop !== null) {
 				const CROP_KEYS = ["top", "right", "bottom", "left"];
 				for (const [k, v] of Object.entries(patch.crop) as Array<[string, number | undefined]>) {
@@ -638,9 +652,11 @@ function applyOne(
 				...patch,
 				crop: patch.crop ?? clip.crop,
 				textStyle: patch.textStyle ?? clip.textStyle,
+				effects: patch.effects ?? clip.effects,
 			};
 			if (patch.crop === null) delete next.crop;
 			if (patch.textStyle === null) delete next.textStyle;
+			if (patch.effects === null) delete next.effects;
 			// Writing a static value takes the property back off its animation.
 			if (clip.keyframes) {
 				const kfs = { ...clip.keyframes };

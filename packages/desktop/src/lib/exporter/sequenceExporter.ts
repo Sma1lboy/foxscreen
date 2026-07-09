@@ -38,6 +38,7 @@ import {
 	clipColor,
 	clipCompositeOperation,
 	clipCrop,
+	clipEffects,
 	clipOpacity,
 	clipSourceTimeAt,
 	clipSpeed,
@@ -157,10 +158,15 @@ function drawClipLayer(
 	const drawW = srcW * baseScale;
 	const drawH = srcH * baseScale;
 	const { tx, ty, scale, rotateRad } = clipTransform(clip);
+	const fx = clipEffects(clip);
 	ctx.save();
 	ctx.globalAlpha = clipOpacity(clip);
 	ctx.globalCompositeOperation = clipCompositeOperation(clip);
-	ctx.filter = buildClipCanvasFilter(clipColor(clip));
+	const colorFilter = buildClipCanvasFilter(clipColor(clip));
+	ctx.filter =
+		fx.blur > 0
+			? `${colorFilter === "none" ? "" : `${colorFilter} `}blur(${fx.blur.toFixed(1)}px)`
+			: colorFilter;
 	ctx.translate(outWidth / 2 + tx, outHeight / 2 + ty);
 	ctx.rotate(rotateRad);
 	// Flip mirrors the (possibly cropped) picture around the clip's own centre.
@@ -187,7 +193,59 @@ function drawClipLayer(
 	} else {
 		ctx.drawImage(frame, -drawW / 2, -drawH / 2, drawW, drawH);
 	}
+	if (fx.vignette > 0 || fx.grain > 0) {
+		ctx.filter = "none";
+		ctx.globalCompositeOperation = "source-over";
+		if (fx.vignette > 0) {
+			// Darkened corners over the drawn frame (still in the clip's local space).
+			const rInner = Math.min(drawW, drawH) * 0.35;
+			const rOuter = Math.sqrt(drawW * drawW + drawH * drawH) / 2;
+			const grad = ctx.createRadialGradient(0, 0, rInner, 0, 0, rOuter);
+			grad.addColorStop(0, "rgba(0,0,0,0)");
+			grad.addColorStop(1, `rgba(0,0,0,${(fx.vignette * 0.85).toFixed(3)})`);
+			ctx.fillStyle = grad;
+			ctx.fillRect(-drawW / 2, -drawH / 2, drawW, drawH);
+		}
+		if (fx.grain > 0) {
+			const pattern = ctx.createPattern(grainTile(), "repeat");
+			if (pattern) {
+				ctx.globalAlpha = clipOpacity(clip) * fx.grain * 0.35;
+				// Shift the tile per call so the noise "boils" instead of looking
+				// like a dirty lens (frame-to-frame variation via a rolling offset).
+				grainPhase = (grainPhase + 37) % GRAIN_TILE_SIZE;
+				ctx.translate(grainPhase, GRAIN_TILE_SIZE - grainPhase);
+				ctx.fillStyle = pattern;
+				ctx.fillRect(
+					-drawW / 2 - grainPhase,
+					-drawH / 2 - (GRAIN_TILE_SIZE - grainPhase),
+					drawW + GRAIN_TILE_SIZE,
+					drawH + GRAIN_TILE_SIZE,
+				);
+			}
+		}
+	}
 	ctx.restore();
+}
+
+const GRAIN_TILE_SIZE = 128;
+let grainCanvas: OffscreenCanvas | null = null;
+let grainPhase = 0;
+
+/** Lazily build one monochrome noise tile; tiled + offset per frame for grain. */
+function grainTile(): OffscreenCanvas {
+	if (grainCanvas) return grainCanvas;
+	grainCanvas = new OffscreenCanvas(GRAIN_TILE_SIZE, GRAIN_TILE_SIZE);
+	const gctx = grainCanvas.getContext("2d") as OffscreenCanvasRenderingContext2D;
+	const img = gctx.createImageData(GRAIN_TILE_SIZE, GRAIN_TILE_SIZE);
+	for (let i = 0; i < img.data.length; i += 4) {
+		const v = Math.floor(Math.random() * 256);
+		img.data[i] = v;
+		img.data[i + 1] = v;
+		img.data[i + 2] = v;
+		img.data[i + 3] = 255;
+	}
+	gctx.putImageData(img, 0, 0);
+	return grainCanvas;
 }
 
 /**

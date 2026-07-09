@@ -270,6 +270,29 @@ describe("applyTimelineOps — insertClip", () => {
 	});
 });
 
+describe("applyTimelineOps — effects", () => {
+	it("setClip accepts blur/vignette/grain, validates ranges, null clears", () => {
+		const { state: next } = apply(state(), {
+			op: "setClip",
+			clipId: "c1",
+			patch: { effects: { blur: 8, vignette: 0.4 } },
+		});
+		expect(next.clips[0]?.effects).toEqual({ blur: 8, vignette: 0.4 });
+		const { state: cleared } = apply(next, {
+			op: "setClip",
+			clipId: "c1",
+			patch: { effects: null },
+		});
+		expect(cleared.clips[0]?.effects).toBeUndefined();
+		expect(() =>
+			apply(state(), { op: "setClip", clipId: "c1", patch: { effects: { vignette: 3 } } }),
+		).toThrow(/within \[0, 1\]/);
+		expect(() =>
+			apply(state(), { op: "setClip", clipId: "c1", patch: { effects: { glow: 1 } as never } }),
+		).toThrow(/blur\/vignette\/grain/);
+	});
+});
+
 describe("applyTimelineOps — rippleDeleteRanges", () => {
 	it("cuts the slice out of every track by default and prunes dead transitions", () => {
 		const s: TimelineState = {
