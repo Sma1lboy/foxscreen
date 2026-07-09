@@ -74,6 +74,15 @@ button:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--primary);o
 .launch-foot button{color:var(--muted);padding:7px 12px;border-radius:var(--r-s)}
 .launch-foot button:hover{background:var(--panel);color:var(--text)}
 
+/* macOS 窗口红绿灯(desktop app!)—— 顶栏左侧固定让位 */
+.traffic{display:flex;gap:8px;align-items:center;padding:0 10px 0 4px;flex:none}
+.traffic i{width:12px;height:12px;border-radius:50%;display:block}
+.traffic i:nth-child(1){background:#ff5f57}
+.traffic i:nth-child(2){background:#febc2e}
+.traffic i:nth-child(3){background:#28c840}
+.traffic:hover i{filter:brightness(.85)}
+#launcher .traffic{position:absolute;top:14px;left:14px}
+
 /* ============ 编辑器 ============ */
 #editor{background:var(--bg)}
 /* 顶栏:左菜单 / 中项目 / 右动作,三分组 */
@@ -91,12 +100,11 @@ button:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--primary);o
 .icon-btn{width:29px;height:29px;display:grid;place-items:center;border-radius:var(--r-s);color:var(--muted)}
 .icon-btn:hover{background:var(--panel);color:var(--text)}
 .divi{width:1px;height:18px;background:var(--line-soft);margin:0 4px}
-.btn-primary{background:linear-gradient(180deg,var(--primary),var(--primary-deep));color:oklch(15% .02 40);
-  font-weight:700;font-size:12.5px;padding:7px 16px;border-radius:8px;
-  box-shadow:0 1px 0 oklch(100% 0 0/.15) inset, 0 4px 14px var(--primary-glow);
-  transition:transform .12s ease,box-shadow .16s ease}
-.btn-primary:hover{transform:translateY(-1px);box-shadow:0 6px 18px oklch(70% .145 45/.3)}
-.btn-primary:active{transform:scale(.97)}
+.btn-primary{background:oklch(62% 0.16 40);color:#fff;
+  font-weight:600;font-size:12.5px;padding:7.5px 16px;border-radius:8px;letter-spacing:.01em;
+  transition:background .14s ease,transform .12s ease}
+.btn-primary:hover{background:oklch(66% 0.16 41)}
+.btn-primary:active{transform:scale(.97);background:oklch(58% 0.16 40)}
 
 .body-row{flex:1;display:flex;min-height:0;padding:10px;gap:10px}
 /* 左 rail + 面板 */
@@ -119,7 +127,7 @@ button:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--primary);o
 .seg button{flex:1;padding:5.5px 10px;border-radius:7px;color:var(--muted);font-size:12px;font-weight:500;
   transition:background .14s ease,color .14s ease}
 .seg button:hover{color:var(--text)}
-.seg button.on{background:var(--primary);color:oklch(15% .02 40);font-weight:600}
+.seg button.on{background:oklch(62% 0.16 40);color:#fff;font-weight:600}
 .panel .seg{margin:0 14px 10px}
 .search{margin:0 14px 10px;background:var(--inset);border-radius:8px;display:flex;align-items:center;
   padding:7px 10px;gap:7px;color:var(--faint)}
@@ -146,7 +154,7 @@ button:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--primary);o
   border:1px dashed var(--line);display:grid;place-items:center;color:var(--faint)}
 .empty-state p{color:var(--muted);margin-bottom:14px;font-size:13px}
 .empty-state small{display:block;color:var(--faint);margin-top:10px;font-size:11.5px}
-.empty-state kbd{font-family:var(--mono);font-size:10.5px;background:var(--inset);
+.empty-state kbd{font-family:var(--mono);font-size:10.5px;color:var(--muted);background:var(--inset);
   border:1px solid var(--line-soft);border-bottom-width:2px;padding:1px 5px;border-radius:4px}
 .transport{position:absolute;left:16px;right:16px;bottom:12px;display:flex;align-items:center;gap:12px;
   background:oklch(14% .008 50/.72);backdrop-filter:blur(8px);border:1px solid var(--line-soft);
@@ -249,6 +257,7 @@ svg{display:block}
 
 <!-- ================= 启动页 ================= -->
 <main class="view" id="launcher">
+  <span class="traffic" aria-hidden="true"><i></i><i></i><i></i></span>
   <div class="launch-wrap">
     <header class="wordmark"><h1>fox<i>screen</i></h1><span>v0.2</span></header>
     <p class="launch-sub">项目空间 <code>~/foxscreen/</code> · 3 个项目</p>
@@ -280,6 +289,7 @@ svg{display:block}
 <!-- ================= 编辑器 ================= -->
 <div class="view hidden" id="editor">
   <header class="topbar">
+    <span class="traffic" aria-hidden="true"><i></i><i></i><i></i></span>
     <span class="brand">fox<i>screen</i></span>
     <nav class="menu" aria-label="主菜单">
       <button>File</button><button>Edit</button><button>View</button><button>Help</button>
