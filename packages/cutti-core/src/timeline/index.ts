@@ -9,5 +9,6 @@
 export * from "./clipModel";
 export * from "./fromFlat";
 export * from "./ops";
+export * from "./sourceMap";
 export * from "./trackModel";
 export * from "./transitionModel";
