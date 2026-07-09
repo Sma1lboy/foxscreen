@@ -168,6 +168,7 @@ async function listWorkspaceProjects() {
 		mtimeMs: number;
 		clipCount: number;
 		durationSec: number;
+		spans: Array<{ start: number; end: number; track: number; kind: string | null }>;
 	}> = [];
 	try {
 		if (!(await exists(workspaceDir))) return { success: true, projects, workspaceDir };
@@ -184,6 +185,8 @@ async function listWorkspaceProjects() {
 						inSec: number;
 						outSec: number;
 						speed?: number;
+						trackIndex?: number;
+						kind?: string | null;
 					}>;
 				};
 				const clips = Array.isArray(data.timelineClips) ? data.timelineClips : [];
@@ -192,12 +195,24 @@ async function listWorkspaceProjects() {
 					const speed = c.speed && Number.isFinite(c.speed) && c.speed > 0 ? c.speed : 1;
 					durationSec = Math.max(durationSec, c.startSec + Math.max(0, c.outSec - c.inSec) / speed);
 				}
+				// Normalized clip spans → the card's mini-timeline thumbnail.
+				const spans = clips.slice(0, 32).map((c) => {
+					const speed = c.speed && Number.isFinite(c.speed) && c.speed > 0 ? c.speed : 1;
+					const len = Math.max(0, c.outSec - c.inSec) / speed;
+					return {
+						start: durationSec > 0 ? c.startSec / durationSec : 0,
+						end: durationSec > 0 ? (c.startSec + len) / durationSec : 0,
+						track: typeof c.trackIndex === "number" ? c.trackIndex : 0,
+						kind: c.kind ?? null,
+					};
+				});
 				projects.push({
 					name: entry.name,
 					path: projectPath,
 					mtimeMs: info.mtime ? info.mtime.getTime() : 0,
 					clipCount: clips.length,
 					durationSec,
+					spans,
 				});
 			} catch {
 				// Unreadable/corrupt project — skip rather than break the launcher.

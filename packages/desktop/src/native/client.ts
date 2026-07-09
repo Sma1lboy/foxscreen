@@ -19,6 +19,8 @@ export interface WorkspaceProjectEntry {
 	mtimeMs: number;
 	clipCount: number;
 	durationSec: number;
+	/** Normalized (0-1) clip spans for the card's mini-timeline thumbnail. */
+	spans?: Array<{ start: number; end: number; track: number; kind: string | null }>;
 }
 export interface WorkspaceProjectsResult {
 	success: boolean;

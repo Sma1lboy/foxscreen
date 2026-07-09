@@ -126,6 +126,13 @@ function bridgeData(domain: string, action: string): unknown {
 								mtimeMs: Date.now() - 2 * 3600_000,
 								clipCount: 5,
 								durationSec: 15,
+								spans: [
+									{ start: 0, end: 0.2, track: 0, kind: null },
+									{ start: 0.2, end: 0.47, track: 0, kind: null },
+									{ start: 0.47, end: 0.73, track: 0, kind: null },
+									{ start: 0.73, end: 1, track: 0, kind: null },
+									{ start: 0.21, end: 0.45, track: 1, kind: "text" },
+								],
 							},
 							{
 								name: "talk-demo",
@@ -133,6 +140,14 @@ function bridgeData(domain: string, action: string): unknown {
 								mtimeMs: Date.now() - 26 * 3600_000,
 								clipCount: 13,
 								durationSec: 7.6,
+								spans: [
+									{ start: 0, end: 0.34, track: 0, kind: null },
+									{ start: 0.34, end: 0.58, track: 0, kind: null },
+									{ start: 0.58, end: 0.86, track: 0, kind: null },
+									{ start: 0.86, end: 1, track: 0, kind: null },
+									{ start: 0.05, end: 0.3, track: 1, kind: "text" },
+									{ start: 0.4, end: 0.62, track: 1, kind: "text" },
+								],
 							},
 						],
 					}

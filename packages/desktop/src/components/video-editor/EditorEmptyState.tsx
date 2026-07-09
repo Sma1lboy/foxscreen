@@ -242,7 +242,38 @@ export function EditorEmptyState({
 									onClick={() => void openWorkspaceProject(proj)}
 									className="group overflow-hidden rounded-xl border border-border/60 bg-panel text-left transition-colors hover:border-border"
 								>
-									<div className="relative h-16 bg-[repeating-linear-gradient(90deg,hsl(var(--muted))_0_34px,hsl(var(--accent))_34px_36px)]">
+									<div className="relative h-16 bg-background/60 p-2">
+										{/* Mini-timeline: the project's real clip layout, one row per track. */}
+										{proj.spans && proj.spans.length > 0 ? (
+											<div className="flex h-full flex-col justify-center gap-[3px]">
+												{Array.from(new Set(proj.spans.map((s) => s.track).sort((a, b) => a - b)))
+													.slice(0, 3)
+													.map((track) => (
+														<div key={track} className="relative h-[9px]">
+															{proj.spans
+																?.filter((s) => s.track === track)
+																.map((s, i) => (
+																	<div
+																		key={`${track}-${i}-${s.start}`}
+																		className={`absolute inset-y-0 rounded-[2px] ${
+																			s.kind === "text"
+																				? "bg-[hsl(var(--textclip)/0.7)]"
+																				: "bg-muted-foreground/40"
+																		}`}
+																		style={{
+																			left: `${Math.max(0, Math.min(100, s.start * 100))}%`,
+																			width: `${Math.max(1.5, (Math.min(1, s.end) - Math.max(0, s.start)) * 100)}%`,
+																		}}
+																	/>
+																))}
+														</div>
+													))}
+											</div>
+										) : (
+											<div className="flex h-full items-center justify-center">
+												<Film className="h-5 w-5 text-muted-foreground/40" />
+											</div>
+										)}
 										<span className="absolute bottom-1.5 right-1.5 rounded bg-background/70 px-1.5 py-0.5 font-mono text-[10px] text-foreground/90">
 											{fmtDuration(proj.durationSec)}
 										</span>
