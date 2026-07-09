@@ -149,7 +149,7 @@ function NumberField({
 }
 
 const TAB_TRIGGER_CLASS =
-	"flex-1 rounded-md text-xs data-[state=active]:bg-primary/10 data-[state=active]:text-primary data-[state=active]:shadow-none";
+	"flex-1 rounded-[7px] text-[12px] font-medium text-muted-foreground hover:text-foreground data-[state=active]:bg-[hsl(16_65%_51%)] data-[state=active]:font-semibold data-[state=active]:text-white data-[state=active]:shadow-none";
 
 /**
  * Left-panel inspector for one selected timeline clip, organised into three tabs:
@@ -192,7 +192,7 @@ export function ClipInspector({ clip, onChange, onPreview, onCommit, t }: ClipIn
 			</div>
 
 			<Tabs defaultValue="properties" className="flex min-h-0 flex-1 flex-col">
-				<TabsList className="m-2 flex h-9 bg-muted/60">
+				<TabsList className="m-2 flex h-9 rounded-[9px] bg-muted/60 p-[3px] gap-[2px]">
 					<TabsTrigger value="properties" className={TAB_TRIGGER_CLASS}>
 						{t("clipInspector.tabProperties")}
 					</TabsTrigger>

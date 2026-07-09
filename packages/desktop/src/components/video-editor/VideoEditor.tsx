@@ -3,10 +3,8 @@ import type { Span } from "dnd-timeline";
 import {
 	Captions,
 	Download,
-	FolderOpen,
 	Languages,
 	Redo2,
-	Save,
 	Scissors,
 	Sparkles,
 	Undo2,
@@ -3691,16 +3689,24 @@ export default function VideoEditor() {
 						<TopMenu label={tm("view")} items={viewMenu} />
 						<TopMenu label={tm("help")} items={helpMenu} />
 					</nav>
-					<span className="h-4 w-px bg-border" />
-					<div className="flex items-center gap-1 min-w-0 text-[12px] font-medium text-muted-foreground">
-						<span className="truncate max-w-[180px]">{projectName}</span>
-						<span className="whitespace-nowrap text-[11px] text-muted-foreground/70">
-							· {hasUnsavedChanges ? tm("unsaved") : tm("autosaved")}
-						</span>
-					</div>
 				</div>
 
-				<span className="flex-1" />
+				{/* Center cluster: project identity + save state (v3: calm 4px dot). */}
+				<div
+					className="flex min-w-0 flex-1 items-center justify-center gap-2"
+					style={{ WebkitAppRegion: "drag" } as CSSProperties}
+				>
+					<span className="truncate max-w-[220px] text-[12.5px] font-semibold text-foreground">
+						{projectName}
+					</span>
+					<span className="flex items-center gap-1.5 text-[11px] text-muted-foreground/80">
+						<span
+							className={`h-1 w-1 rounded-full ${hasUnsavedChanges ? "bg-[hsl(40_80%_60%)]" : "bg-[hsl(152_40%_55%)]"}`}
+							aria-hidden="true"
+						/>
+						{hasUnsavedChanges ? tm("unsaved") : tm("autosaved")}
+					</span>
+				</div>
 
 				{/* Right cluster: language, theme, undo/redo, recorder, load, save, export */}
 				<div
@@ -3729,7 +3735,7 @@ export default function VideoEditor() {
 							title={tm("undo")}
 							aria-label={tm("undo")}
 							onClick={undo}
-							className="flex h-8 w-8 items-center justify-center rounded-lg border border-border bg-foreground/[0.03] text-muted-foreground hover:text-foreground hover:bg-accent transition-colors"
+							className="flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground hover:text-foreground hover:bg-accent transition-colors"
 						>
 							<Undo2 size={15} />
 						</button>
@@ -3738,34 +3744,19 @@ export default function VideoEditor() {
 							title={tm("redo")}
 							aria-label={tm("redo")}
 							onClick={redo}
-							className="flex h-8 w-8 items-center justify-center rounded-lg border border-border bg-foreground/[0.03] text-muted-foreground hover:text-foreground hover:bg-accent transition-colors"
+							className="flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground hover:text-foreground hover:bg-accent transition-colors"
 						>
 							<Redo2 size={15} />
 						</button>
 					</div>
 					<button
 						type="button"
+						title={t("newRecording.title")}
+						aria-label={t("newRecording.title")}
 						onClick={() => setShowNewRecordingDialog(true)}
-						className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-accent transition-colors text-[11px] font-medium"
+						className="flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground hover:text-foreground hover:bg-accent transition-colors"
 					>
-						<Video size={14} />
-						{t("newRecording.title")}
-					</button>
-					<button
-						type="button"
-						onClick={handleLoadProject}
-						className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-accent transition-colors text-[11px] font-medium"
-					>
-						<FolderOpen size={14} />
-						{ts("project.load")}
-					</button>
-					<button
-						type="button"
-						onClick={handleSaveProject}
-						className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-accent transition-colors text-[11px] font-medium"
-					>
-						<Save size={14} />
-						{ts("project.save")}
+						<Video size={15} />
 					</button>
 					{/* cutti actions tucked from the topbar for now; flip SHOW_CUTTI_TOOLBAR to re-enter. */}
 					{SHOW_CUTTI_TOOLBAR && (
@@ -3799,7 +3790,7 @@ export default function VideoEditor() {
 					<button
 						type="button"
 						onClick={handleOpenExportDialog}
-						className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 transition-colors text-[12px] font-semibold shadow-[0_6px_16px_-8px_hsl(var(--primary)/0.7)]"
+						className="flex items-center gap-1.5 rounded-lg bg-[hsl(16_65%_51%)] px-3.5 py-1.5 text-[12px] font-semibold text-white transition-colors hover:bg-[hsl(16_65%_56%)]"
 					>
 						<Download size={14} />
 						{tm("exportButton")}

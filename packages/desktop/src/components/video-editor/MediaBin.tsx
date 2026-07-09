@@ -1,6 +1,7 @@
 import { Film, FolderPlus, Music, Search, Upload, X } from "lucide-react";
 import { type DragEvent, useCallback, useMemo, useState } from "react";
 import { useScopedT } from "@/contexts/I18nContext";
+import { Segmented } from "./ui/Segmented";
 
 const VIDEO_EXT = /\.(mp4|mov|webm|mkv|avi|m4v|wmv|mpg|mpeg)$/i;
 const AUDIO_EXT = /\.(mp3|wav|m4a|aac|flac|ogg|oga|opus|aiff?|wma)$/i;
@@ -238,9 +239,15 @@ export function MediaBin({
 
 	const chips: { key: Filter; label: string }[] = [
 		{ key: "all", label: t("mediaBin.filterAll") },
-		...(presentKinds.has("video") ? [{ key: "video" as Filter, label: t("mediaBin.filterVideo") }] : []),
-		...(presentKinds.has("audio") ? [{ key: "audio" as Filter, label: t("mediaBin.filterAudio") }] : []),
-		...(presentKinds.has("image") ? [{ key: "image" as Filter, label: t("mediaBin.filterImage") }] : []),
+		...(presentKinds.has("video")
+			? [{ key: "video" as Filter, label: t("mediaBin.filterVideo") }]
+			: []),
+		...(presentKinds.has("audio")
+			? [{ key: "audio" as Filter, label: t("mediaBin.filterAudio") }]
+			: []),
+		...(presentKinds.has("image")
+			? [{ key: "image" as Filter, label: t("mediaBin.filterImage") }]
+			: []),
 	];
 
 	return (
@@ -316,23 +323,13 @@ export function MediaBin({
 
 					{/* Type filter chips */}
 					<div className="flex flex-wrap gap-1.5 px-4 pb-3 flex-none">
-						{chips.map((chip) => {
-							const isActive = filter === chip.key;
-							return (
-								<button
-									key={chip.key}
-									type="button"
-									onClick={() => setFilter(chip.key)}
-									className={`px-3 py-[5px] rounded-md text-[11.5px] font-semibold transition-colors ${
-										isActive
-											? "bg-primary/15 text-primary"
-											: "text-muted-foreground hover:text-foreground hover:bg-accent/50"
-									}`}
-								>
-									{chip.label}
-								</button>
-							);
-						})}
+						<Segmented
+							value={filter}
+							options={chips}
+							onChange={setFilter}
+							className="w-full"
+							ariaLabel={t("mediaBin.filterAll")}
+						/>
 					</div>
 
 					{/* 2-column card grid */}
