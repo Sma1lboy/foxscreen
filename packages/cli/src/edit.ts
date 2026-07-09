@@ -33,6 +33,7 @@ import {
 	trackGaps,
 } from "@foxscreen/cutti-core/timeline";
 import { probeColorStats, renderProxy } from "./render";
+import { computeAudioOffset } from "./sync";
 import { parseCaptions } from "./transcribe";
 
 const fmt = (n: number): string => n.toFixed(3);
@@ -503,6 +504,99 @@ export async function cmdEditInspectColor(projectPath: string, atSec: number): P
 			null,
 			2,
 		),
+	);
+}
+
+/**
+ * `edit sync` — align a target clip to a reference clip by their audio
+ * (multicam). Reports the source-time offset + confidence; with --apply the
+ * target clip is moved so the shared sound co-occurs on the timeline.
+ * Assumes both clips play at 1x (retimed clips warn).
+ */
+export async function cmdEditSync(
+	projectPath: string,
+	referenceClipId: string,
+	targetClipId: string,
+	opts: { windowSec: number; apply: boolean; minConfidence: number; outPath: string },
+): Promise<void> {
+	const data = await loadEditorProject(projectPath);
+	const state = timelineStateOf(data);
+	const ref = state.clips.find((c) => c.id === referenceClipId);
+	const tgt = state.clips.find((c) => c.id === targetClipId);
+	if (!ref || !tgt) {
+		const ids = state.clips.map((c) => c.id).join(", ");
+		throw new Error(`clip not found — existing clip ids: ${ids}`);
+	}
+	if (ref.sourcePath === tgt.sourcePath) {
+		throw new Error("reference and target play the same source — nothing to sync");
+	}
+	if ((ref.speed ?? 1) !== 1 || (tgt.speed ?? 1) !== 1) {
+		console.log("  ⚠ retimed clip(s): alignment assumes 1x playback");
+	}
+	const { offsetSec, confidence } = await computeAudioOffset(
+		ref.sourcePath,
+		tgt.sourcePath,
+		opts.windowSec,
+	);
+	// Event at ref source sA appears in target source at sA + offset; putting the
+	// target's left edge here makes the shared sound co-occur on the timeline.
+	const rawStart = ref.startSec - ref.inSec + tgt.inSec - offsetSec;
+	console.log(
+		JSON.stringify(
+			{
+				offsetSec,
+				confidence: Number(confidence.toFixed(3)),
+				method: `audio-envelope cross-correlation (100Hz, ±${opts.windowSec}s)`,
+				target: {
+					clipId: tgt.id,
+					currentStartSec: tgt.startSec,
+					suggestedStartSec: rawStart,
+					...(rawStart < 0
+						? {
+								note: `negative start: --apply will trim ${(-rawStart).toFixed(3)}s off the target's head and park it at t=0`,
+							}
+						: {}),
+				},
+			},
+			null,
+			2,
+		),
+	);
+	if (!opts.apply) {
+		console.log("(dry run — pass --apply to move the target clip)");
+		return;
+	}
+	if (confidence < opts.minConfidence) {
+		throw new Error(
+			`confidence ${confidence.toFixed(3)} below --min-confidence ${opts.minConfidence} — refusing to move (widen --window or check the sources share audio)`,
+		);
+	}
+	if (rawStart >= 0) {
+		await applyOpsAndSave(
+			data,
+			[{ op: "moveClip", clipId: tgt.id, startSec: rawStart }],
+			opts.outPath,
+		);
+		return;
+	}
+	// Negative start: the target's audio lags — park the clip at 0 and advance its
+	// in-point by the remainder so alignment still holds (loses that much head).
+	const advance = -rawStart;
+	if (tgt.outSec - (tgt.inSec + advance) < 0.1) {
+		throw new Error(
+			`aligning would consume the whole target clip (needs ${advance.toFixed(3)}s of head) — check the offset`,
+		);
+	}
+	console.log(`  ⚠ trimming ${advance.toFixed(3)}s off the target's head to align at t=0`);
+	await applyOpsAndSave(
+		data,
+		[
+			// trim start at timeline position advances inSec by the same amount…
+			{ op: "trimClip", clipId: tgt.id, edge: "start", toSec: tgt.startSec + advance },
+			// …then park the (now shorter) clip at t=0 — the shared sound co-occurs.
+			{ op: "moveClip", clipId: tgt.id, startSec: 0 },
+		],
+		opts.outPath,
 	);
 }
 

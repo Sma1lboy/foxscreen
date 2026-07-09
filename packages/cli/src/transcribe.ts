@@ -32,8 +32,8 @@ export function parseCaptions(raw: string, sourcePath: string): CaptionSegment[]
 	});
 }
 
-/** ffmpeg → mono 16 kHz float32 PCM, the input shape Whisper expects. */
-async function extractMono16k(mediaPath: string): Promise<Float32Array> {
+/** ffmpeg → mono 16 kHz float32 PCM (Whisper's input shape; sync reuses it). */
+export async function extractMono16k(mediaPath: string): Promise<Float32Array> {
 	const args = [
 		"-v",
 		"error",

@@ -61,6 +61,7 @@ import {
 	cmdEditRemoveSilence,
 	cmdEditRemoveWords,
 	cmdEditRender,
+	cmdEditSync,
 	EDIT_OPS_HELP,
 	writeFreshEditorProject,
 } from "./edit";
@@ -238,6 +239,8 @@ Usage:
       [--max-words 5] [--track 1] [--font-size 48] [--color "#FFF"] [--source <path>] [--out p]
   foxscreen edit render         <project.foxscreen> [--out render.mp4] [--width 1280] [--height 720] [--fps 30]
   foxscreen edit inspect-color  <project.foxscreen> --at <timelineSec>   # 量化读色(luma/RGB/饱和/冷暖)
+  foxscreen edit sync           <project.foxscreen> <refClipId> <targetClipId>
+      [--window 30] [--min-confidence 0.35] [--apply] [--out p]   # 多机位音频对齐
   foxscreen edit export-fcpxml  <project.foxscreen> [--out p.fcpxml] [--fps 30] [--width 1920] [--height 1080]
 
 transcript.json: CaptionSegment[] or { segments: [...] }, each { startSec, endSec, text }.
@@ -371,6 +374,14 @@ async function main(): Promise<void> {
 					width: Number(flag(args, "--width", "1280")),
 					height: Number(flag(args, "--height", "720")),
 					fps: Number(flag(args, "--fps", "30")),
+				});
+			}
+			if (sub === "sync" && args[0] && args[1] && args[2]) {
+				return cmdEditSync(args[0], args[1], args[2], {
+					windowSec: Number(flag(args, "--window", "30")),
+					apply: args.includes("--apply"),
+					minConfidence: Number(flag(args, "--min-confidence", "0.35")),
+					outPath: flag(args, "--out", args[0]),
 				});
 			}
 			if (sub === "remove-silence" && args[0]) {
