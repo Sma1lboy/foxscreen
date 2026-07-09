@@ -23,6 +23,7 @@ import {
 	clipSourceTimeAt,
 	duplicateClip,
 	genClipId,
+	insertClipAt,
 	MAX_CLIP_SPEED,
 	MIN_CLIP_LENGTH,
 	MIN_CLIP_SPEED,
@@ -108,6 +109,19 @@ export interface NewClipSpec {
 /** One declarative timeline edit. */
 export type TimelineOp =
 	| { op: "addClip"; clip: NewClipSpec }
+	| {
+			/**
+			 * Splice a clip in at a TIMELINE point: material on the rippled lanes at
+			 * or after `atSec` shifts right by the new clip's timeline duration; a
+			 * straddling clip is split there. Default ripples only the new clip's
+			 * own lane; `allTracks: true` keeps every lane in sync. `clip.startSec`
+			 * is ignored — the clip lands at `atSec`.
+			 */
+			op: "insertClip";
+			atSec: number;
+			clip: NewClipSpec;
+			allTracks?: boolean;
+	  }
 	| { op: "splitClip"; clipId: string; atSec: number }
 	| { op: "trimClip"; clipId: string; edge: "start" | "end"; toSec: number }
 	| { op: "moveClip"; clipId: string; startSec?: number; trackIndex?: number }
@@ -184,6 +198,60 @@ function baseName(path: string): string {
 	return parts[parts.length - 1] || path;
 }
 
+/** Validate a {@link NewClipSpec} (shared by addClip/insertClip) and build the clip. */
+function buildNewClip(
+	state: TimelineState,
+	i: number,
+	spec: NewClipSpec,
+	makeId: () => string,
+	opName: string,
+): TimelineClip {
+	if (!spec || typeof spec.sourcePath !== "string" || spec.sourcePath.length === 0) {
+		throw new TimelineOpError(i, `${opName} requires clip.sourcePath`);
+	}
+	assertFinite(i, "inSec", spec.inSec);
+	assertFinite(i, "outSec", spec.outSec);
+	if (spec.outSec - spec.inSec < MIN_CLIP_LENGTH) {
+		throw new TimelineOpError(
+			i,
+			`source window [${spec.inSec}, ${spec.outSec}] is shorter than MIN_CLIP_LENGTH (${MIN_CLIP_LENGTH}s)`,
+		);
+	}
+	if (spec.inSec < 0) throw new TimelineOpError(i, `inSec must be >= 0, got ${spec.inSec}`);
+	if (!trackAtIndex(state.tracks, spec.trackIndex)) {
+		throw new TimelineOpError(
+			i,
+			`no track ${spec.trackIndex} — existing lanes 0..${state.tracks.length - 1} (use addTrack to append one)`,
+		);
+	}
+	if (isTrackLocked(state.tracks, spec.trackIndex)) {
+		throw new TimelineOpError(i, `track ${spec.trackIndex} is locked`);
+	}
+	const startSec = spec.startSec ?? trackEndSec(state.clips, spec.trackIndex);
+	assertFinite(i, "startSec", startSec);
+	if (startSec < 0) throw new TimelineOpError(i, `startSec must be >= 0, got ${startSec}`);
+	if (spec.speed !== undefined) {
+		assertFinite(i, "speed", spec.speed);
+		if (spec.speed < MIN_CLIP_SPEED || spec.speed > MAX_CLIP_SPEED) {
+			throw new TimelineOpError(
+				i,
+				`speed must be within [${MIN_CLIP_SPEED}, ${MAX_CLIP_SPEED}], got ${spec.speed}`,
+			);
+		}
+	}
+	return {
+		id: spec.id ?? makeId(),
+		assetId: spec.assetId ?? spec.sourcePath,
+		name: spec.name ?? baseName(spec.sourcePath),
+		sourcePath: spec.sourcePath,
+		trackIndex: spec.trackIndex,
+		startSec,
+		inSec: spec.inSec,
+		outSec: spec.outSec,
+		...(spec.speed !== undefined && spec.speed !== 1 ? { speed: spec.speed } : {}),
+	};
+}
+
 function applyOne(
 	state: TimelineState,
 	op: TimelineOp,
@@ -192,54 +260,37 @@ function applyOne(
 ): { state: TimelineState; note: string } {
 	switch (op.op) {
 		case "addClip": {
-			const spec = op.clip;
-			if (!spec || typeof spec.sourcePath !== "string" || spec.sourcePath.length === 0) {
-				throw new TimelineOpError(i, "addClip requires clip.sourcePath");
-			}
-			assertFinite(i, "inSec", spec.inSec);
-			assertFinite(i, "outSec", spec.outSec);
-			if (spec.outSec - spec.inSec < MIN_CLIP_LENGTH) {
-				throw new TimelineOpError(
-					i,
-					`source window [${spec.inSec}, ${spec.outSec}] is shorter than MIN_CLIP_LENGTH (${MIN_CLIP_LENGTH}s)`,
-				);
-			}
-			if (spec.inSec < 0) throw new TimelineOpError(i, `inSec must be >= 0, got ${spec.inSec}`);
-			if (!trackAtIndex(state.tracks, spec.trackIndex)) {
-				throw new TimelineOpError(
-					i,
-					`no track ${spec.trackIndex} — existing lanes 0..${state.tracks.length - 1} (use addTrack to append one)`,
-				);
-			}
-			if (isTrackLocked(state.tracks, spec.trackIndex)) {
-				throw new TimelineOpError(i, `track ${spec.trackIndex} is locked`);
-			}
-			const startSec = spec.startSec ?? trackEndSec(state.clips, spec.trackIndex);
-			assertFinite(i, "startSec", startSec);
-			if (startSec < 0) throw new TimelineOpError(i, `startSec must be >= 0, got ${startSec}`);
-			if (spec.speed !== undefined) {
-				assertFinite(i, "speed", spec.speed);
-				if (spec.speed < MIN_CLIP_SPEED || spec.speed > MAX_CLIP_SPEED) {
+			const clip = buildNewClip(state, i, op.clip, makeId, "addClip");
+			return {
+				state: { ...state, clips: [...state.clips, clip] },
+				note: `addClip ${clip.id} (${clip.name}) on track ${clip.trackIndex} at ${clip.startSec}s`,
+			};
+		}
+		case "insertClip": {
+			assertFinite(i, "atSec", op.atSec);
+			if (op.atSec < 0) throw new TimelineOpError(i, `atSec must be >= 0, got ${op.atSec}`);
+			const clip = buildNewClip(state, i, { ...op.clip, startSec: op.atSec }, makeId, "insertClip");
+			const lanes = op.allTracks
+				? new Set(state.tracks.map((t) => t.index))
+				: new Set([clip.trackIndex]);
+			// A locked lane must not be silently shifted or split.
+			for (const existing of state.clips) {
+				if (!lanes.has(existing.trackIndex)) continue;
+				if (!isTrackLocked(state.tracks, existing.trackIndex)) continue;
+				if (clipEndSec(existing) > op.atSec) {
 					throw new TimelineOpError(
 						i,
-						`speed must be within [${MIN_CLIP_SPEED}, ${MAX_CLIP_SPEED}], got ${spec.speed}`,
+						`insert at ${op.atSec}s would shift clip "${existing.id}" on locked track ${existing.trackIndex} — unlock it first (setTrack) or drop allTracks`,
 					);
 				}
 			}
-			const clip: TimelineClip = {
-				id: spec.id ?? makeId(),
-				assetId: spec.assetId ?? spec.sourcePath,
-				name: spec.name ?? baseName(spec.sourcePath),
-				sourcePath: spec.sourcePath,
-				trackIndex: spec.trackIndex,
-				startSec,
-				inSec: spec.inSec,
-				outSec: spec.outSec,
-				...(spec.speed !== undefined && spec.speed !== 1 ? { speed: spec.speed } : {}),
-			};
+			const clips = insertClipAt(state.clips, clip, op.atSec, lanes, makeId);
 			return {
-				state: { ...state, clips: [...state.clips, clip] },
-				note: `addClip ${clip.id} (${clip.name}) on track ${clip.trackIndex} at ${startSec}s`,
+				state: { ...state, clips },
+				note:
+					`insertClip ${clip.id} (${clip.name}) at ${op.atSec}s on track ${clip.trackIndex}, ` +
+					`later material shifted +${clipDuration(clip).toFixed(3)}s` +
+					`${op.allTracks ? " (all tracks)" : ""}`,
 			};
 		}
 		case "splitClip": {

@@ -179,6 +179,74 @@ describe("applyTimelineOps — clip speed", () => {
 	});
 });
 
+describe("applyTimelineOps — insertClip", () => {
+	it("splices at a point: straddler splits, later material shifts right", () => {
+		const s = state({
+			clips: [
+				clip({ id: "a", startSec: 0, inSec: 0, outSec: 5 }), // [0,5)
+				clip({ id: "b", startSec: 5, inSec: 0, outSec: 2 }), // [5,7)
+			],
+		});
+		const { state: next } = apply(s, {
+			op: "insertClip",
+			atSec: 2,
+			clip: { sourcePath: "/broll.mp4", trackIndex: 0, inSec: 0, outSec: 3 },
+		});
+		const spans = next.clips.map((c) => [c.startSec, clipEndSec(c), c.sourcePath]);
+		// a-left [0,2), inserted [2,5), a-right [5,8), b [8,10)
+		expect(spans).toContainEqual([0, 2, "/x.mp4"]);
+		expect(spans).toContainEqual([2, 5, "/broll.mp4"]);
+		expect(spans).toContainEqual([5, 8, "/x.mp4"]);
+		expect(spans).toContainEqual([8, 10, "/x.mp4"]);
+	});
+
+	it("ripples only the target lane by default; allTracks shifts every lane", () => {
+		const s = state({
+			clips: [
+				clip({ id: "v", trackIndex: 0, startSec: 2, inSec: 0, outSec: 2 }),
+				clip({ id: "au", trackIndex: 2, startSec: 2, inSec: 0, outSec: 2 }),
+			],
+		});
+		const insert = {
+			op: "insertClip",
+			atSec: 0,
+			clip: { sourcePath: "/b.mp4", trackIndex: 0, inSec: 0, outSec: 1 },
+		} as const;
+		const { state: scoped } = apply(s, insert);
+		expect(scoped.clips.find((c) => c.id === "v")?.startSec).toBe(3);
+		expect(scoped.clips.find((c) => c.id === "au")?.startSec).toBe(2);
+		const { state: synced } = apply(s, { ...insert, allTracks: true });
+		expect(synced.clips.find((c) => c.id === "au")?.startSec).toBe(3);
+	});
+
+	it("snaps instead of leaving sub-MIN slivers when the cut grazes an edge", () => {
+		const s = state({ clips: [clip({ id: "a", startSec: 0, inSec: 0, outSec: 5 })] });
+		const { state: next } = apply(s, {
+			op: "insertClip",
+			atSec: 0.05, // 0.05s left piece would be sub-MIN → whole clip shifts
+			clip: { sourcePath: "/b.mp4", trackIndex: 0, inSec: 0, outSec: 1 },
+		});
+		expect(next.clips.find((c) => c.id === "a")?.startSec).toBeCloseTo(1.05, 10);
+		expect(next.clips).toHaveLength(2);
+	});
+
+	it("refuses to shift a locked lane under allTracks", () => {
+		const lockedTracks = [makeTrack(0), makeTrack(1), { ...makeTrack(2), locked: true }];
+		const s = state({
+			tracks: lockedTracks,
+			clips: [clip(), clip({ id: "au", trackIndex: 2, startSec: 0, inSec: 0, outSec: 5 })],
+		});
+		expect(() =>
+			apply(s, {
+				op: "insertClip",
+				atSec: 1,
+				clip: { sourcePath: "/b.mp4", trackIndex: 0, inSec: 0, outSec: 1 },
+				allTracks: true,
+			}),
+		).toThrow(/locked track 2/);
+	});
+});
+
 describe("applyTimelineOps — rippleDeleteRanges", () => {
 	it("cuts the slice out of every track by default and prunes dead transitions", () => {
 		const s: TimelineState = {

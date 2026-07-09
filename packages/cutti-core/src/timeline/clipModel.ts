@@ -566,6 +566,62 @@ export function rippleDeleteClip(clips: TimelineClip[], clipId: string): Timelin
 		);
 }
 
+/**
+ * Splice a clip in at a TIMELINE point, shifting later material right by the
+ * new clip's timeline duration (the insert counterpart of
+ * {@link rippleDeleteRanges}). A clip straddling `atSec` is split there and its
+ * right half shifts — unless the cut would leave a sub-{@link MIN_CLIP_LENGTH}
+ * sliver, in which case the straddler snaps whole to whichever side holds most
+ * of it (content is never dropped on insert). `trackIndexes` picks which lanes
+ * ripple (the new clip's own lane must be among them); the new clip lands at
+ * `startSec = atSec`.
+ */
+export function insertClipAt(
+	clips: TimelineClip[],
+	newClip: TimelineClip,
+	atSec: number,
+	trackIndexes: Set<number>,
+	makeId: () => string = genClipId,
+): TimelineClip[] {
+	const shift = clipDuration(newClip);
+	const next: TimelineClip[] = [];
+	for (const clip of clips) {
+		if (!trackIndexes.has(clip.trackIndex)) {
+			next.push(clip);
+			continue;
+		}
+		const end = clipEndSec(clip);
+		if (end <= atSec) {
+			next.push(clip);
+		} else if (clip.startSec >= atSec) {
+			next.push({ ...clip, startSec: clip.startSec + shift });
+		} else {
+			// Straddles the insert point.
+			const leftLen = atSec - clip.startSec;
+			const rightLen = end - atSec;
+			if (leftLen < MIN_CLIP_LENGTH) {
+				// Too little on the left to split — the whole clip snaps to after the
+				// inserted clip (shifting by `shift` alone would overlap it).
+				next.push({ ...clip, startSec: atSec + shift });
+			} else if (rightLen < MIN_CLIP_LENGTH) {
+				// Too little on the right — the clip stays put.
+				next.push(clip);
+			} else {
+				const cutSource = clipSourceTimeAt(clip, atSec);
+				next.push({ ...clip, outSec: cutSource });
+				next.push({
+					...clip,
+					id: makeId(),
+					inSec: cutSource,
+					startSec: atSec + shift,
+				});
+			}
+		}
+	}
+	next.push({ ...newClip, startSec: atSec });
+	return next;
+}
+
 /** Normalise ranges: drop invalid, clamp to t>=0, sort, merge overlapping/touching. */
 export function normalizeTimeRanges(ranges: Array<[number, number]>): Array<[number, number]> {
 	const valid = ranges
