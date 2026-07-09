@@ -44,6 +44,7 @@ import {
 	clipSpeed,
 	clipTransform,
 	hasCrop,
+	isImageClip,
 	type TimelineClip,
 	videoClipsAt,
 } from "@/components/video-editor/timeline/clipModel";
@@ -457,6 +458,8 @@ export class SequenceVideoExporter {
 	private fatalEncoderError: Error | null = null;
 	/** Decoded source audio, cached by source URL (one decode per unique file). */
 	private audioCache = new Map<string, DecodedAudio | null>();
+	/** Decoded still-image bitmaps, cached by source URL (one decode per unique file). */
+	private imageCache = new Map<string, ImageBitmap | null>();
 	/** Live crossfade transitions resolved against the clips (inert ones dropped). */
 	private activeTransitions: ActiveTransition[];
 
@@ -584,7 +587,35 @@ export class SequenceVideoExporter {
 						this.config.clips,
 						segment.startSec + Math.min(1e-6, (segment.endSec - segment.startSec) / 2),
 					).filter((c) => c.id !== segmentClip.id);
-					if (underlays.length > 0) {
+					if (isImageClip(segmentClip) && underlays.length === 0) {
+						// A lone still image: draw its bitmap for every frame in the span
+						// (no source to decode). Transform/crop/colour/effects + text apply.
+						const bitmap = await this.loadImageBitmap(segmentClip, onWarning);
+						while (emitted < expected && !this.cancelled) {
+							if (this.fatalEncoderError) throw this.fatalEncoderError;
+							clearToBlack(ctx);
+							const frameSec = (segment.startFrame + emitted) / this.config.frameRate;
+							if (bitmap) {
+								drawClipLayer(
+									ctx,
+									bitmap,
+									this.config.width,
+									this.config.height,
+									segmentClip,
+									frameSec,
+								);
+							}
+							drawTextOverlays(
+								ctx,
+								this.config.clips,
+								frameSec,
+								this.config.width,
+								this.config.height,
+							);
+							await encodeCanvasFrame();
+							emitted++;
+						}
+					} else if (underlays.length > 0) {
 						emitted = await this.renderCompositedSegment(
 							segment,
 							underlays,
@@ -714,28 +745,36 @@ export class SequenceVideoExporter {
 	): Promise<number> {
 		const top = segment.clip as TimelineClip;
 		const layers = [...underlays, top]; // draw order: bottom → top
-		const pumps = layers.map(
-			(clip) =>
-				new FramePump(
-					this.config.resolveSourceUrl(clip),
-					clipSourceTimeAt(clip, segment.startSec),
-					clipSourceTimeAt(clip, segment.endSec),
-					this.config.frameRate,
-					onWarning,
-				),
+		// A still-image layer has no source to decode: pre-load its bitmap and hold it
+		// for the whole segment. Video layers pull frames from a FramePump in lockstep.
+		const pumps = layers.map((clip) =>
+			isImageClip(clip)
+				? null
+				: new FramePump(
+						this.config.resolveSourceUrl(clip),
+						clipSourceTimeAt(clip, segment.startSec),
+						clipSourceTimeAt(clip, segment.endSec),
+						this.config.frameRate,
+						onWarning,
+					),
 		);
-		const held: (VideoFrame | null)[] = layers.map(() => null);
+		const imageBitmaps = await Promise.all(
+			layers.map((clip) => (isImageClip(clip) ? this.loadImageBitmap(clip, onWarning) : null)),
+		);
+		const held: (VideoFrame | ImageBitmap | null)[] = layers.map((_, i) => imageBitmaps[i]);
 		const delivered: number[] = layers.map(() => 0);
 		let emitted = 0;
 		try {
 			while (emitted < expected && !this.cancelled) {
 				if (this.fatalEncoderError) throw this.fatalEncoderError;
 				for (let i = 0; i < layers.length; i++) {
+					const pump = pumps[i];
+					if (!pump) continue; // image layer: bitmap is already held, never advances
 					const want = Math.floor(emitted * clipSpeed(layers[i]));
 					while (delivered[i] <= want) {
-						const frame = await pumps[i].next();
+						const frame = await pump.next();
 						if (!frame) break; // window exhausted → hold the last frame
-						held[i]?.close();
+						(held[i] as VideoFrame | null)?.close();
 						held[i] = frame;
 						delivered[i]++;
 					}
@@ -759,10 +798,37 @@ export class SequenceVideoExporter {
 				emitted++;
 			}
 		} finally {
-			for (const pump of pumps) pump.close();
-			for (const frame of held) frame?.close();
+			for (const pump of pumps) pump?.close();
+			// Close held VIDEO frames only; cached image bitmaps are freed in cleanup().
+			for (let i = 0; i < held.length; i++) {
+				if (pumps[i]) (held[i] as VideoFrame | null)?.close();
+			}
 		}
 		return emitted;
+	}
+
+	/**
+	 * Decode a still image to an ImageBitmap (cached per source URL). Returns null
+	 * on failure — callers render black + warn, matching the video decode path.
+	 */
+	private async loadImageBitmap(
+		clip: TimelineClip,
+		onWarning: (message: string) => void,
+	): Promise<ImageBitmap | null> {
+		const url = this.config.resolveSourceUrl(clip);
+		const cached = this.imageCache.get(url);
+		if (cached !== undefined) return cached;
+		try {
+			const blob = await (await fetch(url)).blob();
+			const bitmap = await createImageBitmap(blob);
+			this.imageCache.set(url, bitmap);
+			return bitmap;
+		} catch (error) {
+			const message = error instanceof Error ? error.message : String(error);
+			onWarning(`Image "${clip.name}" failed to load (${message}); rendered black.`);
+			this.imageCache.set(url, null);
+			return null;
+		}
 	}
 
 	/** Decode one segment's source window, delivering kept frames in order. */
@@ -1213,6 +1279,8 @@ export class SequenceVideoExporter {
 		this.videoDescription = undefined;
 		this.videoColorSpace = undefined;
 		this.audioCache.clear();
+		for (const bitmap of this.imageCache.values()) bitmap?.close();
+		this.imageCache.clear();
 	}
 
 	private reportProgress(progress: ExportProgress): void {

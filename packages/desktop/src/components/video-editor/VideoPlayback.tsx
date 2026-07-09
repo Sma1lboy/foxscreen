@@ -142,6 +142,12 @@ interface VideoPlaybackProps {
 	 * preview, mirroring the export compositor's drawClipFrame.
 	 */
 	activeClip?: TimelineClip | null;
+	/**
+	 * Source path of the bottom-most full-frame image clip under the playhead, if
+	 * any — rendered as the preview backdrop in place of the wallpaper (the NLE way
+	 * to place a background: a still on the bottom track, footage composited above).
+	 */
+	backgroundImageSrc?: string | null;
 	aspectRatio: AspectRatio;
 	cursorRecordingData?: CursorRecordingData | null;
 	annotationRegions?: AnnotationRegion[];
@@ -270,6 +276,7 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 			trimRegions = [],
 			speedRegions = [],
 			activeClip = null,
+			backgroundImageSrc = null,
 			aspectRatio,
 			cursorRecordingData,
 			annotationRegions = [],
@@ -1982,16 +1989,25 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 			};
 		}, []);
 
-		const isImageUrl = Boolean(
-			resolvedWallpaper &&
-				(resolvedWallpaper.startsWith("file://") ||
-					resolvedWallpaper.startsWith("http") ||
-					resolvedWallpaper.startsWith("/") ||
-					resolvedWallpaper.startsWith("data:")),
-		);
-		const backgroundStyle = isImageUrl
-			? { backgroundImage: `url(${resolvedWallpaper || ""})` }
-			: { background: resolvedWallpaper || "" };
+		// A full-frame image clip on the bottom track IS the backdrop — it wins over
+		// the global wallpaper (which is the legacy screen-recording backdrop).
+		const backgroundImageUrl = backgroundImageSrc
+			? toMediaSrc(fromFileUrl(backgroundImageSrc))
+			: null;
+		const isImageUrl =
+			Boolean(backgroundImageUrl) ||
+			Boolean(
+				resolvedWallpaper &&
+					(resolvedWallpaper.startsWith("file://") ||
+						resolvedWallpaper.startsWith("http") ||
+						resolvedWallpaper.startsWith("/") ||
+						resolvedWallpaper.startsWith("data:")),
+			);
+		const backgroundStyle = backgroundImageUrl
+			? { backgroundImage: `url(${backgroundImageUrl})` }
+			: isImageUrl
+				? { backgroundImage: `url(${resolvedWallpaper || ""})` }
+				: { background: resolvedWallpaper || "" };
 
 		return (
 			<div
@@ -2031,6 +2047,10 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 						ref={containerRef}
 						className="absolute inset-0"
 						style={{
+							// When the active clip is a still image, the picture IS the backdrop
+							// layer — hide the Pixi video canvas so a stale last-video frame
+							// doesn't show over it.
+							visibility: activeClip?.kind === "image" ? "hidden" : "visible",
 							filter:
 								showShadow && shadowIntensity > 0
 									? `drop-shadow(0 ${shadowIntensity * 12}px ${shadowIntensity * 48}px rgba(0,0,0,${shadowIntensity * 0.7})) drop-shadow(0 ${shadowIntensity * 4}px ${shadowIntensity * 16}px rgba(0,0,0,${shadowIntensity * 0.5})) drop-shadow(0 ${shadowIntensity * 2}px ${shadowIntensity * 8}px rgba(0,0,0,${shadowIntensity * 0.3}))`

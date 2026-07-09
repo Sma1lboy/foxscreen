@@ -51,6 +51,31 @@ describe("buildTimelineRenderPlan", () => {
 		expect(segmentFrameCount(seg)).toBe(120);
 	});
 
+	it("includes a still-image clip as a render segment (so the exporter draws it)", () => {
+		// A full-frame background image on the bottom track, footage on top.
+		const clips = [
+			clip({ id: "vid", trackIndex: 0, startSec: 0, inSec: 0, outSec: 4 }),
+			clip({ id: "bg", kind: "image", trackIndex: 1, startSec: 0, inSec: 0, outSec: 4 }),
+		];
+		const plan = buildTimelineRenderPlan(clips, 30);
+		// The top footage owns the segment; the image is composited underneath by the
+		// exporter (videoClipsAt includes it). What matters here: no crash, one segment,
+		// full span covered — image clips are picture, not dropped like text overlays.
+		expect(plan.totalDuration).toBe(4);
+		expect(plan.segments).toHaveLength(1);
+		expect(plan.segments[0].clip?.id).toBe("vid");
+	});
+
+	it("a lone image clip owns its own segment", () => {
+		const clips = [
+			clip({ id: "bg", kind: "image", trackIndex: 1, startSec: 0, inSec: 0, outSec: 3 }),
+		];
+		const plan = buildTimelineRenderPlan(clips, 30);
+		expect(plan.segments).toHaveLength(1);
+		expect(plan.segments[0].clip?.id).toBe("bg");
+		expect(plan.totalDuration).toBe(3);
+	});
+
 	it("maps trims to source times (in/out offset)", () => {
 		// Clip plays source seconds [10,13] but sits at timeline [2,5].
 		const clips = [clip({ id: "a", startSec: 2, inSec: 10, outSec: 13 })];

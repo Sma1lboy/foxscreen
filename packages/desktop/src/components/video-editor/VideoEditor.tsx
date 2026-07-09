@@ -119,6 +119,7 @@ import {
 	clipsTotalDuration,
 	duplicateClip,
 	genClipId,
+	isImageClip,
 	nextClipStart,
 	nudgeClip,
 	pasteClipsAt,
@@ -126,6 +127,7 @@ import {
 	splitClipAt,
 	type TimelineClip,
 	trackEndSec,
+	videoClipsAt,
 } from "./timeline/clipModel";
 import {
 	addTrack,
@@ -415,6 +417,22 @@ export default function VideoEditor() {
 		[clips, currentTime],
 	);
 	const activeClipId = activeClip?.id ?? null;
+	// The bottom-most full-frame image clip under the playhead → the preview backdrop
+	// (an image on the bottom track is the NLE way to place a background). Only an
+	// untransformed still counts as "full-frame"; a positioned/scaled image is an
+	// overlay whose exact placement is export-only, so it doesn't hijack the backdrop.
+	const backgroundImageSrc = useMemo(() => {
+		if (clips.length === 0) return null;
+		const isFullFrame = (c: TimelineClip) =>
+			(c.scale ?? 1) === 1 &&
+			(c.posX ?? 0) === 0 &&
+			(c.posY ?? 0) === 0 &&
+			!c.crop &&
+			!c.rotationDeg;
+		// videoClipsAt is sorted bottom layer first — the first full-frame image is the backdrop.
+		const bg = videoClipsAt(clips, currentTime).find((c) => isImageClip(c) && isFullFrame(c));
+		return bg?.sourcePath ?? null;
+	}, [clips, currentTime]);
 	// The clip whose properties the left inspector edits (timeline selection).
 	const selectedClip = useMemo(
 		() => clips.find((c) => c.id === selectedClipId) ?? null,
@@ -1008,6 +1026,19 @@ export default function VideoEditor() {
 			return;
 		}
 		activeClipRef.current = clip;
+		// An image clip is a still, not a `<video>` source — never feed its path to the
+		// media element (it would fail to load and error out the preview). It shows via
+		// the backdrop layer instead; pause so the video clock doesn't run past it.
+		if (isImageClip(clip)) {
+			if (isPlayingRef.current) {
+				try {
+					videoPlaybackRef.current?.pause();
+				} catch {
+					// no-op
+				}
+			}
+			return;
+		}
 		const offsetSec = clipSourceTimeAt(clip, Math.max(clip.startSec, currentTimeRef.current));
 		if (clip.sourcePath !== videoSourcePathRef.current) {
 			// Different source → remount + deferred seek (resume if we were playing).
@@ -1860,6 +1891,10 @@ export default function VideoEditor() {
 		}
 		setCurrentTime(from);
 		activeClipRef.current = clip;
+		// A still image isn't a playable `<video>` source; the timeline clock can't
+		// advance through it yet (preview limitation — export renders it fine). Park
+		// the playhead on it rather than erroring the media element.
+		if (isImageClip(clip)) return;
 		const offsetSec = clipSourceTimeAt(clip, from);
 		if (clip.sourcePath === videoSourcePathRef.current) {
 			try {
@@ -1916,6 +1951,19 @@ export default function VideoEditor() {
 			return;
 		}
 		activeClipRef.current = clip;
+		// Seeking onto a still image: it's shown by the backdrop layer, not the
+		// `<video>`. Don't switch the media source to an image path (it can't load);
+		// pause so a running clock doesn't stall against a non-advancing source.
+		if (isImageClip(clip)) {
+			if (isPlayingRef.current) {
+				try {
+					videoPlaybackRef.current?.pause();
+				} catch {
+					// no-op
+				}
+			}
+			return;
+		}
 		const offsetSec = clipSourceTimeAt(clip, clamped);
 		if (clip.sourcePath === videoSourcePathRef.current) {
 			const video = videoPlaybackRef.current?.video;
@@ -4123,6 +4171,7 @@ export default function VideoEditor() {
 														trimRegions={trimRegions}
 														speedRegions={speedRegions}
 														activeClip={activeClip}
+														backgroundImageSrc={backgroundImageSrc}
 														annotationRegions={annotationOnlyRegions}
 														selectedAnnotationId={selectedAnnotationId}
 														onSelectAnnotation={handleSelectAnnotation}
