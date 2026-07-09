@@ -27,8 +27,10 @@ import {
 	type TimelineState,
 	type TimelineTrack,
 	type Transition,
+	timelineToFcpxml,
 	trackGaps,
 } from "@foxscreen/cutti-core/timeline";
+import { renderProxy } from "./render";
 import { parseCaptions } from "./transcribe";
 
 const fmt = (n: number): string => n.toFixed(3);
@@ -415,6 +417,50 @@ export async function cmdEditRemoveWords(
 		return;
 	}
 	await applyOpsAndSave(data, [{ op: "rippleDeleteRanges", ranges: timelineRanges }], opts.outPath);
+}
+
+/**
+ * `edit export-fcpxml` — hand the timeline to DaVinci Resolve / Final Cut Pro.
+ * Pure XML generation from the clip timeline (core timeline/fcpxml.ts); drops
+ * (colour grades, flips, blend modes) are printed as warnings.
+ */
+export async function cmdEditExportFcpxml(
+	projectPath: string,
+	opts: { fps: number; width: number; height: number; outPath: string },
+): Promise<void> {
+	const data = await loadEditorProject(projectPath);
+	const state = timelineStateOf(data);
+	if (state.clips.length === 0) throw new Error("the timeline has no clips — nothing to export");
+	const { xml, warnings } = timelineToFcpxml(state.clips, {
+		fps: opts.fps,
+		width: opts.width,
+		height: opts.height,
+		name: baseName(projectPath).replace(/\.foxscreen$/, ""),
+	});
+	await writeFile(opts.outPath, xml, "utf8");
+	for (const w of warnings) console.log(`  ⚠ ${w}`);
+	console.log(
+		`fcpxml: ${state.clips.length} clips, ${fmt(clipsTotalDuration(state.clips))}s @ ${opts.fps}fps`,
+	);
+	console.log(`saved: ${opts.outPath} (import into Resolve/FCP; media links to original paths)`);
+}
+
+/**
+ * `edit render` — headless PROXY mp4 via ffmpeg (see render.ts for what the
+ * proxy renders vs. what only the GUI export applies).
+ */
+export async function cmdEditRender(
+	projectPath: string,
+	opts: { outPath: string; width: number; height: number; fps: number },
+): Promise<void> {
+	const data = await loadEditorProject(projectPath);
+	const state = timelineStateOf(data);
+	console.log(
+		`rendering proxy: ${state.clips.length} clips, ${fmt(clipsTotalDuration(state.clips))}s → ${opts.width}×${opts.height}@${opts.fps}`,
+	);
+	const warnings = await renderProxy(state.clips, opts);
+	for (const w of warnings) console.log(`  ⚠ ${w}`);
+	console.log(`saved: ${opts.outPath}`);
 }
 
 /** Break between caption groups when the source gap between segments exceeds this. */

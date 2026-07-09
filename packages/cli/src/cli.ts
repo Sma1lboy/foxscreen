@@ -54,10 +54,12 @@ import {
 	cmdEditAddCaptions,
 	cmdEditAddMedia,
 	cmdEditApply,
+	cmdEditExportFcpxml,
 	cmdEditInspect,
 	cmdEditRemoveMedia,
 	cmdEditRemoveSilence,
 	cmdEditRemoveWords,
+	cmdEditRender,
 	EDIT_OPS_HELP,
 	writeFreshEditorProject,
 } from "./edit";
@@ -233,6 +235,8 @@ Usage:
       [--noise -30] [--min-dur 0.35] [--keep 0.08] [--source <path>] [--out p]
   foxscreen edit add-captions   <project.foxscreen> <transcript.json>
       [--max-words 5] [--track 1] [--font-size 48] [--color "#FFF"] [--source <path>] [--out p]
+  foxscreen edit render         <project.foxscreen> [--out render.mp4] [--width 1280] [--height 720] [--fps 30]
+  foxscreen edit export-fcpxml  <project.foxscreen> [--out p.fcpxml] [--fps 30] [--width 1920] [--height 1080]
 
 transcript.json: CaptionSegment[] or { segments: [...] }, each { startSec, endSec, text }.
 \`transcribe\` needs ffmpeg on PATH; first run downloads Whisper weights, then offline.
@@ -344,6 +348,22 @@ async function main(): Promise<void> {
 					color: flagOpt(args, "--color"),
 					source: flagOpt(args, "--source"),
 					outPath: flag(args, "--out", args[0]),
+				});
+			}
+			if (sub === "export-fcpxml" && args[0]) {
+				return cmdEditExportFcpxml(args[0], {
+					fps: Number(flag(args, "--fps", "30")),
+					width: Number(flag(args, "--width", "1920")),
+					height: Number(flag(args, "--height", "1080")),
+					outPath: flag(args, "--out", `${args[0].replace(/\.foxscreen$/, "")}.fcpxml`),
+				});
+			}
+			if (sub === "render" && args[0]) {
+				return cmdEditRender(args[0], {
+					outPath: flag(args, "--out", "render.mp4"),
+					width: Number(flag(args, "--width", "1280")),
+					height: Number(flag(args, "--height", "720")),
+					fps: Number(flag(args, "--fps", "30")),
 				});
 			}
 			if (sub === "remove-silence" && args[0]) {

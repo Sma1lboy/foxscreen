@@ -134,6 +134,16 @@ $CLI apply <project> <batch.json>                        # raw AIActionBatch (ad
 transcript.json = `CaptionSegment[]` or `{ "segments": [...] }`, each
 `{ startSec, endSec, text }`. Sample fixture: `packages/cli/fixtures/sample-transcript.json`.
 
+## Shipping (headless output)
+
+```bash
+$CLI edit render <project.foxscreen> --out final.mp4     # ffmpeg proxy: top-track cut,
+                                                         # speed, volume, gaps. Warns about
+                                                         # anything it can't show (text,
+                                                         # layouts, grades — GUI export those)
+$CLI edit export-fcpxml <project.foxscreen> --out p.fcpxml   # open in Resolve / FCP
+```
+
 ## Verification & handback
 
 1. After every `edit apply`, re-run `edit inspect --json` and check the result

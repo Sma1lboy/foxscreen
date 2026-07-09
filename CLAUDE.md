@@ -75,6 +75,10 @@ keep/cut 初剪(启发式去口头禅 / 自带 key LLM)→ 标准 NLE 多轨时�
    **clip 级变速**:`TimelineClip.speed`(0.25–4,源窗口不动、timeline 长度重算)贯穿模型纯函数
    (`clipSpeed/clipSourceTimeAt`)、split/trim、渲染计划、预览(playbackRate + seek 换算)、导出
    (视频按 speed 采样源帧:快放跳帧/慢放 frame-hold,音频按源率取样);fromFlat 现在直接携带 speedRate。
+   **CLI 出片**:`edit render` = ffmpeg 代理渲染(顶轨剪切/gap 黑场/变速 atempo/音量,真 mp4——
+   口播链全覆盖;transform/crop/调色/字幕/多层合成属 GUI 导出,缺什么打什么 warning);
+   `edit export-fcpxml` = core `timeline/fcpxml.ts` 纯生成(spine+gap/连接 clip/title/timeMap 变速/
+   adjust-transform/crop/音量 dB,调色与 flip 不带并警告),Resolve/FCP 可直接导入。
    **`edit add-media/remove-media`** = 独立子命令(不进 ops 批,mediaLibrary 是项目级概念不进纯 timeline 模型):
    按 `sourcePath` 去重(重复添加 = 更新 name/duration,不重复建条目),`stat` 兜底探测文件大小;
    `addClip` 本身只需 `sourcePath` 就能播,注册进 mediaLibrary 只是为了 GUI 媒体库里看得见,非必需。
@@ -207,6 +211,10 @@ bun run packages/cli/src/cli.ts edit add-media <project.foxscreen> <src.mp4> --n
 # Descript 式精修(先紧静音、再删口头禅;transcript 为源时间,映射自动)
 bun run packages/cli/src/cli.ts edit remove-silence <project.foxscreen> --out tight.foxscreen
 bun run packages/cli/src/cli.ts edit remove-words tight.foxscreen /tmp/t.json --match "um,uh" --pad balanced --out final.foxscreen
+
+# 出片(headless):代理渲染真 mp4(顶轨剪切+变速+音量;transform/字幕/多层要 GUI 导出)+ Resolve/FCP 互通
+bun run packages/cli/src/cli.ts edit render final.foxscreen --out final.mp4
+bun run packages/cli/src/cli.ts edit export-fcpxml final.foxscreen --out final.fcpxml
 ```
 
 > 环境注:`electron`/`sharp` 二进制从 github 下载会撞企业 TLS 拦截。已在用户授权下用

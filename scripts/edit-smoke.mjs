@@ -215,6 +215,25 @@ if (hasFfmpeg) {
 			],
 		}),
 	);
+	// render: the proxy must produce a real mp4 of the right duration.
+	const proxyOut = join(dir, "proxy.mp4");
+	run("edit", "render", silenceProject, "--out", proxyOut, "--width", "320", "--height", "180");
+	const probe = execSync(
+		`ffprobe -v error -show_entries format=duration -of csv=p=0 ${JSON.stringify(proxyOut)}`,
+		{ encoding: "utf8" },
+	);
+	assert(
+		Math.abs(Number(probe.trim()) - 2.4) < 0.4,
+		`proxy render should be ~2.4s, got ${probe.trim()}`,
+	);
+
+	// export-fcpxml: structure sanity.
+	const fcp = join(dir, "out.fcpxml");
+	run("edit", "export-fcpxml", silenceProject, "--out", fcp);
+	const fcpXml = readFileSync(fcp, "utf8");
+	assert(fcpXml.includes("<fcpxml"), "fcpxml must be produced");
+	assert(fcpXml.includes("asset-clip"), "fcpxml must contain the clip");
+
 	const noSilence = join(dir, "no-silence.foxscreen");
 	run(
 		"edit",
@@ -240,6 +259,7 @@ if (hasFfmpeg) {
 
 console.log(
 	"cli edit smoke: inspect/apply/add-media/remove-media/atomicity/firstcut-timeline/remove-words" +
+		(hasFfmpeg ? "/render/fcpxml" : "") +
 		(hasFfmpeg ? "/remove-silence" : "") +
 		" all OK",
 );

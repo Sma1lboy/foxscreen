@@ -7,6 +7,7 @@
  * segment-engine model).
  */
 export * from "./clipModel";
+export * from "./fcpxml";
 export * from "./fromFlat";
 export * from "./layouts";
 export * from "./ops";
