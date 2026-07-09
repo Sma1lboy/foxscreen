@@ -1038,10 +1038,21 @@ export default function VideoEditor() {
 		const apply = () => {
 			const video = videoPlaybackRef.current?.video;
 			if (video && video.readyState >= HTMLMediaElement.HAVE_METADATA) {
-				try {
-					video.currentTime = pending.offsetSec;
-				} catch {
-					// no-op
+				// Re-assert until the seek sticks: right after load, VideoPlayback's
+				// handleLoadedMetadata (and forceResolveDuration on files with no
+				// upfront duration) yanks currentTime back to 0. Keep seeking until the
+				// element actually holds our offset, THEN resume — otherwise playback
+				// starts from source 0 and the timeline clock reads the wrong clip time.
+				if (Math.abs(video.currentTime - pending.offsetSec) > 0.1) {
+					try {
+						video.currentTime = pending.offsetSec;
+					} catch {
+						// no-op
+					}
+					if (tries++ < 120) {
+						raf = requestAnimationFrame(apply);
+						return;
+					}
 				}
 				if (pending.play) {
 					videoPlaybackRef.current?.play().catch(() => {
@@ -1071,6 +1082,11 @@ export default function VideoEditor() {
 			setCurrentTime(videoTime);
 			return;
 		}
+		// A source switch is in flight: the freshly-loaded <video> reports ~0 until
+		// the deferred seek lands. Mapping that back through the active clip would
+		// yank the timeline clock backwards (the visible timestamp fallback), so stay
+		// idle until pendingSourceSeekRef clears.
+		if (pendingSourceSeekRef.current) return;
 		const active = activeClipRef.current;
 		if (!active) return; // gap / mid-switch — the sync effect owns the source
 		const ended = videoPlaybackRef.current?.video?.ended ?? false;
@@ -4066,7 +4082,12 @@ export default function VideoEditor() {
 											>
 												{videoPath && !error ? (
 													<VideoPlayback
-														key={`${videoPath || "no-video"}:${webcamVideoPath || "no-webcam"}`}
+														// Only the webcam layer remounts on change; the main source swaps
+														// IN PLACE (VideoPlayback's [videoPath] effect reloads the <video>
+														// and rebinds the Pixi texture). Keeping videoPath out of the key
+														// stops a full Pixi/WebGL teardown at every clip boundary — that
+														// teardown was the multi-hundred-ms freeze on playback.
+														key={webcamVideoPath || "no-webcam"}
 														aspectRatio={aspectRatio}
 														ref={videoPlaybackRef}
 														videoPath={videoPath || ""}

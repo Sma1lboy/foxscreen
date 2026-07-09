@@ -60,6 +60,14 @@ import {
 } from "./editorDefaults";
 import { fromFileUrl, toMediaSrc } from "./projectPersistence";
 import {
+	clipBlendMode,
+	clipColor,
+	clipColorMatrix,
+	clipOpacity,
+	clipTransform,
+	type TimelineClip,
+} from "./timeline/clipModel";
+import {
 	type AnnotationRegion,
 	type BlurData,
 	type CursorTelemetryPoint,
@@ -81,14 +89,6 @@ import {
 	PixiCursorOverlay,
 	preloadCursorAssets,
 } from "./videoPlayback/cursorRenderer";
-import {
-	clipBlendMode,
-	clipColor,
-	clipColorMatrix,
-	clipOpacity,
-	clipTransform,
-	type TimelineClip,
-} from "./timeline/clipModel";
 import { clampFocusToScale } from "./videoPlayback/focusUtils";
 import { layoutVideoContent as layoutVideoContentUtil } from "./videoPlayback/layoutUtils";
 import { clamp01 } from "./videoPlayback/mathUtils";
@@ -564,10 +564,7 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 			videoContainer.position.set(cx + t.tx * k, cy + t.ty * k);
 			// Flip mirrors around the stage centre (crop stays export-only for now,
 			// like crossfades — it needs per-sprite masking of the video texture).
-			videoContainer.scale.set(
-				t.scale * (clip?.flipH ? -1 : 1),
-				t.scale * (clip?.flipV ? -1 : 1),
-			);
+			videoContainer.scale.set(t.scale * (clip?.flipH ? -1 : 1), t.scale * (clip?.flipV ? -1 : 1));
 			videoContainer.rotation = t.rotateRad;
 			videoSprite.alpha = clip ? clipOpacity(clip) : 1;
 			videoSprite.blendMode = clip ? clipBlendMode(clip) : "normal";
@@ -1852,14 +1849,21 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 			const video = e.currentTarget;
 			enableAllPreviewAudioTracks(video);
 			const hasResolvedDuration = syncResolvedDuration(video);
+			// In multi-clip mode the editor owns the source position (it seeks the new
+			// element to the clip's in-point right after the swap). Resetting to 0 here
+			// would fight that seek and momentarily play/read from source 0, so only
+			// reset for the legacy single-source preview.
+			const multiClip = activeClipRef.current !== null;
 			if (!hasResolvedDuration) {
 				forceResolveDuration(video);
-			} else {
+			} else if (!multiClip) {
 				video.currentTime = 0;
 			}
 			video.pause();
 			allowPlaybackRef.current = false;
-			currentTimeRef.current = 0;
+			if (!multiClip) {
+				currentTimeRef.current = 0;
+			}
 
 			if (videoReadyRafRef.current) {
 				cancelAnimationFrame(videoReadyRafRef.current);
