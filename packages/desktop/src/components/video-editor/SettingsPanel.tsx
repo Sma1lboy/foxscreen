@@ -97,6 +97,8 @@ import {
 	SPEED_OPTIONS,
 	ZOOM_DEPTH_SCALES,
 } from "./types";
+import { SEG_ITEM_ACTIVE, SEG_ITEM_CLASS, SEG_ITEM_IDLE, SEG_TRACK_CLASS } from "./ui/Segmented";
+import { SliderRow } from "./ui/SliderRow";
 import { getFocusBoundsForScale } from "./videoPlayback/focusUtils";
 
 function CustomSpeedInput({
@@ -395,6 +397,10 @@ const MP4_EXPORT_SHORT_SIDES = {
 	medium: 720,
 	good: 1080,
 } as const;
+
+/** shadcn <Tabs> trigger rendered as a v3 segmented option (same as ClipInspector). */
+const SEG_TAB_TRIGGER_CLASS =
+	"flex-1 rounded-[7px] px-2.5 py-[5px] text-[12px] font-medium text-muted-foreground hover:text-foreground data-[state=active]:bg-[hsl(16_65%_51%)] data-[state=active]:font-semibold data-[state=active]:text-white data-[state=active]:shadow-none";
 
 function formatSourceDimensions(videoElement?: HTMLVideoElement | null, cropRegion?: CropRegion) {
 	const width = videoElement?.videoWidth ?? 0;
@@ -923,7 +929,7 @@ export function SettingsPanel({
 									mode.disabled
 										? "cursor-not-allowed border-transparent text-muted-foreground/70"
 										: isActive
-											? "border-primary/50 bg-primary/15 text-primary shadow-[0_0_0_1px_hsl(var(--primary)/0.2)]"
+											? "border-transparent bg-primary/[0.12] text-primary"
 											: "border-transparent text-muted-foreground hover:border-border hover:bg-accent hover:text-foreground",
 								)}
 							>
@@ -956,7 +962,7 @@ export function SettingsPanel({
 						className={cn(
 							"mt-auto flex h-8 w-8 items-center justify-center rounded-lg border transition-all",
 							activePanelMode === "export" && !hasTimelineSelection
-								? "border-primary/50 bg-primary/15 text-primary shadow-[0_0_0_1px_hsl(var(--primary)/0.2)]"
+								? "border-transparent bg-primary/[0.12] text-primary"
 								: "border-transparent text-muted-foreground hover:border-border hover:bg-accent hover:text-foreground",
 						)}
 					>
@@ -989,6 +995,24 @@ export function SettingsPanel({
 							<span className="text-sm font-semibold text-foreground">{activeModeLabel}</span>
 							<KeyboardShortcutsHelp />
 						</div>
+						{activePanelMode === "export" && !hasTimelineSelection && (
+							// Export summary — only fields we actually have (no fps/duration props for mp4).
+							<div className="mb-3 px-1 font-mono text-[11px] text-muted-foreground">
+								{[
+									exportFormat === "gif"
+										? `${gifOutputDimensions.width}×${gifOutputDimensions.height}`
+										: exportQuality === "source"
+											? sourceDimensions
+												? `${sourceDimensions.width}×${sourceDimensions.height}`
+												: null
+											: `${MP4_EXPORT_SHORT_SIDES[exportQuality]}p`,
+									exportFormat === "gif" ? `${gifFrameRate} fps` : null,
+									exportFormat === "gif" ? t("exportFormat.gif") : t("exportFormat.mp4"),
+								]
+									.filter(Boolean)
+									.join(" · ")}
+							</div>
+						)}
 						{zoomEnabled && (
 							<div className="editor-panel-section mb-3 space-y-3 px-1">
 								<div className="flex items-center justify-between">
@@ -1546,104 +1570,63 @@ export function SettingsPanel({
 										</AccordionTrigger>
 										<AccordionContent className="pb-3">
 											{activePanelMode === "effects" && (
-												<>
-													<div className="grid grid-cols-2 gap-2 mb-3">
-														<div className="flex items-center justify-between p-2 rounded-lg editor-control-surface">
-															<div className="text-[10px] font-medium text-foreground/80">
-																{t("effects.blurBg")}
-															</div>
-															<Switch
-																checked={showBlur}
-																onCheckedChange={onBlurChange}
-																className="data-[state=checked]:bg-primary scale-90"
-															/>
-														</div>
+												<div className="space-y-3">
+													<div className="flex items-center justify-between">
+														<span className="text-[11.5px] text-muted-foreground">
+															{t("effects.blurBg")}
+														</span>
+														<Switch
+															checked={showBlur}
+															onCheckedChange={onBlurChange}
+															className="data-[state=checked]:bg-primary scale-90"
+														/>
 													</div>
-
-													<div className="grid grid-cols-2 gap-2">
-														<div className="p-2 rounded-lg editor-control-surface">
-															<div className="flex items-center justify-between mb-1">
-																<div className="text-[10px] font-medium text-foreground/80">
-																	{t("effects.motionBlur")}
-																</div>
-																<span className="text-[10px] text-muted-foreground font-mono">
-																	{motionBlurAmount === 0
-																		? t("effects.off")
-																		: motionBlurAmount.toFixed(2)}
-																</span>
-															</div>
-															<Slider
-																value={[motionBlurAmount]}
-																onValueChange={(values) => onMotionBlurChange?.(values[0])}
-																onValueCommit={() => onMotionBlurCommit?.()}
-																min={0}
-																max={1}
-																step={0.01}
-																className="w-full [&_[role=slider]]:bg-primary [&_[role=slider]]:border-primary [&_[role=slider]]:h-3 [&_[role=slider]]:w-3"
-															/>
-														</div>
-														<div className="p-2 rounded-lg editor-control-surface">
-															<div className="flex items-center justify-between mb-1">
-																<div className="text-[10px] font-medium text-foreground/80">
-																	{t("effects.shadow")}
-																</div>
-																<span className="text-[10px] text-muted-foreground font-mono">
-																	{Math.round(shadowIntensity * 100)}%
-																</span>
-															</div>
-															<Slider
-																value={[shadowIntensity]}
-																onValueChange={(values) => onShadowChange?.(values[0])}
-																onValueCommit={() => onShadowCommit?.()}
-																min={0}
-																max={1}
-																step={0.01}
-																className="w-full [&_[role=slider]]:bg-primary [&_[role=slider]]:border-primary [&_[role=slider]]:h-3 [&_[role=slider]]:w-3"
-															/>
-														</div>
-														<div className="p-2 rounded-lg editor-control-surface">
-															<div className="flex items-center justify-between mb-1">
-																<div className="text-[10px] font-medium text-foreground/80">
-																	{t("effects.roundness")}
-																</div>
-																<span className="text-[10px] text-muted-foreground font-mono">
-																	{borderRadius}px
-																</span>
-															</div>
-															<Slider
-																value={[borderRadius]}
-																onValueChange={(values) => onBorderRadiusChange?.(values[0])}
-																onValueCommit={() => onBorderRadiusCommit?.()}
-																min={0}
-																max={64}
-																step={0.5}
-																className="w-full [&_[role=slider]]:bg-primary [&_[role=slider]]:border-primary [&_[role=slider]]:h-3 [&_[role=slider]]:w-3"
-															/>
-														</div>
-														<div
-															className={`p-2 rounded-lg editor-control-surface ${webcamLayoutPreset === "vertical-stack" ? "opacity-40 pointer-events-none" : ""}`}
-														>
-															<div className="flex items-center justify-between mb-1">
-																<div className="text-[10px] font-medium text-foreground/80">
-																	{t("effects.padding")}
-																</div>
-																<span className="text-[10px] text-muted-foreground font-mono">
-																	{webcamLayoutPreset === "vertical-stack" ? "—" : `${padding}%`}
-																</span>
-															</div>
-															<Slider
-																value={[webcamLayoutPreset === "vertical-stack" ? 0 : padding]}
-																onValueChange={(values) => onPaddingChange?.(values[0])}
-																onValueCommit={() => onPaddingCommit?.()}
-																min={0}
-																max={100}
-																step={1}
-																disabled={webcamLayoutPreset === "vertical-stack"}
-																className="w-full [&_[role=slider]]:bg-primary [&_[role=slider]]:border-primary [&_[role=slider]]:h-3 [&_[role=slider]]:w-3"
-															/>
-														</div>
-													</div>
-												</>
+													<SliderRow
+														label={t("effects.motionBlur")}
+														value={motionBlurAmount}
+														display={
+															motionBlurAmount === 0
+																? t("effects.off")
+																: motionBlurAmount.toFixed(2)
+														}
+														min={0}
+														max={1}
+														step={0.01}
+														onChange={(v) => onMotionBlurChange?.(v)}
+														onCommit={onMotionBlurCommit}
+													/>
+													<SliderRow
+														label={t("effects.shadow")}
+														value={shadowIntensity}
+														display={`${Math.round(shadowIntensity * 100)}%`}
+														min={0}
+														max={1}
+														step={0.01}
+														onChange={(v) => onShadowChange?.(v)}
+														onCommit={onShadowCommit}
+													/>
+													<SliderRow
+														label={t("effects.roundness")}
+														value={borderRadius}
+														display={`${borderRadius}px`}
+														min={0}
+														max={64}
+														step={0.5}
+														onChange={(v) => onBorderRadiusChange?.(v)}
+														onCommit={onBorderRadiusCommit}
+													/>
+													<SliderRow
+														label={t("effects.padding")}
+														value={webcamLayoutPreset === "vertical-stack" ? 0 : padding}
+														display={webcamLayoutPreset === "vertical-stack" ? "—" : `${padding}%`}
+														min={0}
+														max={100}
+														step={1}
+														disabled={webcamLayoutPreset === "vertical-stack"}
+														onChange={(v) => onPaddingChange?.(v)}
+														onCommit={onPaddingCommit}
+													/>
+												</div>
 											)}
 
 											{activePanelMode === "cursor" && showCursorSettings && hasCursorData && (
@@ -1718,83 +1701,43 @@ export function SettingsPanel({
 																	</div>
 																</div>
 															)}
-															<div className="grid grid-cols-2 gap-2">
-																<div className="p-2 rounded-lg bg-muted border border-border">
-																	<div className="flex items-center justify-between mb-1">
-																		<div className="text-[10px] font-medium text-foreground/80">
-																			{t("cursor.size")}
-																		</div>
-																		<span className="text-[10px] text-muted-foreground font-mono">
-																			{cursorSize.toFixed(1)}
-																		</span>
-																	</div>
-																	<Slider
-																		value={[cursorSize]}
-																		onValueChange={(values) => onCursorSizeChange?.(values[0])}
-																		min={0.5}
-																		max={10}
-																		step={0.1}
-																		className="w-full [&_[role=slider]]:bg-primary [&_[role=slider]]:border-primary [&_[role=slider]]:h-3 [&_[role=slider]]:w-3"
-																	/>
-																</div>
-																<div className="p-2 rounded-lg bg-muted border border-border">
-																	<div className="flex items-center justify-between mb-1">
-																		<div className="text-[10px] font-medium text-foreground/80">
-																			{t("cursor.smoothing")}
-																		</div>
-																		<span className="text-[10px] text-muted-foreground font-mono">
-																			{Math.round(cursorSmoothing * 100)}%
-																		</span>
-																	</div>
-																	<Slider
-																		value={[cursorSmoothing]}
-																		onValueChange={(values) => onCursorSmoothingChange?.(values[0])}
-																		min={0}
-																		max={1}
-																		step={0.01}
-																		className="w-full [&_[role=slider]]:bg-primary [&_[role=slider]]:border-primary [&_[role=slider]]:h-3 [&_[role=slider]]:w-3"
-																	/>
-																</div>
-																<div className="p-2 rounded-lg bg-muted border border-border">
-																	<div className="flex items-center justify-between mb-1">
-																		<div className="text-[10px] font-medium text-foreground/80">
-																			{t("cursor.motionBlur")}
-																		</div>
-																		<span className="text-[10px] text-muted-foreground font-mono">
-																			{Math.round(cursorMotionBlur * 100)}%
-																		</span>
-																	</div>
-																	<Slider
-																		value={[cursorMotionBlur]}
-																		onValueChange={(values) =>
-																			onCursorMotionBlurChange?.(values[0])
-																		}
-																		min={0}
-																		max={1}
-																		step={0.01}
-																		className="w-full [&_[role=slider]]:bg-primary [&_[role=slider]]:border-primary [&_[role=slider]]:h-3 [&_[role=slider]]:w-3"
-																	/>
-																</div>
-																<div className="p-2 rounded-lg bg-muted border border-border">
-																	<div className="flex items-center justify-between mb-1">
-																		<div className="text-[10px] font-medium text-foreground/80">
-																			{t("cursor.clickBounce")}
-																		</div>
-																		<span className="text-[10px] text-muted-foreground font-mono">
-																			{cursorClickBounce.toFixed(1)}
-																		</span>
-																	</div>
-																	<Slider
-																		value={[cursorClickBounce]}
-																		onValueChange={(values) =>
-																			onCursorClickBounceChange?.(values[0])
-																		}
-																		min={0}
-																		max={5}
-																		step={0.1}
-																		className="w-full [&_[role=slider]]:bg-primary [&_[role=slider]]:border-primary [&_[role=slider]]:h-3 [&_[role=slider]]:w-3"
-																	/>
-																</div>
+															<div className="space-y-3">
+																<SliderRow
+																	label={t("cursor.size")}
+																	value={cursorSize}
+																	display={cursorSize.toFixed(1)}
+																	min={0.5}
+																	max={10}
+																	step={0.1}
+																	onChange={(v) => onCursorSizeChange?.(v)}
+																/>
+																<SliderRow
+																	label={t("cursor.smoothing")}
+																	value={cursorSmoothing}
+																	display={`${Math.round(cursorSmoothing * 100)}%`}
+																	min={0}
+																	max={1}
+																	step={0.01}
+																	onChange={(v) => onCursorSmoothingChange?.(v)}
+																/>
+																<SliderRow
+																	label={t("cursor.motionBlur")}
+																	value={cursorMotionBlur}
+																	display={`${Math.round(cursorMotionBlur * 100)}%`}
+																	min={0}
+																	max={1}
+																	step={0.01}
+																	onChange={(v) => onCursorMotionBlurChange?.(v)}
+																/>
+																<SliderRow
+																	label={t("cursor.clickBounce")}
+																	value={cursorClickBounce}
+																	display={cursorClickBounce.toFixed(1)}
+																	min={0}
+																	max={5}
+																	step={0.1}
+																	onChange={(v) => onCursorClickBounceChange?.(v)}
+																/>
 															</div>
 														</>
 													)}
@@ -1814,23 +1757,14 @@ export function SettingsPanel({
 										</AccordionTrigger>
 										<AccordionContent className="pb-3">
 											<Tabs defaultValue="image" className="w-full">
-												<TabsList className="mb-2 bg-muted border border-border p-0.5 w-full grid grid-cols-3 h-7 rounded-lg">
-													<TabsTrigger
-														value="image"
-														className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground text-muted-foreground text-[10px] py-1 rounded-md transition-all"
-													>
+												<TabsList className={cn(SEG_TRACK_CLASS, "mb-2 h-auto w-full")}>
+													<TabsTrigger value="image" className={SEG_TAB_TRIGGER_CLASS}>
 														{t("background.image")}
 													</TabsTrigger>
-													<TabsTrigger
-														value="color"
-														className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground text-muted-foreground text-[10px] py-1 rounded-md transition-all"
-													>
+													<TabsTrigger value="color" className={SEG_TAB_TRIGGER_CLASS}>
 														{t("background.color")}
 													</TabsTrigger>
-													<TabsTrigger
-														value="gradient"
-														className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground text-muted-foreground text-[10px] py-1 rounded-md transition-all"
-													>
+													<TabsTrigger value="gradient" className={SEG_TAB_TRIGGER_CLASS}>
 														{t("background.gradient")}
 													</TabsTrigger>
 												</TabsList>
@@ -1847,20 +1781,20 @@ export function SettingsPanel({
 														<Button
 															onClick={() => fileInputRef.current?.click()}
 															variant="outline"
-															className="w-full gap-2 bg-muted text-foreground border-border hover:bg-primary hover:text-primary-foreground hover:border-primary transition-all h-7 text-[10px]"
+															className="w-full gap-2 bg-muted text-foreground border-border hover:bg-accent hover:text-foreground transition-colors h-7 text-[10px]"
 														>
 															<Upload className="w-3 h-3" />
 															{t("background.uploadCustom")}
 														</Button>
 
-														<div className="grid grid-cols-6 gap-2">
+														<div className="grid grid-cols-6 gap-[9px]">
 															{customImages.map((imageUrl, idx) => {
 																const isSelected = selected === imageUrl;
 																return (
 																	<div
 																		key={`custom-${idx}`}
 																		className={cn(
-																			"aspect-square w-8 h-8 rounded-lg border overflow-hidden cursor-pointer transition-all duration-150 relative group shadow-sm",
+																			"aspect-square w-8 h-8 rounded-[10px] border overflow-hidden cursor-pointer transition-all duration-150 relative group",
 																			isSelected
 																				? "border-primary ring-1 ring-ring"
 																				: "border-border hover:border-primary/40 opacity-80 hover:opacity-100 bg-muted",
@@ -1890,7 +1824,7 @@ export function SettingsPanel({
 																	<div
 																		key={canonicalPath}
 																		className={cn(
-																			"aspect-square w-8 h-8 rounded-lg border overflow-hidden cursor-pointer transition-all duration-150 shadow-sm",
+																			"aspect-square w-8 h-8 rounded-[10px] border overflow-hidden cursor-pointer transition-all duration-150",
 																			isSelected
 																				? "border-primary ring-1 ring-ring"
 																				: "border-border hover:border-primary/40 opacity-80 hover:opacity-100 bg-muted",
@@ -1924,12 +1858,12 @@ export function SettingsPanel({
 													</TabsContent>
 
 													<TabsContent value="gradient" className="mt-0">
-														<div className="grid grid-cols-6 gap-2">
+														<div className="grid grid-cols-6 gap-[9px]">
 															{GRADIENTS.map((g, idx) => (
 																<div
 																	key={g}
 																	className={cn(
-																		"aspect-square w-8 h-8 rounded-lg border overflow-hidden cursor-pointer transition-all duration-150 shadow-sm",
+																		"aspect-square w-8 h-8 rounded-[10px] border overflow-hidden cursor-pointer transition-all duration-150",
 																		gradient === g
 																			? "border-primary ring-1 ring-ring"
 																			: "border-border hover:border-primary/40 opacity-80 hover:opacity-100 bg-muted",
@@ -2106,28 +2040,28 @@ export function SettingsPanel({
 			<div className="flex-shrink-0 p-3 border-t border-border bg-black/25">
 				{activePanelMode === "export" && !hasTimelineSelection && (
 					<>
-						<div className="flex items-center gap-2 mb-3">
+						<div className={cn(SEG_TRACK_CLASS, "mb-3")}>
 							<button
+								type="button"
 								data-testid={getTestId("mp4-format-button")}
 								onClick={() => onExportFormatChange?.("mp4")}
 								className={cn(
-									"flex-1 flex items-center justify-center gap-1.5 py-2 rounded-lg border transition-all text-xs font-medium",
-									exportFormat === "mp4"
-										? "bg-primary/10 border-primary/50 text-primary-foreground"
-										: "bg-muted border-border text-muted-foreground hover:bg-accent hover:text-foreground",
+									SEG_ITEM_CLASS,
+									"flex items-center justify-center gap-1.5",
+									exportFormat === "mp4" ? SEG_ITEM_ACTIVE : SEG_ITEM_IDLE,
 								)}
 							>
 								<Film className="w-3.5 h-3.5" />
 								{t("exportFormat.mp4")}
 							</button>
 							<button
+								type="button"
 								data-testid={getTestId("gif-format-button")}
 								onClick={() => onExportFormatChange?.("gif")}
 								className={cn(
-									"flex-1 flex items-center justify-center gap-1.5 py-2 rounded-lg border transition-all text-xs font-medium",
-									exportFormat === "gif"
-										? "bg-primary/10 border-primary/50 text-primary-foreground"
-										: "bg-muted border-border text-muted-foreground hover:bg-accent hover:text-foreground",
+									SEG_ITEM_CLASS,
+									"flex items-center justify-center gap-1.5",
+									exportFormat === "gif" ? SEG_ITEM_ACTIVE : SEG_ITEM_IDLE,
 								)}
 							>
 								<Image className="w-3.5 h-3.5" />
@@ -2145,14 +2079,14 @@ export function SettingsPanel({
 										</span>
 									</div>
 								)}
-								<div className="bg-muted border border-border p-0.5 w-full grid grid-cols-3 h-9 rounded-lg">
+								<div className={SEG_TRACK_CLASS}>
 									<button
+										type="button"
 										onClick={() => onExportQualityChange?.("medium")}
 										className={cn(
-											"rounded-md transition-all text-[10px] font-medium flex flex-col items-center justify-center leading-none gap-0.5",
-											exportQuality === "medium"
-												? "bg-foreground text-background"
-												: "text-muted-foreground hover:text-foreground",
+											SEG_ITEM_CLASS,
+											"flex flex-col items-center justify-center gap-0.5 leading-none",
+											exportQuality === "medium" ? SEG_ITEM_ACTIVE : SEG_ITEM_IDLE,
 										)}
 									>
 										<span>{t("exportQuality.low")}</span>
@@ -2161,7 +2095,7 @@ export function SettingsPanel({
 												<span
 													className={cn(
 														"text-[8px] font-medium",
-														exportQuality === "medium" ? "text-background/55" : "text-amber-300/80",
+														exportQuality === "medium" ? "text-white/60" : "text-amber-300/80",
 													)}
 												>
 													Upscale
@@ -2169,12 +2103,12 @@ export function SettingsPanel({
 											)}
 									</button>
 									<button
+										type="button"
 										onClick={() => onExportQualityChange?.("good")}
 										className={cn(
-											"rounded-md transition-all text-[10px] font-medium flex flex-col items-center justify-center leading-none gap-0.5",
-											exportQuality === "good"
-												? "bg-foreground text-background"
-												: "text-muted-foreground hover:text-foreground",
+											SEG_ITEM_CLASS,
+											"flex flex-col items-center justify-center gap-0.5 leading-none",
+											exportQuality === "good" ? SEG_ITEM_ACTIVE : SEG_ITEM_IDLE,
 										)}
 									>
 										<span>{t("exportQuality.medium")}</span>
@@ -2183,7 +2117,7 @@ export function SettingsPanel({
 												<span
 													className={cn(
 														"text-[8px] font-medium",
-														exportQuality === "good" ? "text-background/55" : "text-amber-300/80",
+														exportQuality === "good" ? "text-white/60" : "text-amber-300/80",
 													)}
 												>
 													Upscale
@@ -2191,12 +2125,12 @@ export function SettingsPanel({
 											)}
 									</button>
 									<button
+										type="button"
 										onClick={() => onExportQualityChange?.("source")}
 										className={cn(
-											"rounded-md transition-all text-[10px] font-medium flex flex-col items-center justify-center leading-none gap-0.5",
-											exportQuality === "source"
-												? "bg-foreground text-background"
-												: "text-muted-foreground hover:text-foreground",
+											SEG_ITEM_CLASS,
+											"flex flex-col items-center justify-center gap-0.5 leading-none",
+											exportQuality === "source" ? SEG_ITEM_ACTIVE : SEG_ITEM_IDLE,
 										)}
 									>
 										<span>{t("exportQuality.high")}</span>
@@ -2204,9 +2138,7 @@ export function SettingsPanel({
 											<span
 												className={cn(
 													"text-[8px] font-medium",
-													exportQuality === "source"
-														? "text-background/55"
-														: "text-muted-foreground",
+													exportQuality === "source" ? "text-white/60" : "text-muted-foreground",
 												)}
 											>
 												{sourceDimensions.shortSide}p
@@ -2220,33 +2152,33 @@ export function SettingsPanel({
 						{exportFormat === "gif" && (
 							<div className="mb-3 space-y-2">
 								<div className="flex items-center gap-2">
-									<div className="flex-1 bg-muted border border-border p-0.5 grid grid-cols-4 h-7 rounded-lg">
+									<div className={cn(SEG_TRACK_CLASS, "flex-1")}>
 										{GIF_FRAME_RATES.map((rate) => (
 											<button
 												key={rate.value}
+												type="button"
 												onClick={() => onGifFrameRateChange?.(rate.value)}
 												className={cn(
-													"rounded-md transition-all text-[10px] font-medium",
-													gifFrameRate === rate.value
-														? "bg-foreground text-background"
-														: "text-muted-foreground hover:text-foreground",
+													SEG_ITEM_CLASS,
+													"px-1 text-[10px]",
+													gifFrameRate === rate.value ? SEG_ITEM_ACTIVE : SEG_ITEM_IDLE,
 												)}
 											>
 												{rate.value}
 											</button>
 										))}
 									</div>
-									<div className="flex-1 bg-muted border border-border p-0.5 grid grid-cols-3 h-7 rounded-lg">
+									<div className={cn(SEG_TRACK_CLASS, "flex-1")}>
 										{Object.entries(GIF_SIZE_PRESETS).map(([key, _preset]) => (
 											<button
 												key={key}
+												type="button"
 												data-testid={getTestId(`gif-size-button-${key}`)}
 												onClick={() => onGifSizePresetChange?.(key as GifSizePreset)}
 												className={cn(
-													"rounded-md transition-all text-[10px] font-medium",
-													gifSizePreset === key
-														? "bg-foreground text-background"
-														: "text-muted-foreground hover:text-foreground",
+													SEG_ITEM_CLASS,
+													"px-1 text-[10px]",
+													gifSizePreset === key ? SEG_ITEM_ACTIVE : SEG_ITEM_IDLE,
 												)}
 											>
 												{key === "original"
@@ -2279,7 +2211,7 @@ export function SettingsPanel({
 								type="button"
 								size="lg"
 								onClick={onSaveUnsavedExport}
-								className="w-full mb-2 py-5 text-sm font-semibold flex items-center justify-center gap-2 bg-indigo-500 text-foreground rounded-xl shadow-lg shadow-indigo-500/20 hover:bg-indigo-500/90 hover:scale-[1.02] active:scale-[0.98] transition-all duration-200"
+								className="w-full mb-2 py-5 text-sm font-semibold flex items-center justify-center gap-2 bg-indigo-500 text-white rounded-lg hover:bg-indigo-400 transition-colors"
 							>
 								<Download className="w-4 h-4" />
 								{t("export.chooseSaveLocation")}
@@ -2290,7 +2222,7 @@ export function SettingsPanel({
 							type="button"
 							size="lg"
 							onClick={onExport}
-							className="w-full py-5 text-sm font-semibold flex items-center justify-center gap-2 bg-primary text-primary-foreground rounded-xl shadow-lg shadow-primary/20 hover:bg-primary/90 hover:scale-[1.01] active:scale-[0.99] transition-all duration-200"
+							className="w-full py-5 text-sm font-semibold flex items-center justify-center gap-2 bg-[hsl(16_65%_51%)] text-white rounded-lg hover:bg-[hsl(16_65%_56%)] transition-colors"
 						>
 							<Download className="w-4 h-4" />
 							{exportFormat === "gif" ? t("export.gifButton") : t("export.videoButton")}

@@ -397,55 +397,56 @@
 		corner-shape: squircle;
 	}
 
-	/* Smooth playback scrubber */
+	/* v3 unified slider (docs/design/editor-v3-mockup.html) — THE one style for
+	   every input[type=range]: 3px muted track, 13px thumb with terracotta ring.
+	   The playback scrubber's input is opacity-0 (custom track/thumb), unaffected. */
 	input[type="range"] {
 		-webkit-appearance: none;
 		appearance: none;
+		height: 13px;
+		background: transparent;
+	}
+
+	input[type="range"]::-webkit-slider-runnable-track {
+		height: 3px;
+		border-radius: 2px;
+		background: hsl(var(--muted));
 	}
 
 	input[type="range"]::-webkit-slider-thumb {
 		-webkit-appearance: none;
 		appearance: none;
-		width: 16px;
-		height: 16px;
+		width: 13px;
+		height: 13px;
+		margin-top: -5px;
 		border-radius: 50%;
-		background: hsl(var(--primary));
+		background: hsl(var(--foreground));
+		border: 2.5px solid hsl(16 65% 51%);
 		cursor: pointer;
-		box-shadow: 0 2px 8px hsl(var(--background) / 0.45);
-		border: 2px solid hsl(var(--card));
-		transition: all 0.08s ease-out;
+		transition: transform 0.1s ease-out;
 	}
 
 	input[type="range"]::-webkit-slider-thumb:hover {
-		background: hsl(var(--primary));
 		transform: scale(1.15);
-		box-shadow: 0 3px 10px hsl(var(--primary) / 0.5);
-		border-color: hsl(var(--card));
 	}
 
-	input[type="range"]::-webkit-slider-thumb:active {
-		transform: scale(1.25);
+	input[type="range"]::-moz-range-track {
+		height: 3px;
+		border-radius: 2px;
+		background: hsl(var(--muted));
 	}
 
 	input[type="range"]::-moz-range-thumb {
-		width: 16px;
-		height: 16px;
+		width: 13px;
+		height: 13px;
 		border-radius: 50%;
-		background: hsl(var(--primary));
+		background: hsl(var(--foreground));
+		border: 2.5px solid hsl(16 65% 51%);
 		cursor: pointer;
-		border: 2px solid hsl(var(--card));
-		box-shadow: 0 2px 8px hsl(var(--background) / 0.45);
-		transition: all 0.08s ease-out;
+		transition: transform 0.1s ease-out;
 	}
 
 	input[type="range"]::-moz-range-thumb:hover {
-		background: hsl(var(--primary));
 		transform: scale(1.15);
-		box-shadow: 0 3px 10px hsl(var(--primary) / 0.5);
-		border-color: hsl(var(--card));
-	}
-
-	input[type="range"]::-moz-range-thumb:active {
-		transform: scale(1.25);
 	}
 }

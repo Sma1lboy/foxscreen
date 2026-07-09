@@ -4129,7 +4129,7 @@ export default function VideoEditor() {
 														<button
 															type="button"
 															onClick={handleImportVideoSource}
-															className="flex items-center justify-center gap-2.5 px-5 py-3 rounded-xl bg-primary hover:bg-primary/90 text-primary-foreground font-medium text-sm transition-colors"
+															className="flex items-center justify-center gap-2.5 rounded-lg bg-[hsl(16_65%_51%)] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[hsl(16_65%_56%)]"
 														>
 															<Video className="h-4 w-4" />
 															{t("emptyState.importVideoButton")}

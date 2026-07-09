@@ -2,6 +2,7 @@ import { Film, Image } from "lucide-react";
 import { useScopedT } from "@/contexts/I18nContext";
 import type { ExportFormat } from "@/lib/exporter/types";
 import { cn } from "@/lib/utils";
+import { SEG_ITEM_ACTIVE, SEG_ITEM_CLASS, SEG_ITEM_IDLE, SEG_TRACK_CLASS } from "./ui/Segmented";
 
 interface FormatSelectorProps {
 	selectedFormat: ExportFormat;
@@ -10,8 +11,8 @@ interface FormatSelectorProps {
 }
 
 const formatOptions: Array<{ value: ExportFormat; icon: React.ReactNode }> = [
-	{ value: "mp4", icon: <Film className="w-5 h-5" /> },
-	{ value: "gif", icon: <Image className="w-5 h-5" /> },
+	{ value: "mp4", icon: <Film className="w-3.5 h-3.5" /> },
+	{ value: "gif", icon: <Image className="w-3.5 h-3.5" /> },
 ];
 
 export function FormatSelector({
@@ -21,46 +22,32 @@ export function FormatSelector({
 }: FormatSelectorProps) {
 	const t = useScopedT("settings");
 
-	const formatLabels: Record<ExportFormat, { label: string; description: string }> = {
-		mp4: { label: t("exportFormat.mp4Video"), description: t("exportFormat.mp4Description") },
-		gif: { label: t("exportFormat.gifAnimation"), description: t("exportFormat.gifDescription") },
+	const formatLabels: Record<ExportFormat, string> = {
+		mp4: t("exportFormat.mp4"),
+		gif: t("exportFormat.gif"),
 	};
 
 	return (
-		<div className="grid grid-cols-2 gap-3">
+		<div className={SEG_TRACK_CLASS} role="tablist">
 			{formatOptions.map((option) => {
 				const isSelected = selectedFormat === option.value;
-				const labels = formatLabels[option.value];
 				return (
 					<button
 						key={option.value}
 						type="button"
+						role="tab"
+						aria-selected={isSelected}
 						disabled={disabled}
 						onClick={() => onFormatChange(option.value)}
 						className={cn(
-							"relative flex flex-col items-center gap-2 p-4 rounded-xl border transition-all duration-200",
-							"focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 focus:ring-offset-background",
-							isSelected
-								? "bg-primary/10 border-primary/50 text-primary-foreground"
-								: "bg-muted border-border text-muted-foreground hover:bg-accent hover:border-border hover:text-foreground",
+							SEG_ITEM_CLASS,
+							"flex items-center justify-center gap-1.5",
+							isSelected ? SEG_ITEM_ACTIVE : SEG_ITEM_IDLE,
 							disabled && "opacity-50 cursor-not-allowed",
 						)}
 					>
-						<div
-							className={cn(
-								"w-10 h-10 rounded-full flex items-center justify-center transition-colors",
-								isSelected ? "bg-primary/20 text-primary" : "bg-muted",
-							)}
-						>
-							{option.icon}
-						</div>
-						<div className="text-center">
-							<div className="font-medium text-sm">{labels.label}</div>
-							<div className="text-xs text-muted-foreground mt-0.5">{labels.description}</div>
-						</div>
-						{isSelected && (
-							<div className="absolute top-2 right-2 w-2 h-2 rounded-full bg-primary" />
-						)}
+						{option.icon}
+						{formatLabels[option.value]}
 					</button>
 				);
 			})}

@@ -259,7 +259,7 @@ export function EditorEmptyState({
 					<button
 						type="button"
 						onClick={handleImportVideo}
-						className="flex items-center justify-center gap-2.5 w-full px-4 py-3 rounded-xl bg-primary hover:bg-primary/90 active:bg-primary/80 text-primary-foreground font-medium text-sm transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+						className="flex items-center justify-center gap-2.5 w-full rounded-lg bg-[hsl(16_65%_51%)] px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[hsl(16_65%_56%)] active:bg-[hsl(16_65%_47%)] outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
 					>
 						<Film className="h-4 w-4" />
 						{te("emptyState.importVideoButton")}

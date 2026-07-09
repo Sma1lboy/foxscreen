@@ -1,6 +1,5 @@
 import { Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Slider } from "@/components/ui/slider";
 import { useScopedT } from "@/contexts/I18nContext";
 import { getBlurOverlayColor } from "@/lib/blurEffects";
 import { cn } from "@/lib/utils";
@@ -14,6 +13,7 @@ import {
 	MAX_BLUR_BLOCK_SIZE,
 	MIN_BLUR_BLOCK_SIZE,
 } from "./types";
+import { SliderRow } from "./ui/SliderRow";
 
 interface BlurSettingsPanelProps {
 	blurRegion: AnnotationRegion;
@@ -150,31 +150,23 @@ export function BlurSettingsPanel({
 					</div>
 				</div>
 
-				<div className="mt-4 p-3 rounded-lg editor-control-surface">
-					<div className="flex items-center justify-between mb-2">
-						<span className="text-xs font-medium text-foreground/80">
-							{t("annotation.mosaicBlockSize")}
-						</span>
-						<span className="text-[10px] text-muted-foreground font-mono">
-							{Math.round(blurRegion.blurData?.blockSize ?? DEFAULT_BLUR_BLOCK_SIZE)}
-							px
-						</span>
-					</div>
-					<Slider
-						value={[blurRegion.blurData?.blockSize ?? DEFAULT_BLUR_BLOCK_SIZE]}
-						onValueChange={(values) => {
+				<div className="mt-4">
+					<SliderRow
+						label={t("annotation.mosaicBlockSize")}
+						value={blurRegion.blurData?.blockSize ?? DEFAULT_BLUR_BLOCK_SIZE}
+						display={`${Math.round(blurRegion.blurData?.blockSize ?? DEFAULT_BLUR_BLOCK_SIZE)}px`}
+						min={MIN_BLUR_BLOCK_SIZE}
+						max={MAX_BLUR_BLOCK_SIZE}
+						step={1}
+						onChange={(blockSize) => {
 							onBlurDataChange({
 								...DEFAULT_BLUR_DATA,
 								...blurRegion.blurData,
 								type: "mosaic",
-								blockSize: values[0],
+								blockSize,
 							});
 						}}
-						onValueCommit={() => onBlurDataCommit?.()}
-						min={MIN_BLUR_BLOCK_SIZE}
-						max={MAX_BLUR_BLOCK_SIZE}
-						step={1}
-						className="w-full [&_[role=slider]]:bg-primary [&_[role=slider]]:border-primary [&_[role=slider]]:h-3 [&_[role=slider]]:w-3"
+						onCommit={onBlurDataCommit}
 					/>
 				</div>
 
