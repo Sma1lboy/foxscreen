@@ -23,6 +23,24 @@ describe("projectPersistence media compatibility", () => {
 		});
 	});
 
+	it("accepts video-decoupled projects (media:null + clip timeline, CLI-baked)", () => {
+		const project = {
+			version: 2,
+			media: null,
+			editor: { trimRegions: [], zoomRegions: [] },
+			timelineClips: [],
+			tracks: [],
+			transitions: [],
+			mediaLibrary: [],
+		};
+
+		expect(validateProjectData(project)).toBe(true);
+	});
+
+	it("rejects projects with neither media nor a clip timeline", () => {
+		expect(validateProjectData({ version: 2, media: null, editor: {} })).toBe(false);
+	});
+
 	it("creates version 2 projects with explicit media", () => {
 		const project = createProjectData(
 			{

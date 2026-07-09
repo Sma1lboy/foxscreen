@@ -221,8 +221,10 @@ export function validateProjectData(candidate: unknown): candidate is EditorProj
 	if (!candidate || typeof candidate !== "object") return false;
 	const project = candidate as Partial<EditorProjectData>;
 	if (typeof project.version !== "number") return false;
-	if (!resolveProjectMedia(project)) return false;
 	if (!project.editor || typeof project.editor !== "object") return false;
+	// Video-decoupled: a project may carry no media (CLI-baked timelines set
+	// media:null) as long as it has a clip timeline instead.
+	if (!resolveProjectMedia(project) && !Array.isArray(project.timelineClips)) return false;
 	return true;
 }
 

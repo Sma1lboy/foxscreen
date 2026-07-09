@@ -1670,7 +1670,7 @@ export default function VideoEditor() {
 
 		const restored = await applyLoadedProject(result.project, result.path ?? null);
 		if (!restored) {
-			toast.error(t("project.invalidFormat"));
+			toast.error(t("project.invalidFormat"), { id: "invalid-project" });
 			return;
 		}
 
@@ -3819,7 +3819,7 @@ export default function VideoEditor() {
 						onProjectOpened={async (project, path) => {
 							const restored = await applyLoadedProject(project, path);
 							if (!restored) {
-								toast.error(t("project.invalidFormat"));
+								toast.error(t("project.invalidFormat"), { id: "invalid-project" });
 							}
 						}}
 					/>
