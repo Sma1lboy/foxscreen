@@ -20,9 +20,12 @@ import {
 	type ClipBlendMode,
 	clipDuration,
 	clipEndSec,
+	clipSourceTimeAt,
 	duplicateClip,
 	genClipId,
+	MAX_CLIP_SPEED,
 	MIN_CLIP_LENGTH,
+	MIN_CLIP_SPEED,
 	rippleDeleteClip,
 	splitClipAt,
 	type TimelineClip,
@@ -46,13 +49,18 @@ export interface TimelineState {
 	transitions: Transition[];
 }
 
-/** Clip fields an agent may patch via `setClip` (audio + v2 visual + label). */
+/** Clip fields an agent may patch via `setClip` (audio + v2 visual + speed + label). */
 export interface ClipPatch {
 	name?: string;
 	volume?: number;
 	muted?: boolean;
 	fadeInSec?: number;
 	fadeOutSec?: number;
+	/**
+	 * Playback rate (MIN_CLIP_SPEED…MAX_CLIP_SPEED). The source window is kept;
+	 * the clip's TIMELINE length rescales, so its right edge moves.
+	 */
+	speed?: number;
 	posX?: number;
 	posY?: number;
 	scale?: number;
@@ -69,6 +77,7 @@ const CLIP_PATCH_NUMERIC_KEYS = [
 	"volume",
 	"fadeInSec",
 	"fadeOutSec",
+	"speed",
 	"posX",
 	"posY",
 	"scale",
@@ -87,6 +96,8 @@ export interface NewClipSpec {
 	inSec: number;
 	outSec: number;
 	startSec?: number;
+	/** Playback rate (default 1; MIN_CLIP_SPEED…MAX_CLIP_SPEED). */
+	speed?: number;
 	assetId?: string;
 	name?: string;
 	id?: string;
@@ -193,6 +204,15 @@ function applyOne(
 			const startSec = spec.startSec ?? trackEndSec(state.clips, spec.trackIndex);
 			assertFinite(i, "startSec", startSec);
 			if (startSec < 0) throw new TimelineOpError(i, `startSec must be >= 0, got ${startSec}`);
+			if (spec.speed !== undefined) {
+				assertFinite(i, "speed", spec.speed);
+				if (spec.speed < MIN_CLIP_SPEED || spec.speed > MAX_CLIP_SPEED) {
+					throw new TimelineOpError(
+						i,
+						`speed must be within [${MIN_CLIP_SPEED}, ${MAX_CLIP_SPEED}], got ${spec.speed}`,
+					);
+				}
+			}
 			const clip: TimelineClip = {
 				id: spec.id ?? makeId(),
 				assetId: spec.assetId ?? spec.sourcePath,
@@ -202,6 +222,7 @@ function applyOne(
 				startSec,
 				inSec: spec.inSec,
 				outSec: spec.outSec,
+				...(spec.speed !== undefined && spec.speed !== 1 ? { speed: spec.speed } : {}),
 			};
 			return {
 				state: { ...state, clips: [...state.clips, clip] },
@@ -232,32 +253,32 @@ function applyOne(
 			assertFinite(i, "toSec", op.toSec);
 			let next: TimelineClip;
 			if (op.edge === "start") {
-				// Move the left edge: startSec and inSec shift together (handle trim).
-				const delta = op.toSec - clip.startSec;
-				const inSec = clip.inSec + delta;
+				// Move the left edge: startSec shifts, and inSec follows at source
+				// rate (timeline delta × speed) so the right edge stays put.
+				const inSec = clipSourceTimeAt(clip, op.toSec);
 				if (inSec < 0) {
 					throw new TimelineOpError(
 						i,
 						`trim start to ${op.toSec}s would need source before 0 (inSec ${inSec})`,
 					);
 				}
-				if (clip.outSec - inSec < MIN_CLIP_LENGTH) {
+				if (op.toSec < 0) throw new TimelineOpError(i, `left edge must be >= 0, got ${op.toSec}`);
+				next = { ...clip, startSec: op.toSec, inSec };
+				if (clipDuration(next) < MIN_CLIP_LENGTH) {
 					throw new TimelineOpError(
 						i,
 						`trim start to ${op.toSec}s leaves clip < ${MIN_CLIP_LENGTH}s`,
 					);
 				}
-				if (op.toSec < 0) throw new TimelineOpError(i, `left edge must be >= 0, got ${op.toSec}`);
-				next = { ...clip, startSec: op.toSec, inSec };
 			} else if (op.edge === "end") {
-				const outSec = clip.inSec + (op.toSec - clip.startSec);
-				if (outSec - clip.inSec < MIN_CLIP_LENGTH) {
+				const outSec = clipSourceTimeAt(clip, op.toSec);
+				next = { ...clip, outSec };
+				if (clipDuration(next) < MIN_CLIP_LENGTH) {
 					throw new TimelineOpError(
 						i,
 						`trim end to ${op.toSec}s leaves clip < ${MIN_CLIP_LENGTH}s`,
 					);
 				}
-				next = { ...clip, outSec };
 			} else {
 				throw new TimelineOpError(i, `trimClip edge must be "start" or "end"`);
 			}
@@ -346,6 +367,12 @@ function applyOne(
 				throw new TimelineOpError(
 					i,
 					`unknown blendMode "${patch.blendMode}" — one of: ${CLIP_BLEND_MODES.join(", ")}`,
+				);
+			}
+			if (patch.speed !== undefined && (patch.speed < MIN_CLIP_SPEED || patch.speed > MAX_CLIP_SPEED)) {
+				throw new TimelineOpError(
+					i,
+					`speed must be within [${MIN_CLIP_SPEED}, ${MAX_CLIP_SPEED}], got ${patch.speed}`,
 				);
 			}
 			const next = { ...clip, ...patch };

@@ -52,16 +52,19 @@ describe("timelineFromFlat", () => {
 		expect(warnings).toEqual([]);
 	});
 
-	it("warns on speed ≠ 1x and drops empty source windows", () => {
+	it("carries speed onto the clip (timeline span rescales) and drops empty source windows", () => {
 		const { clips, warnings } = timelineFromFlat(
 			flat([
 				{ startSeconds: 0, endSeconds: 2, speedRate: 2 },
 				{ startSeconds: 3, endSeconds: 3 },
+				{ startSeconds: 5, endSeconds: 6 },
 			]),
 			opts,
 		);
-		expect(clips).toHaveLength(1);
-		expect(warnings.some((w) => w.includes("2x"))).toBe(true);
+		expect(clips).toHaveLength(2);
+		expect(clips[0]?.speed).toBe(2);
+		// 2s of source at 2x = 1s of timeline, so the next clip starts at 1.
+		expect(clips[1]?.startSec).toBe(1);
 		expect(warnings.some((w) => w.includes("dropped"))).toBe(true);
 	});
 

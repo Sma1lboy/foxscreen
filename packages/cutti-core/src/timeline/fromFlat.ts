@@ -9,7 +9,7 @@
  * are laid back-to-back from t=0 (the composed order IS the timeline order).
  */
 import type { CuttiProject, CuttiSegment } from "../types";
-import { genClipId, type TimelineClip } from "./clipModel";
+import { clipDuration, genClipId, type TimelineClip } from "./clipModel";
 import { defaultTracksForClips, type TimelineTrack } from "./trackModel";
 
 export interface TimelineFromFlatOptions {
@@ -25,7 +25,7 @@ export interface TimelineFromFlatOptions {
 export interface TimelineFromFlatResult {
 	clips: TimelineClip[];
 	tracks: TimelineTrack[];
-	/** Lossy-conversion notes (speed ≠ 1×, hidden video, dropped empty segments). */
+	/** Lossy-conversion notes (hidden video, dropped empty segments). */
 	warnings: string[];
 }
 
@@ -48,15 +48,10 @@ export function timelineFromFlat(
 	let cursor = 0;
 
 	primaryFlatSegments(flat).forEach((seg, i) => {
-		const dur = seg.endSeconds - seg.startSeconds;
-		if (!(dur > 0)) {
+		const sourceDur = seg.endSeconds - seg.startSeconds;
+		if (!(sourceDur > 0)) {
 			warnings.push(`segment #${i} ("${seg.text}"): empty source window, dropped`);
 			return;
-		}
-		if (seg.speedRate !== 1) {
-			warnings.push(
-				`segment #${i} ("${seg.text}"): speed ${seg.speedRate}x has no clip-timeline equivalent, placed at 1x`,
-			);
 		}
 		if (seg.isVideoHidden) {
 			warnings.push(`segment #${i} ("${seg.text}"): isVideoHidden not carried over`);
@@ -71,11 +66,12 @@ export function timelineFromFlat(
 			inSec: seg.startSeconds,
 			outSec: seg.endSeconds,
 		};
+		if (seg.speedRate !== 1) clip.speed = seg.speedRate;
 		if (seg.volumeLevel !== undefined && seg.volumeLevel !== 1) {
 			clip.volume = seg.volumeLevel;
 		}
 		clips.push(clip);
-		cursor += dur;
+		cursor += clipDuration(clip);
 	});
 
 	return { clips, tracks: defaultTracksForClips(clips), warnings };

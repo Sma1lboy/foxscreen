@@ -28,6 +28,8 @@ import {
 	clipColor,
 	clipCompositeOperation,
 	clipOpacity,
+	clipSourceTimeAt,
+	clipSpeed,
 	clipTransform,
 	type TimelineClip,
 } from "@/components/video-editor/timeline/clipModel";
@@ -292,6 +294,12 @@ export class SequenceVideoExporter {
 					);
 				} else if (segment.clip) {
 					const segmentClip = segment.clip;
+					// The decoder delivers the SOURCE window at the output frame rate; the
+					// clip's speed decides how source frames map to output frames — output
+					// frame i shows source frame floor(i × speed), so >1 skips source
+					// frames and <1 repeats them (frame-hold slow motion).
+					const speed = clipSpeed(segmentClip);
+					let delivered = 0;
 					await this.decodeSegment(
 						segment,
 						async (frame) => {
@@ -300,13 +308,16 @@ export class SequenceVideoExporter {
 								return;
 							}
 							try {
-								// Apply the clip's v2 transform/composite/colour (no-op at defaults).
-								// Crossfade segments keep their own dual-clip alpha blend above.
-								drawClipFrame(ctx, frame, this.config.width, this.config.height, segmentClip);
-								await encodeCanvasFrame();
-								emitted++;
+								while (emitted < expected && Math.floor(emitted * speed) <= delivered) {
+									// Apply the clip's v2 transform/composite/colour (no-op at defaults).
+									// Crossfade segments keep their own dual-clip alpha blend above.
+									drawClipFrame(ctx, frame, this.config.width, this.config.height, segmentClip);
+									await encodeCanvasFrame();
+									emitted++;
+								}
 							} finally {
 								frame.close();
+								delivered++;
 							}
 						},
 						onWarning,
@@ -421,10 +432,10 @@ export class SequenceVideoExporter {
 		onWarning: (message: string) => void,
 	): Promise<number> {
 		const { from, to, window } = transition;
-		const fromStart = from.inSec + (segment.startSec - from.startSec);
-		const fromEnd = from.inSec + (segment.endSec - from.startSec);
-		const toStart = to.inSec + (segment.startSec - to.startSec);
-		const toEnd = to.inSec + (segment.endSec - to.startSec);
+		const fromStart = clipSourceTimeAt(from, segment.startSec);
+		const fromEnd = clipSourceTimeAt(from, segment.endSec);
+		const toStart = clipSourceTimeAt(to, segment.startSec);
+		const toEnd = clipSourceTimeAt(to, segment.endSec);
 
 		const outBitmaps = await this.decodeWindowToBitmaps(
 			from,
@@ -560,7 +571,7 @@ export class SequenceVideoExporter {
 				const timelineSec = i / sampleRate;
 				const gain = planAudioGainAt(this.config.clips, timelineSec, this.config.tracks);
 				if (gain <= 0) continue;
-				const sourceSec = segment.sourceStartSec + (timelineSec - segment.startSec);
+				const sourceSec = clipSourceTimeAt(clip, timelineSec);
 				const srcIndex = Math.round(sourceSec * decoded.sampleRate);
 				for (let ch = 0; ch < numberOfChannels; ch++) {
 					const srcChannel = decoded.channels[Math.min(ch, decoded.channels.length - 1)];

@@ -154,6 +154,23 @@ describe("buildTimelineRenderPlan", () => {
 	});
 });
 
+describe("buildTimelineRenderPlan — clip speed", () => {
+	it("a sped-up clip occupies its timeline span but decodes its full source window", () => {
+		// 4s of source at 2x = 2s on the timeline, followed by a 1s normal clip.
+		const clips = [
+			clip({ id: "fast", startSec: 0, inSec: 1, outSec: 5, speed: 2 }),
+			clip({ id: "tail", startSec: 2, inSec: 0, outSec: 1 }),
+		];
+		const plan = buildTimelineRenderPlan(clips, 30);
+		expect(plan.totalDuration).toBe(3);
+		const fast = plan.segments[0];
+		expect(fast?.clip?.id).toBe("fast");
+		expect(fast?.endSec).toBe(2);
+		expect(fast?.sourceStartSec).toBe(1);
+		expect(fast?.sourceEndSec).toBe(5); // full source window despite the 2s span
+	});
+});
+
 describe("planAudioGainAt", () => {
 	it("is 0 in a gap and the clip volume inside a clip", () => {
 		const clips = [clip({ id: "a", startSec: 2, inSec: 0, outSec: 4, volume: 0.5 })];

@@ -34,6 +34,13 @@ export interface TimelineClip {
 	fadeInSec?: number;
 	/** Fade-out ramp length at the clip tail, in timeline seconds (default 0). */
 	fadeOutSec?: number;
+	/**
+	 * Playback rate (default 1; clamped to {@link MIN_CLIP_SPEED}…{@link MAX_CLIP_SPEED}).
+	 * The source window `[inSec, outSec)` is fixed; speed rescales the TIMELINE
+	 * span: `timeline duration = (outSec − inSec) / speed`. 2 = twice as fast /
+	 * half as long on the timeline.
+	 */
+	speed?: number;
 
 	// --- v2 visual adjustments (Properties / Color inspector tabs) ---
 	// All optional + defaulted so older projects load unchanged. Applied in the
@@ -78,6 +85,9 @@ export type ClipBlendMode = (typeof CLIP_BLEND_MODES)[number];
 /** Scale clamp bounds (also the Transform slider range, expressed as ×). */
 export const MIN_CLIP_SCALE = 0.1;
 export const MAX_CLIP_SCALE = 2;
+/** Playback-rate clamp bounds (same range the segment engine allows). */
+export const MIN_CLIP_SPEED = 0.25;
+export const MAX_CLIP_SPEED = 4;
 /** Colour-adjustment slider range (exposure/contrast/saturation/temperature). */
 export const CLIP_COLOR_MIN = -100;
 export const CLIP_COLOR_MAX = 100;
@@ -318,14 +328,36 @@ export function clipTransform(
 /** Smallest allowed clip length (source window and timeline span), in seconds. */
 export const MIN_CLIP_LENGTH = 0.1;
 
-/** Source/timeline duration of a clip. */
-export function clipDuration(clip: TimelineClip): number {
+/** Defaulted + clamped playback rate. */
+export function clipSpeed(clip: Pick<TimelineClip, "speed">): number {
+	const s = clip.speed ?? 1;
+	return Number.isFinite(s) && s > 0
+		? Math.max(MIN_CLIP_SPEED, Math.min(MAX_CLIP_SPEED, s))
+		: 1;
+}
+
+/** Length of the clip's source window `[inSec, outSec)`, in SOURCE seconds. */
+export function clipSourceDuration(clip: TimelineClip): number {
 	return Math.max(0, clip.outSec - clip.inSec);
+}
+
+/** TIMELINE duration of a clip: source window length rescaled by speed. */
+export function clipDuration(clip: TimelineClip): number {
+	return clipSourceDuration(clip) / clipSpeed(clip);
 }
 
 /** Timeline position of a clip's right edge. */
 export function clipEndSec(clip: TimelineClip): number {
 	return clip.startSec + clipDuration(clip);
+}
+
+/**
+ * SOURCE time playing at an absolute TIMELINE time inside the clip:
+ * `inSec + (timelineSec − startSec) × speed`. Not clamped — callers decide
+ * how to treat times outside `[startSec, clipEndSec)`.
+ */
+export function clipSourceTimeAt(clip: TimelineClip, timelineSec: number): number {
+	return clip.inSec + (timelineSec - clip.startSec) * clipSpeed(clip);
 }
 
 /**
@@ -551,7 +583,7 @@ export function splitClipAt(
 	const offset = atSec - clip.startSec;
 	if (offset < MIN_CLIP_LENGTH) return null;
 	if (clipDuration(clip) - offset < MIN_CLIP_LENGTH) return null;
-	const cutSource = clip.inSec + offset;
+	const cutSource = clipSourceTimeAt(clip, atSec);
 	const left: TimelineClip = { ...clip, outSec: cutSource };
 	const right: TimelineClip = {
 		...clip,

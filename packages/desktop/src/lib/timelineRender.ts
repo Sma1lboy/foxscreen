@@ -8,7 +8,7 @@
  *
  *  - an **active clip** span — the clip under the playhead (top track wins via
  *    {@link clipAtTime}), with the exact source time window to decode
- *    (`sourceStartSec`/`sourceEndSec` = `clip.inSec + offset`); or
+ *    (`sourceStartSec`/`sourceEndSec` via `clipSourceTimeAt`, speed-aware); or
  *  - a **gap** (`clip === null`) — black frames / silence.
  *
  * This module is intentionally render-agnostic and side-effect free so it can be
@@ -23,6 +23,7 @@
 import {
 	clipAtTime,
 	clipEndSec,
+	clipSourceTimeAt,
 	clipsTotalDuration,
 	gainAt,
 	type TimelineClip,
@@ -52,7 +53,7 @@ export interface RenderSegment {
 	endFrame: number;
 	/** Active top-track video clip for this span, or `null` for a gap (black). */
 	clip: TimelineClip | null;
-	/** Source in-point to start decoding from (`clip.inSec + offset`); 0 for gaps. */
+	/** Source in-point to start decoding from (speed-aware `clipSourceTimeAt`); 0 for gaps. */
 	sourceStartSec: number;
 	/** Source out-point to stop decoding at; 0 for gaps. */
 	sourceEndSec: number;
@@ -82,7 +83,7 @@ export function segmentFrameCount(segment: RenderSegment): number {
  *
  * Segment boundaries are placed at every top-track video clip's start/end edge
  * (clamped to `[0, total]`); within each span the active clip is constant, so its
- * source window maps linearly: `source = clip.inSec + (timelineTime - clip.startSec)`.
+ * source window maps linearly at the clip speed: `source = clipSourceTimeAt(clip, timelineTime)`.
  * Adjacent spans that resolve to the same clip (or are both gaps) are merged so a
  * clip is decoded in one continuous pass. Frame indices are derived by rounding
  * each boundary to `round(sec * fps)`, which telescopes so the per-segment frame
@@ -123,8 +124,8 @@ export function buildTimelineRenderPlan(clips: TimelineClip[], fps: number): Tim
 		const probe = startSec + Math.min(EPSILON_SEC, (endSec - startSec) / 2);
 		const clip = clipAtTime(clips, probe);
 
-		const sourceStartSec = clip ? clip.inSec + (startSec - clip.startSec) : 0;
-		const sourceEndSec = clip ? clip.inSec + (endSec - clip.startSec) : 0;
+		const sourceStartSec = clip ? clipSourceTimeAt(clip, startSec) : 0;
+		const sourceEndSec = clip ? clipSourceTimeAt(clip, endSec) : 0;
 
 		const startFrame = Math.round(startSec * fps);
 		const endFrame = Math.round(endSec * fps);

@@ -115,6 +115,8 @@ import ClipTimeline, { type ClipTimelineHandle } from "./timeline/ClipTimeline";
 import {
 	clipAtTime,
 	clipEndSec,
+	clipSourceTimeAt,
+	clipSpeed,
 	clipsTotalDuration,
 	duplicateClip,
 	genClipId,
@@ -1006,7 +1008,7 @@ export default function VideoEditor() {
 			return;
 		}
 		activeClipRef.current = clip;
-		const offsetSec = clip.inSec + Math.max(0, currentTimeRef.current - clip.startSec);
+		const offsetSec = clipSourceTimeAt(clip, Math.max(clip.startSec, currentTimeRef.current));
 		if (clip.sourcePath !== videoSourcePathRef.current) {
 			// Different source → remount + deferred seek (resume if we were playing).
 			pendingSourceSeekRef.current = { offsetSec, play: isPlayingRef.current };
@@ -1093,11 +1095,14 @@ export default function VideoEditor() {
 			}
 			return;
 		}
-		const timelineSec = active.startSec + (videoTime - active.inSec);
+		const timelineSec = active.startSec + (videoTime - active.inSec) / clipSpeed(active);
 		const clamped = Math.min(Math.max(timelineSec, active.startSec), clipEndSec(active));
 		// Per-clip audio: apply the clip's gain envelope + mute to the <video> element.
 		const video = videoPlaybackRef.current?.video;
 		if (video) {
+			// Per-clip playback rate (1 for untouched clips).
+			const rate = clipSpeed(active);
+			if (video.playbackRate !== rate) video.playbackRate = rate;
 			// Per-clip envelope gated by the clip's lane (mute / solo / fade).
 			const list = tracksRef.current;
 			const track = trackAtIndex(list, active.trackIndex);
@@ -1839,7 +1844,7 @@ export default function VideoEditor() {
 		}
 		setCurrentTime(from);
 		activeClipRef.current = clip;
-		const offsetSec = clip.inSec + (from - clip.startSec);
+		const offsetSec = clipSourceTimeAt(clip, from);
 		if (clip.sourcePath === videoSourcePathRef.current) {
 			try {
 				video.currentTime = offsetSec;
@@ -1895,7 +1900,7 @@ export default function VideoEditor() {
 			return;
 		}
 		activeClipRef.current = clip;
-		const offsetSec = clip.inSec + (clamped - clip.startSec);
+		const offsetSec = clipSourceTimeAt(clip, clamped);
 		if (clip.sourcePath === videoSourcePathRef.current) {
 			const video = videoPlaybackRef.current?.video;
 			if (video) {

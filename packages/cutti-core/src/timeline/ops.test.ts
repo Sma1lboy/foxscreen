@@ -139,6 +139,46 @@ describe("applyTimelineOps — clip ops", () => {
 	});
 });
 
+describe("applyTimelineOps — clip speed", () => {
+	it("setClip accepts speed in range and rejects out-of-range", () => {
+		const { state: next } = apply(state(), {
+			op: "setClip",
+			clipId: "c1",
+			patch: { speed: 2 },
+		});
+		const c = next.clips[0] as TimelineClip;
+		expect(c.speed).toBe(2);
+		expect(clipEndSec(c)).toBe(2.5); // 5s source at 2x
+		expect(() => apply(state(), { op: "setClip", clipId: "c1", patch: { speed: 10 } })).toThrow(
+			TimelineOpError,
+		);
+	});
+	it("addClip carries speed; timeline placement uses the sped-up duration", () => {
+		const { state: next } = apply(
+			state(),
+			{ op: "setClip", clipId: "c1", patch: { speed: 2 } }, // c1 now ends at 2.5
+			{ op: "addClip", clip: { sourcePath: "/b.mp4", trackIndex: 0, inSec: 0, outSec: 2 } },
+		);
+		expect(next.clips[1]?.startSec).toBe(2.5);
+	});
+	it("trimClip converts timeline edges to source at the clip's speed", () => {
+		const s = state({ clips: [clip({ inSec: 0, outSec: 8, speed: 2 })] }); // timeline [0,4)
+		const { state: next } = apply(s, { op: "trimClip", clipId: "c1", edge: "end", toSec: 3 });
+		expect(next.clips[0]?.outSec).toBe(6); // 3 timeline s × 2x
+		const { state: next2 } = apply(s, { op: "trimClip", clipId: "c1", edge: "start", toSec: 1 });
+		expect(next2.clips[0]?.inSec).toBe(2);
+		expect(next2.clips[0]?.startSec).toBe(1);
+	});
+	it("splitClip at a timeline point on a sped-up clip keeps halves contiguous", () => {
+		const s = state({ clips: [clip({ inSec: 0, outSec: 8, speed: 2 })] });
+		const { state: next } = apply(s, { op: "splitClip", clipId: "c1", atSec: 1 });
+		expect(next.clips.map((c) => [c.inSec, c.outSec])).toEqual([
+			[0, 2],
+			[2, 8],
+		]);
+	});
+});
+
 describe("applyTimelineOps — tracks & transitions", () => {
 	it("addTrack appends a lane; removeTrack drops its clips, reindexes, prunes transitions", () => {
 		const s: TimelineState = {

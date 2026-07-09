@@ -12,13 +12,18 @@ import {
 	clipRotationDeg,
 	clipScale,
 	clipsInMarquee,
+	clipSourceDuration,
+	clipSourceTimeAt,
+	clipSpeed,
 	clipsTotalDuration,
 	clipTransform,
 	duplicateClip,
 	gainAt,
 	MAX_CLIP_SCALE,
+	MAX_CLIP_SPEED,
 	MIN_CLIP_LENGTH,
 	MIN_CLIP_SCALE,
+	MIN_CLIP_SPEED,
 	nextClipStart,
 	nudgeClip,
 	offsetClips,
@@ -52,6 +57,36 @@ describe("clipDuration / clipEndSec", () => {
 	});
 	it("end = startSec + duration (timeline position, not source)", () => {
 		expect(clipEndSec(clip({ startSec: 10, inSec: 1, outSec: 4 }))).toBe(13);
+	});
+});
+
+describe("clip speed", () => {
+	it("defaults to 1 and clamps to [MIN_CLIP_SPEED, MAX_CLIP_SPEED]", () => {
+		expect(clipSpeed(clip())).toBe(1);
+		expect(clipSpeed(clip({ speed: 8 }))).toBe(MAX_CLIP_SPEED);
+		expect(clipSpeed(clip({ speed: 0.01 }))).toBe(MIN_CLIP_SPEED);
+		expect(clipSpeed(clip({ speed: Number.NaN }))).toBe(1);
+	});
+	it("timeline duration = source window / speed; source duration is unscaled", () => {
+		const c = clip({ inSec: 0, outSec: 4, speed: 2 });
+		expect(clipSourceDuration(c)).toBe(4);
+		expect(clipDuration(c)).toBe(2);
+		expect(clipEndSec(c)).toBe(2);
+	});
+	it("clipSourceTimeAt maps timeline → source at the clip's rate", () => {
+		const c = clip({ startSec: 10, inSec: 1, outSec: 9, speed: 2 });
+		expect(clipSourceTimeAt(c, 10)).toBe(1);
+		expect(clipSourceTimeAt(c, 12)).toBe(5); // 2 timeline s × 2x = 4 source s
+	});
+	it("splitClipAt cuts the source window at speed-scaled offset", () => {
+		const c = clip({ startSec: 0, inSec: 0, outSec: 8, speed: 2 }); // 4s on timeline
+		const halves = splitClipAt(c, 1, () => "right");
+		expect(halves).not.toBeNull();
+		const [left, right] = halves as [TimelineClip, TimelineClip];
+		expect(left.outSec).toBe(2); // 1 timeline s at 2x = 2 source s
+		expect(right.inSec).toBe(2);
+		expect(right.startSec).toBe(1);
+		expect(clipDuration(left) + clipDuration(right)).toBe(4);
 	});
 });
 
