@@ -116,7 +116,7 @@ transcript.json = `CaptionSegment[]` or `{ "segments": [...] }`, each
   `fromFlat.ts` = the keep/cut → clip-timeline bridge (`--timeline`).
 - Pure transcription algorithm: `packages/cutti-core/src/transcribe.ts`
   (`runTranscription` — shared by the desktop captioning worker and
-  `cutti transcribe`'s node backend).
+  `foxscreen transcribe`'s node backend).
 - CLI surface: `packages/cli/src/edit.ts` + `src/transcribe.ts` (thin IO wrappers).
 - The GUI consumes the same model via re-export shims under
   `packages/desktop/src/components/video-editor/timeline/`.
