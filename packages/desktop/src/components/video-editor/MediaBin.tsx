@@ -58,12 +58,11 @@ function hashString(s: string): number {
  * picks one deterministically so each card looks distinct but stable.
  */
 const PLACEHOLDER_GRADIENTS = [
-	"from-primary/25 to-muted",
+	// v3: neutral graphite only — terracotta is reserved for interaction states.
 	"from-muted to-accent",
-	"from-secondary/40 to-muted",
 	"from-accent to-card",
-	"from-primary/15 to-secondary/30",
-	"from-muted to-primary/20",
+	"from-muted/70 to-card",
+	"from-accent/70 to-muted",
 ];
 
 /** m:ss timecode for a known asset duration. */
@@ -125,7 +124,7 @@ function Waveform({ peaks }: { peaks: number[] }) {
 			{peaks.map((h, i) => (
 				<div
 					key={`bar-${i}-${Math.round(h * 1000)}`}
-					className="w-[2px] flex-shrink-0 rounded-full bg-primary/70"
+					className="w-[2px] flex-shrink-0 rounded-full bg-[hsl(var(--audio)/0.75)]"
 					style={{ height: `${Math.round(Math.min(1, Math.max(0.12, h)) * 100)}%` }}
 				/>
 			))}

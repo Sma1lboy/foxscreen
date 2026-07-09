@@ -30,8 +30,8 @@ import { useScopedT } from "@/contexts/I18nContext";
 import { ASSET_DRAG_MIME, type MediaAsset } from "../MediaBin";
 import {
 	clipDuration,
-	clipSpeed,
 	clipEndSec,
+	clipSpeed,
 	clipsInMarquee,
 	clipsTotalDuration,
 	genClipId,
@@ -1131,7 +1131,7 @@ function TrackHeader({
 }: TrackHeaderProps) {
 	return (
 		<div
-			className="sticky left-0 z-[5] flex h-full flex-col justify-center gap-1 border-r border-border bg-card/95 px-1.5 backdrop-blur-sm"
+			className="group/trackheader sticky left-0 z-[5] flex h-full flex-col justify-center gap-1 border-r border-border bg-card/95 px-1.5 backdrop-blur-sm"
 			style={{ width: TRACK_HEADER_WIDTH }}
 			onPointerDown={(e) => e.stopPropagation()}
 		>
@@ -1146,11 +1146,13 @@ function TrackHeader({
 					{track.index + 1}
 				</span>
 				{onRemove && canRemove && (
-					<HeaderButton
-						icon={<X className="h-3 w-3" />}
-						label={t("clipTimeline.removeTrack")}
-						onClick={() => onRemove(track.index)}
-					/>
+					<span className="opacity-0 transition-opacity focus-within:opacity-100 group-hover/trackheader:opacity-100">
+						<HeaderButton
+							icon={<X className="h-3 w-3" />}
+							label={t("clipTimeline.removeTrack")}
+							onClick={() => onRemove(track.index)}
+						/>
+					</span>
 				)}
 			</div>
 			<div className="flex items-center gap-0.5">
