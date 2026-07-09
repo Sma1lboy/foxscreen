@@ -19,8 +19,9 @@
  * Crossfade transitions over same-track clip overlaps ARE supported: within an
  * active transition window the compositor decodes both clips and alpha-blends them
  * (outgoing fades out, incoming fades in). Audio stays a single-source mixdown for
- * the MVP. v1 limits (follow-ups): no cross-track compositing (top track wins
- * outright, no V2-over-V1) and no per-clip openscreen effects
+ * the MVP. Cross-track compositing IS supported: when several video clips are
+ * active in a span, every layer draws bottom-to-top (track 0 on top) via
+ * lockstep FramePump streams. Remaining limits: no per-clip openscreen effects
  * (zoom/padding/wallpaper/cursor) — those remain on the legacy single-source path.
  */
 
@@ -41,6 +42,7 @@ import {
 	clipTransform,
 	hasCrop,
 	type TimelineClip,
+	videoClipsAt,
 } from "@/components/video-editor/timeline/clipModel";
 import type { TimelineTrack } from "@/components/video-editor/timeline/trackModel";
 import {
@@ -124,8 +126,28 @@ function drawClipFrame(
 	clip: TimelineClip,
 ) {
 	clearToBlack(ctx);
-	const srcW = frame.displayWidth || frame.codedWidth;
-	const srcH = frame.displayHeight || frame.codedHeight;
+	drawClipLayer(ctx, frame, outWidth, outHeight, clip);
+}
+
+/**
+ * Draw ONE clip layer (a decoded frame or bitmap) WITHOUT clearing first — the
+ * unit the cross-track compositor stacks bottom-to-top. Same transform/crop/
+ * flip/opacity/blend/colour pipeline as the single-clip path.
+ */
+function drawClipLayer(
+	ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
+	frame: VideoFrame | ImageBitmap,
+	outWidth: number,
+	outHeight: number,
+	clip: TimelineClip,
+) {
+	const isBitmap = typeof (frame as ImageBitmap).width === "number";
+	const srcW = isBitmap
+		? (frame as ImageBitmap).width
+		: (frame as VideoFrame).displayWidth || (frame as VideoFrame).codedWidth;
+	const srcH = isBitmap
+		? (frame as ImageBitmap).height
+		: (frame as VideoFrame).displayHeight || (frame as VideoFrame).codedHeight;
 	if (srcW <= 0 || srcH <= 0) return;
 	const baseScale = Math.min(outWidth / srcW, outHeight / srcH);
 	const drawW = srcW * baseScale;
@@ -241,6 +263,121 @@ function drawTextOverlays(
 			ctx.fillText(line, cx, y);
 		});
 		ctx.restore();
+	}
+}
+
+/**
+ * Pull-based frame stream for ONE clip's source window, decoded at the output
+ * frame rate. `StreamingVideoDecoder.decodeAll` awaits its onFrame callback,
+ * so holding that promise until the consumer takes the frame gives natural
+ * backpressure — the cross-track compositor can pull several clips in
+ * lockstep with O(1) frames in memory (vs buffering a whole window to
+ * bitmaps, which the short crossfade path can afford but long PIP overlaps
+ * cannot).
+ */
+class FramePump {
+	private queued: VideoFrame | null = null;
+	private release: (() => void) | null = null;
+	private taker: ((f: VideoFrame | null) => void) | null = null;
+	private ended = false;
+	private closed = false;
+
+	constructor(
+		url: string,
+		sourceStartSec: number,
+		sourceEndSec: number,
+		frameRate: number,
+		onWarning: (message: string) => void,
+	) {
+		void (async () => {
+			const decoder = new StreamingVideoDecoder();
+			try {
+				const info = await decoder.loadMetadata(url);
+				const sourceStart = Math.max(0, sourceStartSec);
+				const sourceEnd = Math.min(info.duration, sourceEndSec);
+				const trimRegions: TrimRegion[] = [];
+				if (sourceStart > 0.0001) {
+					trimRegions.push({ id: "head", startMs: 0, endMs: sourceStart * 1000 });
+				}
+				if (sourceEnd < info.duration - 0.0001) {
+					trimRegions.push({ id: "tail", startMs: sourceEnd * 1000, endMs: info.duration * 1000 });
+				}
+				await decoder.decodeAll(
+					frameRate,
+					trimRegions.length > 0 ? trimRegions : undefined,
+					undefined,
+					(frame) => this.push(frame),
+					onWarning,
+				);
+			} catch (error) {
+				onWarning(
+					`Layer failed to decode (${error instanceof Error ? error.message : String(error)}); rendered without it.`,
+				);
+			} finally {
+				this.finish();
+				try {
+					decoder.destroy();
+				} catch {
+					/* already disposed */
+				}
+			}
+		})();
+	}
+
+	/** Producer side: park the frame until the consumer takes it. */
+	private push(frame: VideoFrame): Promise<void> {
+		if (this.closed) {
+			frame.close();
+			return Promise.resolve();
+		}
+		if (this.taker) {
+			const take = this.taker;
+			this.taker = null;
+			take(frame);
+			return Promise.resolve();
+		}
+		this.queued = frame;
+		return new Promise<void>((resolve) => {
+			this.release = resolve;
+		});
+	}
+
+	private finish(): void {
+		this.ended = true;
+		if (this.taker) {
+			const take = this.taker;
+			this.taker = null;
+			take(null);
+		}
+	}
+
+	/** Next decoded frame (caller owns/closes it), or null at end of window. */
+	next(): Promise<VideoFrame | null> {
+		if (this.queued) {
+			const frame = this.queued;
+			this.queued = null;
+			this.release?.();
+			this.release = null;
+			return Promise.resolve(frame);
+		}
+		if (this.ended || this.closed) return Promise.resolve(null);
+		return new Promise((resolve) => {
+			this.taker = resolve;
+		});
+	}
+
+	/** Stop consuming: discard anything parked and let the producer drain. */
+	close(): void {
+		this.closed = true;
+		this.queued?.close();
+		this.queued = null;
+		this.release?.();
+		this.release = null;
+		if (this.taker) {
+			const take = this.taker;
+			this.taker = null;
+			take(null);
+		}
 	}
 }
 
@@ -379,41 +516,58 @@ export class SequenceVideoExporter {
 					);
 				} else if (segment.clip) {
 					const segmentClip = segment.clip;
-					// The decoder delivers the SOURCE window at the output frame rate; the
-					// clip's speed decides how source frames map to output frames — output
-					// frame i shows source frame floor(i × speed), so >1 skips source
-					// frames and <1 repeats them (frame-hold slow motion).
-					const speed = clipSpeed(segmentClip);
-					let delivered = 0;
-					await this.decodeSegment(
-						segment,
-						async (frame) => {
-							if (emitted >= expected || this.cancelled) {
-								frame.close();
-								return;
-							}
-							try {
-								while (emitted < expected && Math.floor(emitted * speed) <= delivered) {
-									// Apply the clip's v2 transform/composite/colour (no-op at defaults).
-									// Crossfade segments keep their own dual-clip alpha blend above.
-									drawClipFrame(ctx, frame, this.config.width, this.config.height, segmentClip);
-									drawTextOverlays(
-										ctx,
-										this.config.clips,
-										(segment.startFrame + emitted) / this.config.frameRate,
-										this.config.width,
-										this.config.height,
-									);
-									await encodeCanvasFrame();
-									emitted++;
+					// Layers under the top clip (constant within a segment — plan
+					// boundaries include every video clip edge). Bottom-first.
+					const underlays = videoClipsAt(
+						this.config.clips,
+						segment.startSec + Math.min(1e-6, (segment.endSec - segment.startSec) / 2),
+					).filter((c) => c.id !== segmentClip.id);
+					if (underlays.length > 0) {
+						emitted = await this.renderCompositedSegment(
+							segment,
+							underlays,
+							expected,
+							ctx,
+							encodeCanvasFrame,
+							onWarning,
+						);
+					} else {
+						// The decoder delivers the SOURCE window at the output frame rate; the
+						// clip's speed decides how source frames map to output frames — output
+						// frame i shows source frame floor(i × speed), so >1 skips source
+						// frames and <1 repeats them (frame-hold slow motion).
+						const speed = clipSpeed(segmentClip);
+						let delivered = 0;
+						await this.decodeSegment(
+							segment,
+							async (frame) => {
+								if (emitted >= expected || this.cancelled) {
+									frame.close();
+									return;
 								}
-							} finally {
-								frame.close();
-								delivered++;
-							}
-						},
-						onWarning,
-					);
+								try {
+									while (emitted < expected && Math.floor(emitted * speed) <= delivered) {
+										// Apply the clip's v2 transform/composite/colour (no-op at defaults).
+										// Crossfade segments keep their own dual-clip alpha blend above.
+										drawClipFrame(ctx, frame, this.config.width, this.config.height, segmentClip);
+										drawTextOverlays(
+											ctx,
+											this.config.clips,
+											(segment.startFrame + emitted) / this.config.frameRate,
+											this.config.width,
+											this.config.height,
+										);
+										await encodeCanvasFrame();
+										emitted++;
+									}
+								} finally {
+									frame.close();
+									delivered++;
+								}
+							},
+							onWarning,
+						);
+					}
 				}
 
 				// Pad (or fully fill a gap) with the last drawn content / black so the
@@ -471,6 +625,73 @@ export class SequenceVideoExporter {
 		} finally {
 			this.cleanup();
 		}
+	}
+
+	/**
+	 * Render one segment with cross-track compositing: every video clip active
+	 * in the span draws bottom-to-top (track 0 last = on top) through the same
+	 * drawClipLayer pipeline, each layer pulled from its own FramePump in
+	 * lockstep (speed-aware frame stepping, last frame held past a short
+	 * decode). Text overlays and the frame encode happen per output frame.
+	 */
+	private async renderCompositedSegment(
+		segment: RenderSegment,
+		underlays: TimelineClip[],
+		expected: number,
+		ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
+		encodeCanvasFrame: () => Promise<void>,
+		onWarning: (message: string) => void,
+	): Promise<number> {
+		const top = segment.clip as TimelineClip;
+		const layers = [...underlays, top]; // draw order: bottom → top
+		const pumps = layers.map(
+			(clip) =>
+				new FramePump(
+					this.config.resolveSourceUrl(clip),
+					clipSourceTimeAt(clip, segment.startSec),
+					clipSourceTimeAt(clip, segment.endSec),
+					this.config.frameRate,
+					onWarning,
+				),
+		);
+		const held: (VideoFrame | null)[] = layers.map(() => null);
+		const delivered: number[] = layers.map(() => 0);
+		let emitted = 0;
+		try {
+			while (emitted < expected && !this.cancelled) {
+				if (this.fatalEncoderError) throw this.fatalEncoderError;
+				for (let i = 0; i < layers.length; i++) {
+					const want = Math.floor(emitted * clipSpeed(layers[i]));
+					while (delivered[i] <= want) {
+						const frame = await pumps[i].next();
+						if (!frame) break; // window exhausted → hold the last frame
+						held[i]?.close();
+						held[i] = frame;
+						delivered[i]++;
+					}
+				}
+				clearToBlack(ctx);
+				for (let i = 0; i < layers.length; i++) {
+					const frame = held[i];
+					if (frame) {
+						drawClipLayer(ctx, frame, this.config.width, this.config.height, layers[i]);
+					}
+				}
+				drawTextOverlays(
+					ctx,
+					this.config.clips,
+					(segment.startFrame + emitted) / this.config.frameRate,
+					this.config.width,
+					this.config.height,
+				);
+				await encodeCanvasFrame();
+				emitted++;
+			}
+		} finally {
+			for (const pump of pumps) pump.close();
+			for (const frame of held) frame?.close();
+		}
+		return emitted;
 	}
 
 	/** Decode one segment's source window, delivering kept frames in order. */

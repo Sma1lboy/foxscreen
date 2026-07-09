@@ -539,6 +539,18 @@ export function clipAtTime(clips: TimelineClip[], timelineSec: number): Timeline
  * skip a gap (or hop to the next clip) during sequence playback. Returns `null`
  * when nothing starts later — i.e. the playhead is at/after the last clip.
  */
+/**
+ * Every VIDEO clip visible at an absolute timeline time, stacked for
+ * compositing: bottom layer first, track 0 LAST (track 0 renders on top —
+ * same priority {@link clipAtTime} uses to pick the single top clip). Text
+ * clips and audio lanes are excluded.
+ */
+export function videoClipsAt(clips: TimelineClip[], timelineSec: number): TimelineClip[] {
+	return clips
+		.filter((c) => isVideoClip(c) && timelineSec >= c.startSec && timelineSec < clipEndSec(c))
+		.sort((a, b) => b.trackIndex - a.trackIndex);
+}
+
 export function nextClipStart(clips: TimelineClip[], timelineSec: number): number | null {
 	let next: number | null = null;
 	for (const clip of clips) {
