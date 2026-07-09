@@ -6,29 +6,31 @@
 <title>foxscreen — editor v3 精修统一 mockup</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
 <style>
 :root{
-  /* surfaces — 4 tones, warm-tilted near-blacks */
-  --bg:        oklch(16% 0.008 50);   /* page          #0d0e10 家族 */
-  --chrome:    oklch(19% 0.009 50);   /* 顶栏/底栏 */
-  --panel:     oklch(22% 0.010 50);   /* 面板 */
-  --inset:     oklch(26% 0.011 55);   /* 输入/卡片内嵌 */
-  --line:      oklch(32% 0.012 55 / .55);
-  --line-soft: oklch(32% 0.012 55 / .28);
-  /* text */
-  --text:      oklch(93% 0.008 75);
-  --muted:     oklch(66% 0.012 70);
-  --faint:     oklch(48% 0.012 70);
+  /* surfaces — neutral charcoal, 4 tones; warmth lives ONLY in the accent */
+  --bg:        oklch(13.5% 0.004 265);
+  --chrome:    oklch(17% 0.005 265);
+  --panel:     oklch(20% 0.006 265);
+  --inset:     oklch(24.5% 0.007 265);
+  --line:      oklch(34% 0.008 265 / .6);
+  --line-soft: oklch(34% 0.008 265 / .3);
+  /* text — clean, slightly warm white */
+  --text:      oklch(96% 0.004 90);
+  --muted:     oklch(70% 0.006 90);
+  --faint:     oklch(50% 0.006 90);
   /* accents */
-  --primary:   oklch(70% 0.145 45);   /* terracotta #ea7a52 */
-  --primary-deep: oklch(58% 0.15 42);
-  --primary-glow: oklch(70% 0.145 45 / .16);
-  --audio:     oklch(72% 0.10 95);    /* 暖金 — 音频,和 terracotta 同温 */
-  --textclip:  oklch(74% 0.07 250);   /* 冷蓝灰 — 文本 clip,唯一冷色 */
-  --ok:        oklch(75% 0.12 150);
+  --primary:   oklch(71% 0.15 42);    /* terracotta #ea7a52 */
+  --primary-deep: oklch(60% 0.155 40);
+  --primary-glow: oklch(71% 0.15 42 / .18);
+  --audio:     oklch(82% 0.145 88);   /* 明亮金 — 音频波形 */
+  --audio-bg:  oklch(27% 0.05 85);
+  --textclip:  oklch(76% 0.11 305);   /* 柔紫 — 文本/字幕 clip */
+  --textclip-bg: oklch(27% 0.045 300);
+  --ok:        oklch(78% 0.14 155);
   /* type + geometry */
-  --sans: 'Plus Jakarta Sans', system-ui, sans-serif;
+  --sans: 'Space Grotesk', 'PingFang SC', 'Noto Sans SC', system-ui, sans-serif;
   --mono: 'IBM Plex Mono', ui-monospace, monospace;
   --r-s: 6px; --r-m: 10px; --r-l: 14px;
 }
@@ -47,10 +49,10 @@ button:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--primary);o
   var(--bg);align-items:center;justify-content:center}
 .launch-wrap{width:min(880px,92vw)}
 .wordmark{display:flex;align-items:baseline;gap:12px;margin-bottom:6px}
-.wordmark h1{font-size:34px;font-weight:800;letter-spacing:-0.02em}
+.wordmark h1{font-size:56px;font-weight:700;letter-spacing:-0.045em;line-height:1}
 .wordmark h1 i{font-style:normal;color:var(--primary)}
 .wordmark span{color:var(--faint);font-size:13px}
-.launch-sub{color:var(--muted);margin-bottom:28px}
+.launch-sub{color:var(--muted);margin-bottom:30px;font-size:14px}
 .launch-sub code{font-family:var(--mono);font-size:12px;color:var(--faint)}
 .proj-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
 .proj-card{background:var(--panel);border:1px solid var(--line-soft);border-radius:var(--r-l);
@@ -61,7 +63,7 @@ button:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--primary);o
 .proj-thumb .dur{position:absolute;right:8px;bottom:8px;font-family:var(--mono);font-size:11px;
   background:oklch(10% 0 0/.62);padding:2px 7px;border-radius:5px}
 .proj-meta{padding:12px 14px 13px}
-.proj-meta b{display:block;font-weight:600;font-size:14px;margin-bottom:3px}
+.proj-meta b{display:block;font-weight:600;font-size:15px;letter-spacing:-0.01em;margin-bottom:3px}
 .proj-meta small{color:var(--faint);font-size:11.5px}
 .proj-new{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;
   border:1px dashed var(--line);background:transparent;color:var(--muted);min-height:177px}
@@ -77,7 +79,7 @@ button:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--primary);o
 /* 顶栏:左菜单 / 中项目 / 右动作,三分组 */
 .topbar{height:44px;background:var(--chrome);border-bottom:1px solid var(--line-soft);
   display:flex;align-items:center;padding:0 12px;gap:4px;flex:none}
-.brand{font-weight:800;font-size:14.5px;letter-spacing:-0.01em;margin-right:8px}
+.brand{font-weight:700;font-size:15px;letter-spacing:-0.03em;margin-right:8px}
 .brand i{font-style:normal;color:var(--primary)}
 .menu button{padding:5px 9px;border-radius:var(--r-s);color:var(--muted);font-size:12.5px}
 .menu button:hover{background:var(--panel);color:var(--text)}
@@ -110,7 +112,7 @@ button:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--primary);o
 .panel{width:288px;background:var(--panel);border-radius:var(--r-l);display:flex;flex-direction:column;
   overflow:hidden;flex:none;border:1px solid var(--line-soft)}
 .panel-head{padding:13px 14px 10px;display:flex;align-items:center;gap:8px}
-.panel-head h2{font-size:13.5px;font-weight:700}
+.panel-head h2{font-size:14px;font-weight:600;letter-spacing:-0.01em}
 .panel-head .count{color:var(--faint);font-family:var(--mono);font-size:11px}
 /* 统一 segmented control(全 app 唯一样式)*/
 .seg{display:flex;background:var(--inset);border-radius:9px;padding:3px;gap:2px}
@@ -183,24 +185,24 @@ button:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--primary);o
 .playhead::before{content:"";position:absolute;top:0;left:-5px;border:5.5px solid transparent;border-top-color:var(--primary)}
 /* clip 视觉:双层结构 = 顶部 label 条 + 内容区(缩略胶片/波形) */
 .clip{position:absolute;top:5px;bottom:5px;border-radius:7px;overflow:hidden;text-align:left;
-  border:1px solid oklch(40% .05 45/.5);background:var(--inset);
+  border:1px solid oklch(40% .008 265/.6);background:var(--inset);
   transition:box-shadow .14s ease,border-color .14s ease;padding:0}
 .clip .lab{position:absolute;inset:0 0 auto 0;height:15px;display:flex;align-items:center;gap:5px;padding:0 7px;
-  font-size:10px;font-weight:600;color:oklch(92% .02 60);background:linear-gradient(180deg,oklch(0% 0 0/.42),oklch(0% 0 0/.08));z-index:2}
+  font-size:10px;font-weight:600;color:oklch(94% .005 90);background:linear-gradient(180deg,oklch(0% 0 0/.42),oklch(0% 0 0/.08));z-index:2}
 .clip .lab .spd{font-family:var(--mono);font-weight:500;background:oklch(0% 0 0/.4);padding:0 4px;border-radius:3px}
 .clip .fill{position:absolute;inset:0}
 .clip.video .fill{background:
-  repeating-linear-gradient(90deg, oklch(38% .075 45) 0 46px, oklch(33% .07 42) 46px 47px)}
+  repeating-linear-gradient(90deg, oklch(33% .012 262) 0 46px, oklch(28% .01 262) 46px 47px)}
 .clip.video .fill::after{content:"";position:absolute;inset:15px 0 0;background:
   linear-gradient(180deg, transparent, oklch(0% 0 0/.25)),
   repeating-linear-gradient(90deg, transparent 0 45px, oklch(0% 0 0/.35) 45px 47px)}
-.clip.audio{border-color:oklch(50% .07 95/.45)}
-.clip.audio .fill{background:oklch(30% .045 92)}
+.clip.audio{border-color:oklch(52% .09 88/.55)}
+.clip.audio .fill{background:var(--audio-bg)}
 .clip.audio svg{position:absolute;left:0;right:0;bottom:1px;height:24px;width:100%;color:var(--audio);opacity:.85}
-.clip.textc{border-color:oklch(52% .05 250/.5)}
-.clip.textc .fill{background:oklch(31% .035 250)}
+.clip.textc{border-color:oklch(55% .08 302/.55)}
+.clip.textc .fill{background:var(--textclip-bg)}
 .clip.textc .fill::after{content:"T";position:absolute;left:8px;bottom:3px;font-size:13px;font-weight:800;color:var(--textclip)}
-.clip:hover{border-color:oklch(55% .08 45/.8)}
+.clip:hover{border-color:oklch(52% .02 265/.9)}
 .clip.sel{border-color:var(--primary);box-shadow:0 0 0 1.5px var(--primary), 0 4px 18px var(--primary-glow);z-index:10}
 .clip .hdl{position:absolute;top:15px;bottom:0;width:7px;z-index:3;opacity:0;transition:opacity .12s}
 .clip:hover .hdl,.clip.sel .hdl{opacity:1}
@@ -259,7 +261,7 @@ svg{display:block}
       </button>
       <button class="proj-card" onclick="openEditor('talk-demo')">
         <div class="proj-thumb" style="background:
-          repeating-linear-gradient(90deg,oklch(36% .05 45) 0 40px,oklch(30% .04 42) 40px 42px), linear-gradient(180deg,oklch(40% .06 48),oklch(32% .05 45))">
+          repeating-linear-gradient(90deg,oklch(32% .012 262) 0 40px,oklch(26% .01 262) 40px 42px), linear-gradient(180deg,oklch(36% .015 262),oklch(28% .012 262))">
           <span class="dur">0:07</span>
         </div>
         <div class="proj-meta"><b>talk-demo</b><small>13 clips · 昨天</small></div>
