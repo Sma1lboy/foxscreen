@@ -612,6 +612,10 @@ Coordinate systems — the one thing to get right:
 
   { "op": "addClip", "clip": { "sourcePath": "/abs.mp4", "trackIndex": 0, "inSec": 0, "outSec": 5,
                                "startSec"?: <default: lane end>, "speed"?: 1, "assetId"?, "name"?, "id"? } }
+  { "op": "insertClip",       "atSec": 12.5, "clip": { <same spec as addClip, startSec ignored> },
+                              "allTracks"?: false }
+      // splice: material on the rippled lane(s) at/after atSec shifts right by the clip's
+      // timeline duration; a straddling clip is split there. allTracks keeps lanes in sync.
   { "op": "splitClip",        "clipId": "…", "atSec": 12.5 }
   { "op": "trimClip",         "clipId": "…", "edge": "start"|"end", "toSec": 3.0 }   // timeline seconds
   { "op": "moveClip",         "clipId": "…", "startSec"?: 8, "trackIndex"?: 1 }
@@ -623,8 +627,12 @@ Coordinate systems — the one thing to get right:
   { "op": "duplicateClip",    "clipId": "…" }
   { "op": "setClip",          "clipId": "…", "patch": { name?, volume?, muted?, fadeInSec?, fadeOutSec?,
                                speed?, posX?, posY?, scale?, rotationDeg?, opacity?, blendMode?,
-                               exposure?, contrast?, saturation?, temperature? } }
+                               exposure?, contrast?, saturation?, temperature?,
+                               crop?: {top?,right?,bottom?,left?} | null, flipH?, flipV? } }
       // speed keeps the source window and rescales the clip's timeline length (right edge moves)
+      // crop insets are 0–1 fractions of each SOURCE edge (crop trims in place, no re-fit);
+      // crop: null clears. flipH/flipV mirror the picture. Preview renders flips; crop is
+      // export-only for now (like crossfades).
   { "op": "addTrack" }
   { "op": "removeTrack",      "trackIndex": 3 }                                      // drops its clips, reindexes
   { "op": "setTrack",         "trackIndex": 0, "muted"?: true, "locked"?: true, "solo"?: true }

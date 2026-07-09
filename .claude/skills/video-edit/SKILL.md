@@ -89,7 +89,12 @@ $CLI edit apply <project.foxscreen> <ops.json> [--out <edited.foxscreen>]
 - `setClip { speed }` (0.25–4) keeps the source window and rescales the clip's
   timeline length. `rippleDeleteRanges` cuts arbitrary timeline windows and
   closes the gaps — prefer the remove-words/remove-silence commands above,
-  which compute the ranges for you.
+  which compute the ranges for you. `insertClip` splices at a point (later
+  material shifts right; straddler splits). `setClip { crop, flipH, flipV }`
+  trims source edges (0–1 fractions, in place) and mirrors.
+- Rendering boundary: export/preview sequence the TOPMOST video clip per
+  moment (no cross-track compositing yet) — don't promise PIP/side-by-side
+  results; transforms/crop shape the single visible layer.
 - Only `timelineClips`/`tracks`/`transitions` are touched; all other project
   keys (editor regions, media library, settings) round-trip untouched, so the
   user can reopen the result in the GUI (their undo history starts fresh).

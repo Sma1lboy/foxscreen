@@ -54,7 +54,8 @@ keep/cut 初剪(启发式去口头禅 / 自带 key LLM)→ 标准 NLE 多轨时�
    源窗口保留、视频注册进媒体库;speedRate≠1 等有损处打 warning)——GUI 可直接 Load,`edit` ops 可继续精修。
    已实测:`say` 合成语音 → transcribe(21 词级 segments)→ firstcut 剪 14 留 7 → edit inspect 验证。
    **`edit inspect/apply/ops`** = NLE 链路:对 **desktop GUI 保存的项目文件** 做原子 TimelineOp 批
-   (split/trim/move/删/ripple/复制/setClip 变换·校色·音频·**变速**/轨道/转场/**rippleDeleteRanges** 范围级删除合拢),
+   (split/trim/move/删/ripple/复制/**insertClip** 插入顺移/setClip 变换·校色·音频·**变速**·**crop/flip**/
+   轨道/转场/**rippleDeleteRanges** 范围级删除合拢),
    批 = 原子 + fail-fast(报错带合法 id 列表),只碰 `timelineClips/tracks/transitions` 三键,
    其余(editor regions/mediaLibrary)原样 round-trip,GUI 可直接重开。
    **AI-friendly 约定**:TIMELINE 秒(绝对输出时间)vs SOURCE 秒(clip 媒体内,`source = inSec+(t−startSec)×speed`),
@@ -149,6 +150,10 @@ electron 系依赖、openscreen 旧 Electron CI(build.yml/winget/nix/homebrew/di
 本机 `bun run --cwd packages/desktop tauri:build` 出 mac `.dmg`(已验)。**Windows 不能在 mac 交叉编译** →
 `.github/workflows/release.yml`(tauri-action,windows+mac,手动 dispatch 或 `v*` tag)在 CI 出 `.msi`/`.exe` 上传为 artifact;
 需先把仓库 push 到 GitHub remote(当前无 remote)。`ci.yml` 改成 bun `selftest` 门禁。
+
+**已知 v1 渲染边界**:导出与预览目前只渲染最顶轨 video clip(无跨轨合成 V2-over-V1)——PIP/并排
+layout 宏因此后置,等跨轨合成落地(文本/字幕 overlay 不受此限,是画在帧上的);clip crop 预览暂 export-only
+(需 video 纹理 mask),flip 预览已生效。
 
 **待打磨(非阻塞)**:`mediaAssets` 仍非 undoable(撤销某 asset 最后一条 clip 会被 seed effect 重新补一条占位 —
 沿用既有 seed 语义)。trim-skip 用 timeupdate(~4x/s),进 cut 可能过冲 ~250ms。LLM key 走 localStorage(无设置 UI)。
