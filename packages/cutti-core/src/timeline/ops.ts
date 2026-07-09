@@ -35,6 +35,12 @@ import {
 	trackEndSec,
 } from "./clipModel";
 import {
+	KEYFRAMABLE_PROPS,
+	type KeyframableProp,
+	type Keyframe,
+	normalizeKeyframes,
+} from "./keyframeModel";
+import {
 	LAYOUT_NAMES,
 	LAYOUT_TEMPLATES,
 	type LayoutFit,
@@ -174,6 +180,20 @@ export type TimelineOp =
 	  }
 	| { op: "duplicateClip"; clipId: string }
 	| { op: "setClip"; clipId: string; patch: ClipPatch }
+	| {
+			/**
+			 * Animate ONE property of a clip. Keyframe times are CLIP-RELATIVE
+			 * timeline seconds (0 = the clip's left edge, so animations follow the
+			 * clip); rows are [t, value] or [t, value, "linear"|"hold"|"smooth"]
+			 * (default smooth easing into the next keyframe). The track REPLACES
+			 * any existing one; an empty array clears it. While a track exists it
+			 * overrides the static field; setClip on that field clears the track.
+			 */
+			op: "setKeyframes";
+			clipId: string;
+			property: KeyframableProp;
+			keyframes: Array<[number, number] | [number, number, string]>;
+	  }
 	| {
 			/**
 			 * Arrange clips into a multi-video layout template (PIP/split/grid) by
@@ -621,6 +641,21 @@ function applyOne(
 			};
 			if (patch.crop === null) delete next.crop;
 			if (patch.textStyle === null) delete next.textStyle;
+			// Writing a static value takes the property back off its animation.
+			if (clip.keyframes) {
+				const kfs = { ...clip.keyframes };
+				let touched = false;
+				for (const prop of KEYFRAMABLE_PROPS) {
+					if (patch[prop] !== undefined && kfs[prop]) {
+						delete kfs[prop];
+						touched = true;
+					}
+				}
+				if (touched) {
+					if (Object.keys(kfs).length === 0) delete next.keyframes;
+					else next.keyframes = kfs;
+				}
+			}
 			return {
 				state: { ...state, clips: replaceClip(state.clips, next) },
 				note: `setClip ${clip.id} { ${Object.keys(patch).join(", ")} }`,
@@ -684,6 +719,47 @@ function applyOne(
 			return {
 				state: { ...state, clips },
 				note: `applyLayout ${op.layout} (${fit}, ${canvas.width}×${canvas.height}): ${placed.join(", ")}`,
+			};
+		}
+		case "setKeyframes": {
+			const clip = findClip(state, i, op.clipId);
+			assertUnlocked(state, i, clip);
+			if (!(KEYFRAMABLE_PROPS as readonly string[]).includes(op.property)) {
+				throw new TimelineOpError(
+					i,
+					`cannot animate "${op.property}" — keyframable: ${KEYFRAMABLE_PROPS.join(", ")}`,
+				);
+			}
+			if (!Array.isArray(op.keyframes)) {
+				throw new TimelineOpError(i, "keyframes must be an array of [t, value(, interp)] rows");
+			}
+			const track: Keyframe[] = op.keyframes.map((row, r) => {
+				if (!Array.isArray(row) || row.length < 2 || row.length > 3) {
+					throw new TimelineOpError(i, `keyframes[${r}] must be [t, value] or [t, value, interp]`);
+				}
+				const [t, v, interp] = row;
+				assertFinite(i, `keyframes[${r}].t`, t);
+				assertFinite(i, `keyframes[${r}].value`, v);
+				if (t < 0) throw new TimelineOpError(i, `keyframes[${r}].t must be >= 0 (clip-relative)`);
+				if (interp !== undefined && !["linear", "hold", "smooth"].includes(interp)) {
+					throw new TimelineOpError(
+						i,
+						`keyframes[${r}] interp must be linear|hold|smooth, got "${interp}"`,
+					);
+				}
+				return interp !== undefined ? { t, v, interp: interp as Keyframe["interp"] } : { t, v };
+			});
+			const keyframes = { ...clip.keyframes };
+			if (track.length === 0) delete keyframes[op.property];
+			else keyframes[op.property] = normalizeKeyframes(track);
+			const next: TimelineClip = { ...clip, keyframes };
+			if (Object.keys(keyframes).length === 0) delete next.keyframes;
+			return {
+				state: { ...state, clips: replaceClip(state.clips, next) },
+				note:
+					track.length === 0
+						? `setKeyframes ${clip.id} ${op.property} cleared`
+						: `setKeyframes ${clip.id} ${op.property} (${track.length} keys, [${track[0]?.t}s→${track[track.length - 1]?.t}s])`,
 			};
 		}
 		case "addTrack": {

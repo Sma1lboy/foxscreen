@@ -164,6 +164,7 @@ function slimClip(c: TimelineClip): Record<string, unknown> {
 	if (c.contrast) out.contrast = c.contrast;
 	if (c.saturation) out.saturation = c.saturation;
 	if (c.temperature) out.temperature = c.temperature;
+	if (c.keyframes && Object.keys(c.keyframes).length > 0) out.keyframes = c.keyframes;
 	return out;
 }
 
@@ -787,6 +788,12 @@ Coordinate systems — the one thing to get right:
       // export-only for now (like crossfades).
       // Export composites ALL video tracks per frame (track 0 on top) — PIP/split layouts
       // render for real; the live preview still shows only the top clip.
+  { "op": "setKeyframes",     "clipId": "…", "property": "volume|opacity|scale|rotationDeg|posX|posY",
+                              "keyframes": [[0, 1], [2, 0.5, "hold"], …] }
+      // times are CLIP-RELATIVE timeline seconds (0 = clip left edge, follows the clip);
+      // rows are [t, value] or [t, value, "linear"|"hold"|"smooth"] (default smooth).
+      // Replaces the whole track; [] clears. An animated property overrides its static
+      // field; setClip on that field clears the track. Rendered in export (preview later).
   { "op": "applyLayout",      "layout": "pip_bottom_right", "slots": { "main": "…", "inset": "…" },
                               "canvasWidth"?: 1920, "canvasHeight"?: 1080, "fit"?: "fill"|"fit" }
       // layouts: full, side_by_side, top_bottom, pip_{bottom,top}_{left,right}, grid_2x2,

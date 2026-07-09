@@ -9,6 +9,8 @@
  * a later phase.
  */
 
+import { animatedValueAt } from "./keyframeModel";
+
 /** One trimmed slice of a source asset placed on a track. */
 export interface TimelineClip {
 	id: string;
@@ -84,6 +86,12 @@ export interface TimelineClip {
 	text?: string;
 	/** Styling for kind "text" (see timeline/textModel.ts for defaults). */
 	textStyle?: import("./textModel").TextStyle;
+	/**
+	 * Keyframe tracks (volume/opacity/scale/rotationDeg/posX/posY) in
+	 * CLIP-RELATIVE timeline seconds; an existing track overrides the static
+	 * field. See timeline/keyframeModel.ts.
+	 */
+	keyframes?: import("./keyframeModel").ClipKeyframes;
 }
 
 export type TrackKind = "video" | "audio";
@@ -430,7 +438,8 @@ export function gainAt(clip: TimelineClip, timelineSec: number): number {
 	if (timelineSec < start || timelineSec >= end) return 0;
 	if (clip.muted) return 0;
 
-	const volume = clip.volume ?? 1;
+	// Volume keyframes override the static value (clip-relative track).
+	const volume = animatedValueAt(clip, "volume", timelineSec);
 	const duration = clipDuration(clip);
 	if (duration <= 0) return Math.max(0, Math.min(1, volume));
 

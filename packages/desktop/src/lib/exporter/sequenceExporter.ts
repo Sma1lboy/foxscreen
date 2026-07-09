@@ -27,6 +27,8 @@
 
 import {
 	activeTextClips,
+	animatedValueAt,
+	hasKeyframes,
 	isTextClip,
 	TEXT_REFERENCE_HEIGHT,
 	textStyleOf,
@@ -118,17 +120,6 @@ function clearToBlack(ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingCo
  * same clipModel helpers (colour via clipColorMatrix, the ColorMatrixFilter
  * twin of buildClipCanvasFilter). Crossfade transitions remain export-only.
  */
-function drawClipFrame(
-	ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
-	frame: VideoFrame,
-	outWidth: number,
-	outHeight: number,
-	clip: TimelineClip,
-) {
-	clearToBlack(ctx);
-	drawClipLayer(ctx, frame, outWidth, outHeight, clip);
-}
-
 /**
  * Draw ONE clip layer (a decoded frame or bitmap) WITHOUT clearing first — the
  * unit the cross-track compositor stacks bottom-to-top. Same transform/crop/
@@ -139,8 +130,21 @@ function drawClipLayer(
 	frame: VideoFrame | ImageBitmap,
 	outWidth: number,
 	outHeight: number,
-	clip: TimelineClip,
+	baseClip: TimelineClip,
+	timelineSec?: number,
 ) {
+	// Keyframed properties override statics per frame; identity when unanimated.
+	const clip =
+		timelineSec !== undefined && hasKeyframes(baseClip)
+			? {
+					...baseClip,
+					posX: animatedValueAt(baseClip, "posX", timelineSec),
+					posY: animatedValueAt(baseClip, "posY", timelineSec),
+					scale: animatedValueAt(baseClip, "scale", timelineSec),
+					rotationDeg: animatedValueAt(baseClip, "rotationDeg", timelineSec),
+					opacity: animatedValueAt(baseClip, "opacity", timelineSec),
+				}
+			: baseClip;
 	const isBitmap = typeof (frame as ImageBitmap).width === "number";
 	const srcW = isBitmap
 		? (frame as ImageBitmap).width
@@ -549,7 +553,15 @@ export class SequenceVideoExporter {
 									while (emitted < expected && Math.floor(emitted * speed) <= delivered) {
 										// Apply the clip's v2 transform/composite/colour (no-op at defaults).
 										// Crossfade segments keep their own dual-clip alpha blend above.
-										drawClipFrame(ctx, frame, this.config.width, this.config.height, segmentClip);
+										clearToBlack(ctx);
+										drawClipLayer(
+											ctx,
+											frame,
+											this.config.width,
+											this.config.height,
+											segmentClip,
+											(segment.startFrame + emitted) / this.config.frameRate,
+										);
 										drawTextOverlays(
 											ctx,
 											this.config.clips,
@@ -671,10 +683,11 @@ export class SequenceVideoExporter {
 					}
 				}
 				clearToBlack(ctx);
+				const frameSec = (segment.startFrame + emitted) / this.config.frameRate;
 				for (let i = 0; i < layers.length; i++) {
 					const frame = held[i];
 					if (frame) {
-						drawClipLayer(ctx, frame, this.config.width, this.config.height, layers[i]);
+						drawClipLayer(ctx, frame, this.config.width, this.config.height, layers[i], frameSec);
 					}
 				}
 				drawTextOverlays(

@@ -75,6 +75,9 @@ keep/cut 初剪(启发式去口头禅 / 自带 key LLM)→ 标准 NLE 多轨时�
    **clip 级变速**:`TimelineClip.speed`(0.25–4,源窗口不动、timeline 长度重算)贯穿模型纯函数
    (`clipSpeed/clipSourceTimeAt`)、split/trim、渲染计划、预览(playbackRate + seek 换算)、导出
    (视频按 speed 采样源帧:快放跳帧/慢放 frame-hold,音频按源率取样);fromFlat 现在直接携带 speedRate。
+   **keyframes**:`setKeyframes` 六属性动画(volume/opacity/scale/rotationDeg/posX/posY),
+   clip 相对秒(随 clip 移动)、linear|hold|smooth 插值、整轨替换 []=清除;动画轨覆盖静态字段,
+   setClip 写静态自动清轨;gainAt/导出逐帧应用(core `timeline/keyframeModel.ts`,预览暂缓)。
    **CLI 出片**:`edit render` = ffmpeg 代理渲染(顶轨剪切/gap 黑场/变速 atempo/音量,真 mp4——
    口播链全覆盖;transform/crop/调色/字幕/多层合成属 GUI 导出,缺什么打什么 warning);
    `edit export-fcpxml` = core `timeline/fcpxml.ts` 纯生成(spine+gap/连接 clip/title/timeMap 变速/

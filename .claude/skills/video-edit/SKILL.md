@@ -96,6 +96,9 @@ $CLI edit apply <project.foxscreen> <ops.json> [--out <edited.foxscreen>]
   of the picture, no compositing needed); `$CLI edit add-captions <project>
   <transcript.json> [--max-words 5]` bakes the whole transcript into captions
   that follow the edited timeline. Style via `setClip { textStyle }`.
+- Keyframes: `setKeyframes` animates volume/opacity/scale/rotationDeg/posX/
+  posY (clip-relative seconds, linear|hold|smooth). Export applies them per
+  frame; setClip on a property clears its animation.
 - Layouts: `applyLayout` arranges clips into PIP/split/grid templates (10
   named layouts; the macro computes posX/posY/scale/crop per slot — never
   hand-derive a transform). EXPORT composites all video tracks per frame

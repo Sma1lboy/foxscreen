@@ -9,6 +9,7 @@
 export * from "./clipModel";
 export * from "./fcpxml";
 export * from "./fromFlat";
+export * from "./keyframeModel";
 export * from "./layouts";
 export * from "./ops";
 export * from "./sourceMap";
