@@ -26,7 +26,9 @@ import {
 	MAX_CLIP_SPEED,
 	MIN_CLIP_LENGTH,
 	MIN_CLIP_SPEED,
+	normalizeTimeRanges,
 	rippleDeleteClip,
+	rippleDeleteRanges,
 	splitClipAt,
 	type TimelineClip,
 	trackEndSec,
@@ -111,6 +113,17 @@ export type TimelineOp =
 	| { op: "moveClip"; clipId: string; startSec?: number; trackIndex?: number }
 	| { op: "deleteClip"; clipId: string }
 	| { op: "rippleDeleteClip"; clipId: string }
+	| {
+			/**
+			 * Delete TIMELINE time ranges (half-open `[startSec, endSec)`, absolute
+			 * timeline seconds) and close the gaps. Omit `trackIndex` to cut the
+			 * slice out of EVERY track (lanes stay in sync); set it to scope the
+			 * cut + ripple to one lane. Overlapping ranges are merged first.
+			 */
+			op: "rippleDeleteRanges";
+			ranges: Array<[number, number]>;
+			trackIndex?: number;
+	  }
 	| { op: "duplicateClip"; clipId: string }
 	| { op: "setClip"; clipId: string; patch: ClipPatch }
 	| { op: "addTrack" }
@@ -327,6 +340,59 @@ function applyOne(
 				note: `rippleDeleteClip ${clip.id} (later clips on track ${clip.trackIndex} shifted left ${clipDuration(clip)}s)`,
 			};
 		}
+		case "rippleDeleteRanges": {
+			if (!Array.isArray(op.ranges) || op.ranges.length === 0) {
+				throw new TimelineOpError(i, "rippleDeleteRanges requires ranges: [[startSec, endSec), …]");
+			}
+			for (const r of op.ranges) {
+				if (!Array.isArray(r) || r.length !== 2) {
+					throw new TimelineOpError(
+						i,
+						`each range must be [startSec, endSec), got ${JSON.stringify(r)}`,
+					);
+				}
+				assertFinite(i, "range start", r[0]);
+				assertFinite(i, "range end", r[1]);
+				if (r[1] <= r[0]) {
+					throw new TimelineOpError(i, `range end must be > start, got [${r[0]}, ${r[1]})`);
+				}
+			}
+			if (op.trackIndex !== undefined && !trackAtIndex(state.tracks, op.trackIndex)) {
+				throw new TimelineOpError(i, `no track ${op.trackIndex}`);
+			}
+			// Locked lanes: refuse when the cut would touch clips on a locked track
+			// (a global cut with a locked lane would silently desync it).
+			const merged = normalizeTimeRanges(op.ranges);
+			const scoped = (c: TimelineClip) =>
+				op.trackIndex === undefined || c.trackIndex === op.trackIndex;
+			for (const clip of state.clips) {
+				if (!scoped(clip) || !isTrackLocked(state.tracks, clip.trackIndex)) continue;
+				const hit = merged.some(([a, b]) => clip.startSec < b && clipEndSec(clip) > a);
+				if (hit) {
+					throw new TimelineOpError(
+						i,
+						`range intersects clip "${clip.id}" on locked track ${clip.trackIndex} — unlock it first (setTrack) or scope with trackIndex`,
+					);
+				}
+			}
+			const result = rippleDeleteRanges(state.clips, op.ranges, op.trackIndex, makeId);
+			const gone = new Set(result.removedClipIds);
+			const survivingIds = new Set(result.clips.map((c) => c.id));
+			const transitions = state.transitions.filter(
+				(t) =>
+					survivingIds.has(t.fromClipId) &&
+					survivingIds.has(t.toClipId) &&
+					!gone.has(t.fromClipId) &&
+					!gone.has(t.toClipId),
+			);
+			return {
+				state: { ...state, clips: result.clips, transitions },
+				note:
+					`rippleDeleteRanges removed ${result.removedSec.toFixed(3)}s across ${merged.length} range(s)` +
+					`${op.trackIndex === undefined ? " (all tracks)" : ` (track ${op.trackIndex})`}` +
+					`${result.removedClipIds.length > 0 ? `, dropped clips: ${result.removedClipIds.join(", ")}` : ""}`,
+			};
+		}
 		case "duplicateClip": {
 			const clip = findClip(state, i, op.clipId);
 			assertUnlocked(state, i, clip);
@@ -369,7 +435,10 @@ function applyOne(
 					`unknown blendMode "${patch.blendMode}" — one of: ${CLIP_BLEND_MODES.join(", ")}`,
 				);
 			}
-			if (patch.speed !== undefined && (patch.speed < MIN_CLIP_SPEED || patch.speed > MAX_CLIP_SPEED)) {
+			if (
+				patch.speed !== undefined &&
+				(patch.speed < MIN_CLIP_SPEED || patch.speed > MAX_CLIP_SPEED)
+			) {
 				throw new TimelineOpError(
 					i,
 					`speed must be within [${MIN_CLIP_SPEED}, ${MAX_CLIP_SPEED}], got ${patch.speed}`,

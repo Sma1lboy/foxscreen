@@ -179,6 +179,82 @@ describe("applyTimelineOps — clip speed", () => {
 	});
 });
 
+describe("applyTimelineOps — rippleDeleteRanges", () => {
+	it("cuts the slice out of every track by default and prunes dead transitions", () => {
+		const s: TimelineState = {
+			clips: [
+				clip({ id: "a", trackIndex: 0, startSec: 0, inSec: 0, outSec: 4 }),
+				clip({ id: "b", trackIndex: 0, startSec: 3, inSec: 0, outSec: 4 }), // overlaps a
+				clip({ id: "au", trackIndex: 2, startSec: 0, inSec: 0, outSec: 10 }),
+			],
+			tracks: DEFAULT_TRACKS,
+			transitions: [{ id: "t1", fromClipId: "a", toClipId: "b" }],
+		};
+		// Remove [1, 5): "a" keeps only [0,1); "b" keeps its tail; audio splits.
+		const { state: next, applied } = apply(s, {
+			op: "rippleDeleteRanges",
+			ranges: [[1, 5]],
+		});
+		expect(applied[0]).toContain("removed 4.000s");
+		const a = next.clips.find((c) => c.id === "a");
+		expect(a).toMatchObject({ startSec: 0, outSec: 1 });
+		const b = next.clips.find((c) => c.id === "b");
+		expect(b).toMatchObject({ startSec: 1, inSec: 2 });
+		// audio clip was split around the hole and closed up
+		const audio = next.clips.filter((c) => c.trackIndex === 2);
+		expect(audio.map((c) => [c.startSec, c.inSec, c.outSec])).toEqual([
+			[0, 0, 1],
+			[1, 5, 10],
+		]);
+		// "b" was trimmed (no longer overlapping "a") → transition pruned? b survived,
+		// a survived, so the stored transition stays only if both ids live.
+		expect(next.transitions).toHaveLength(1);
+	});
+
+	it("rejects malformed ranges and unknown tracks", () => {
+		expect(() => apply(state(), { op: "rippleDeleteRanges", ranges: [] })).toThrow(TimelineOpError);
+		expect(() => apply(state(), { op: "rippleDeleteRanges", ranges: [[2, 1]] })).toThrow(
+			/end must be > start/,
+		);
+		expect(() =>
+			apply(state(), { op: "rippleDeleteRanges", ranges: [[0, 1]], trackIndex: 9 }),
+		).toThrow(/no track 9/);
+	});
+
+	it("refuses when a range would touch a clip on a locked lane", () => {
+		const lockedTracks = [{ ...makeTrack(0), locked: true }, makeTrack(1), makeTrack(2)];
+		expect(() =>
+			apply(state({ tracks: lockedTracks }), { op: "rippleDeleteRanges", ranges: [[0, 1]] }),
+		).toThrow(/locked track 0/);
+		// Scoping to an unlocked lane is fine even while another lane is locked.
+		const s = state({
+			tracks: lockedTracks,
+			clips: [clip(), clip({ id: "c2", trackIndex: 1, startSec: 0, inSec: 0, outSec: 5 })],
+		});
+		const { state: next } = apply(s, {
+			op: "rippleDeleteRanges",
+			ranges: [[0, 1]],
+			trackIndex: 1,
+		});
+		expect(next.clips.find((c) => c.id === "c2")).toMatchObject({ inSec: 1 });
+		expect(next.clips.find((c) => c.id === "c1")).toMatchObject({ inSec: 0, startSec: 0 });
+	});
+
+	it("prunes transitions whose clip vanished inside a range", () => {
+		const s: TimelineState = {
+			clips: [
+				clip({ id: "a", trackIndex: 0, startSec: 0, inSec: 0, outSec: 2 }),
+				clip({ id: "b", trackIndex: 0, startSec: 1, inSec: 0, outSec: 2 }),
+			],
+			tracks: DEFAULT_TRACKS,
+			transitions: [{ id: "t1", fromClipId: "a", toClipId: "b" }],
+		};
+		const { state: next } = apply(s, { op: "rippleDeleteRanges", ranges: [[0.5, 3]] });
+		expect(next.clips.find((c) => c.id === "b")).toBeUndefined();
+		expect(next.transitions).toHaveLength(0);
+	});
+});
+
 describe("applyTimelineOps — tracks & transitions", () => {
 	it("addTrack appends a lane; removeTrack drops its clips, reindexes, prunes transitions", () => {
 		const s: TimelineState = {

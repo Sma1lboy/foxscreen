@@ -11,10 +11,10 @@ import {
 	clipOpacity,
 	clipRotationDeg,
 	clipScale,
-	clipsInMarquee,
 	clipSourceDuration,
 	clipSourceTimeAt,
 	clipSpeed,
+	clipsInMarquee,
 	clipsTotalDuration,
 	clipTransform,
 	duplicateClip,
@@ -25,10 +25,12 @@ import {
 	MIN_CLIP_SCALE,
 	MIN_CLIP_SPEED,
 	nextClipStart,
+	normalizeTimeRanges,
 	nudgeClip,
 	offsetClips,
 	pasteClipsAt,
 	rippleDeleteClip,
+	rippleDeleteRanges,
 	splitClipAt,
 	type TimelineClip,
 	trackEndSec,
@@ -371,6 +373,103 @@ describe("gainAt", () => {
 		expect(gainAt(c, 12.5)).toBeCloseTo(0.5, 10); // halfway up the (clamped) 5s fade-in
 		expect(gainAt(c, 15)).toBeCloseTo(1, 10); // they meet at full gain at the midpoint
 		expect(gainAt(c, 17.5)).toBeCloseTo(0.5, 10); // halfway down the 5s fade-out
+	});
+});
+
+describe("normalizeTimeRanges / rippleDeleteRanges", () => {
+	const mkId = (() => {
+		let n = 0;
+		return () => `r${++n}`;
+	})();
+
+	it("normalizeTimeRanges merges overlapping/touching ranges and drops invalid ones", () => {
+		expect(
+			normalizeTimeRanges([
+				[5, 6],
+				[1, 2],
+				[2, 3],
+				[2.5, 2.6],
+				[4, 4], // empty → dropped
+				[-1, 0.5], // clamped to [0, 0.5)
+			]),
+		).toEqual([
+			[0, 0.5],
+			[1, 3],
+			[5, 6],
+		]);
+	});
+
+	it("removes swallowed clips, trims straddlers, and shifts later clips left", () => {
+		const clips = [
+			clip({ id: "a", startSec: 0, inSec: 0, outSec: 4 }), // straddles cut start
+			clip({ id: "b", startSec: 4, inSec: 10, outSec: 12 }), // swallowed
+			clip({ id: "c", startSec: 6, inSec: 20, outSec: 24 }), // after → shifts
+		];
+		const {
+			clips: next,
+			removedClipIds,
+			removedSec,
+		} = rippleDeleteRanges(clips, [[3, 6]], undefined, mkId);
+		expect(removedSec).toBe(3);
+		expect(removedClipIds).toEqual(["b"]);
+		expect(next.find((c) => c.id === "a")).toMatchObject({ startSec: 0, inSec: 0, outSec: 3 });
+		expect(next.find((c) => c.id === "c")).toMatchObject({ startSec: 3, inSec: 20, outSec: 24 });
+	});
+
+	it("splits a clip that spans the whole range into two contiguous pieces", () => {
+		const clips = [clip({ id: "a", startSec: 0, inSec: 0, outSec: 10 })];
+		const { clips: next } = rippleDeleteRanges(clips, [[2, 5]], undefined, mkId);
+		expect(next).toHaveLength(2);
+		expect(next[0]).toMatchObject({ id: "a", startSec: 0, inSec: 0, outSec: 2 });
+		expect(next[1]).toMatchObject({ startSec: 2, inSec: 5, outSec: 10 });
+		expect(next[1]?.id).not.toBe("a");
+	});
+
+	it("is speed-aware: source trim points scale by the clip speed", () => {
+		// 8s of source at 2x = timeline [0, 4). Cutting timeline [1, 2) removes
+		// source [2, 4) — the piece after resumes at source 4.
+		const clips = [clip({ id: "a", startSec: 0, inSec: 0, outSec: 8, speed: 2 })];
+		const { clips: next } = rippleDeleteRanges(clips, [[1, 2]], undefined, mkId);
+		expect(next[0]).toMatchObject({ id: "a", outSec: 2 });
+		expect(next[1]).toMatchObject({ startSec: 1, inSec: 4, outSec: 8 });
+	});
+
+	it("drops sub-MIN_CLIP_LENGTH slivers instead of keeping unplayable pieces", () => {
+		const clips = [clip({ id: "a", startSec: 0, inSec: 0, outSec: 1 })];
+		// Keep only 0.05s at the head — below MIN, the whole clip goes.
+		const { clips: next, removedClipIds } = rippleDeleteRanges(clips, [[0.05, 1]], undefined, mkId);
+		expect(next).toHaveLength(0);
+		expect(removedClipIds).toEqual(["a"]);
+	});
+
+	it("trackIndex scopes both the cut and the ripple to one lane", () => {
+		const clips = [
+			clip({ id: "v", trackIndex: 0, startSec: 0, inSec: 0, outSec: 6 }),
+			clip({ id: "aud", trackIndex: 2, startSec: 0, inSec: 0, outSec: 6 }),
+		];
+		const { clips: next } = rippleDeleteRanges(clips, [[1, 2]], 0, mkId);
+		const laneZero = next.filter((c) => c.trackIndex === 0);
+		expect(laneZero).toHaveLength(2);
+		expect(next.find((c) => c.id === "aud")).toMatchObject({ startSec: 0, inSec: 0, outSec: 6 });
+	});
+
+	it("applies multiple ranges as one consistent edit (later ranges unaffected by earlier shifts)", () => {
+		const clips = [clip({ id: "a", startSec: 0, inSec: 0, outSec: 10 })];
+		const { clips: next, removedSec } = rippleDeleteRanges(
+			clips,
+			[
+				[1, 2],
+				[4, 6],
+			],
+			undefined,
+			mkId,
+		);
+		expect(removedSec).toBe(3);
+		expect(next.map((c) => [c.startSec, c.inSec, c.outSec])).toEqual([
+			[0, 0, 1],
+			[1, 2, 4],
+			[3, 6, 10],
+		]);
 	});
 });
 

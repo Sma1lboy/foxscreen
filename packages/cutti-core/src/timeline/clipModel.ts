@@ -331,9 +331,7 @@ export const MIN_CLIP_LENGTH = 0.1;
 /** Defaulted + clamped playback rate. */
 export function clipSpeed(clip: Pick<TimelineClip, "speed">): number {
 	const s = clip.speed ?? 1;
-	return Number.isFinite(s) && s > 0
-		? Math.max(MIN_CLIP_SPEED, Math.min(MAX_CLIP_SPEED, s))
-		: 1;
+	return Number.isFinite(s) && s > 0 ? Math.max(MIN_CLIP_SPEED, Math.min(MAX_CLIP_SPEED, s)) : 1;
 }
 
 /** Length of the clip's source window `[inSec, outSec)`, in SOURCE seconds. */
@@ -538,6 +536,110 @@ export function rippleDeleteClip(clips: TimelineClip[], clipId: string): Timelin
 				? { ...c, startSec: Math.max(0, c.startSec - gap) }
 				: c,
 		);
+}
+
+/** Normalise ranges: drop invalid, clamp to t>=0, sort, merge overlapping/touching. */
+export function normalizeTimeRanges(ranges: Array<[number, number]>): Array<[number, number]> {
+	const valid = ranges
+		.filter(
+			(r) =>
+				Array.isArray(r) &&
+				Number.isFinite(r[0]) &&
+				Number.isFinite(r[1]) &&
+				r[1] > r[0] &&
+				r[1] > 0,
+		)
+		.map(([a, b]) => [Math.max(0, a), b] as [number, number])
+		.sort((x, y) => x[0] - y[0]);
+	const merged: Array<[number, number]> = [];
+	for (const [a, b] of valid) {
+		const prev = merged[merged.length - 1];
+		if (prev && a <= prev[1]) prev[1] = Math.max(prev[1], b);
+		else merged.push([a, b]);
+	}
+	return merged;
+}
+
+/** Result of {@link rippleDeleteRanges}. */
+export interface RippleRangesResult {
+	clips: TimelineClip[];
+	/** Ids of clips that vanished entirely (fully inside a range, or left as sub-MIN slivers). */
+	removedClipIds: string[];
+	/** Total timeline seconds removed (sum of merged range lengths). */
+	removedSec: number;
+}
+
+/**
+ * Delete TIMELINE time ranges and close the gaps (range-level ripple — the
+ * primitive under remove-words / remove-silence).
+ *
+ * `ranges` are half-open `[startSec, endSec)` absolute timeline windows; they
+ * are normalised (merged when overlapping) first. Clips fully inside a range
+ * are removed; clips straddling an edge are trimmed at source rate (speed-
+ * aware); a clip spanning a whole range is split into two (the right piece
+ * gets a new id via `makeId`). Everything after a range shifts left by its
+ * length. Kept pieces shorter than {@link MIN_CLIP_LENGTH} are dropped and
+ * reported in `removedClipIds` rather than left as unplayable slivers.
+ *
+ * `trackIndex` scopes both the cutting and the ripple to one lane; omitted =
+ * every track (a slice of the whole timeline is removed — the talking-head
+ * case, keeps lanes in sync).
+ */
+export function rippleDeleteRanges(
+	clips: TimelineClip[],
+	ranges: Array<[number, number]>,
+	trackIndex?: number,
+	makeId: () => string = genClipId,
+): RippleRangesResult {
+	const merged = normalizeTimeRanges(ranges);
+	const inScope = (c: TimelineClip) => trackIndex === undefined || c.trackIndex === trackIndex;
+	let current = clips;
+	const removedClipIds: string[] = [];
+	let removedSec = 0;
+
+	// Back to front so earlier ranges' coordinates are unaffected by later shifts.
+	for (let r = merged.length - 1; r >= 0; r--) {
+		const [a, b] = merged[r] as [number, number];
+		const len = b - a;
+		removedSec += len;
+		const next: TimelineClip[] = [];
+		for (const clip of current) {
+			if (!inScope(clip)) {
+				next.push(clip);
+				continue;
+			}
+			const start = clip.startSec;
+			const end = clipEndSec(clip);
+			if (end <= a) {
+				// Entirely before the cut.
+				next.push(clip);
+			} else if (start >= b) {
+				// Entirely after: shift left to close the gap.
+				next.push({ ...clip, startSec: start - len });
+			} else if (start >= a && end <= b) {
+				// Swallowed whole.
+				removedClipIds.push(clip.id);
+			} else {
+				// Straddles one or both edges: keep the piece(s) outside the range.
+				// The first surviving piece inherits the clip's id; a second gets a new one.
+				const pieces: TimelineClip[] = [];
+				if (start < a) {
+					pieces.push({ ...clip, outSec: clipSourceTimeAt(clip, a) });
+				}
+				if (end > b) {
+					// The right remainder resumes where the cut closed.
+					pieces.push({ ...clip, inSec: clipSourceTimeAt(clip, b), startSec: a });
+				}
+				const kept = pieces.filter((p) => clipDuration(p) >= MIN_CLIP_LENGTH);
+				kept.forEach((piece, idx) => {
+					next.push(idx === 0 ? { ...piece, id: clip.id } : { ...piece, id: makeId() });
+				});
+				if (kept.length === 0) removedClipIds.push(clip.id);
+			}
+		}
+		current = next;
+	}
+	return { clips: current, removedClipIds, removedSec };
 }
 
 /**
