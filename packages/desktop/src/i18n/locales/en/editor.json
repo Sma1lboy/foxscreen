@@ -123,7 +123,8 @@
 		"addTrack": "Add track",
 		"removeTrack": "Remove track",
 		"addCrossfade": "Add crossfade",
-		"removeCrossfade": "Remove crossfade"
+		"removeCrossfade": "Remove crossfade",
+		"scrubPlayhead": "Scrub playhead"
 	},
 	"clipInspector": {
 		"title": "Clip",

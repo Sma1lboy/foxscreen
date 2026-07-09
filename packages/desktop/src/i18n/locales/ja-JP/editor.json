@@ -123,7 +123,8 @@
 		"addTrack": "トラックを追加",
 		"removeTrack": "トラックを削除",
 		"addCrossfade": "クロスフェードを追加",
-		"removeCrossfade": "クロスフェードを削除"
+		"removeCrossfade": "クロスフェードを削除",
+		"scrubPlayhead": "再生ヘッドをドラッグ"
 	},
 	"clipInspector": {
 		"title": "クリップ",

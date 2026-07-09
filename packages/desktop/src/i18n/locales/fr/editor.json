@@ -123,7 +123,8 @@
 		"addTrack": "Ajouter une piste",
 		"removeTrack": "Supprimer la piste",
 		"addCrossfade": "Ajouter un fondu enchaîné",
-		"removeCrossfade": "Supprimer le fondu enchaîné"
+		"removeCrossfade": "Supprimer le fondu enchaîné",
+		"scrubPlayhead": "Déplacer la tête de lecture"
 	},
 	"clipInspector": {
 		"title": "Clip",

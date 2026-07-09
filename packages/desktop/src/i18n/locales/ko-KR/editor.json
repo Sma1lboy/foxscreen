@@ -123,7 +123,8 @@
 		"addTrack": "트랙 추가",
 		"removeTrack": "트랙 삭제",
 		"addCrossfade": "크로스페이드 추가",
-		"removeCrossfade": "크로스페이드 제거"
+		"removeCrossfade": "크로스페이드 제거",
+		"scrubPlayhead": "재생 헤드 스크럽"
 	},
 	"clipInspector": {
 		"title": "클립",

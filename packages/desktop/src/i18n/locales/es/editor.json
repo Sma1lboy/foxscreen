@@ -123,7 +123,8 @@
 		"addTrack": "Añadir pista",
 		"removeTrack": "Eliminar pista",
 		"addCrossfade": "Añadir fundido cruzado",
-		"removeCrossfade": "Quitar fundido cruzado"
+		"removeCrossfade": "Quitar fundido cruzado",
+		"scrubPlayhead": "Desplazar cabezal"
 	},
 	"clipInspector": {
 		"title": "Clip",

@@ -123,7 +123,8 @@
 		"addTrack": "Добавить дорожку",
 		"removeTrack": "Удалить дорожку",
 		"addCrossfade": "Добавить перекрёстное затухание",
-		"removeCrossfade": "Удалить перекрёстное затухание"
+		"removeCrossfade": "Удалить перекрёстное затухание",
+		"scrubPlayhead": "Перемотка плейхеда"
 	},
 	"clipInspector": {
 		"title": "Клип",

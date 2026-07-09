@@ -103,7 +103,8 @@
 		"addTrack": "Aggiungi traccia",
 		"removeTrack": "Rimuovi traccia",
 		"addCrossfade": "Aggiungi dissolvenza incrociata",
-		"removeCrossfade": "Rimuovi dissolvenza incrociata"
+		"removeCrossfade": "Rimuovi dissolvenza incrociata",
+		"scrubPlayhead": "Scorri testina"
 	},
 	"clipInspector": {
 		"title": "Clip",

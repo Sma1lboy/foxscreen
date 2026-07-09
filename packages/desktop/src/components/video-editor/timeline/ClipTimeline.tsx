@@ -676,6 +676,39 @@ export const ClipTimeline = forwardRef<ClipTimelineHandle, ClipTimelineProps>(fu
 		[handleMarqueeMove, endMarquee],
 	);
 
+	// --- Playhead scrub: drag anywhere on the ruler (or the playhead stamp) to
+	// move the playhead continuously, not just single-click seek. -------------
+	const scrubbingRef = useRef(false);
+	const handleScrubMove = useCallback((e: PointerEvent) => {
+		if (!scrubbingRef.current) return;
+		e.preventDefault();
+		seekFromClientXRef.current(e.clientX);
+	}, []);
+	const endScrub = useCallback(() => {
+		scrubbingRef.current = false;
+		window.removeEventListener("pointermove", handleScrubMove);
+		window.removeEventListener("pointerup", endScrub);
+		window.removeEventListener("pointercancel", endScrub);
+	}, [handleScrubMove]);
+	const beginScrub = useCallback(
+		(e: ReactPointerEvent) => {
+			scrubbingRef.current = true;
+			seekFromClientXRef.current(e.clientX); // jump to where the drag starts
+			window.addEventListener("pointermove", handleScrubMove);
+			window.addEventListener("pointerup", endScrub);
+			window.addEventListener("pointercancel", endScrub);
+		},
+		[handleScrubMove, endScrub],
+	);
+	useEffect(
+		() => () => {
+			window.removeEventListener("pointermove", handleScrubMove);
+			window.removeEventListener("pointerup", endScrub);
+			window.removeEventListener("pointercancel", endScrub);
+		},
+		[handleScrubMove, endScrub],
+	);
+
 	// Map a drag pointer over the lanes to a {track, startSec} drop target, with
 	// the same edge/playhead/0 snapping a move-drag uses.
 	const dropTargetFromEvent = useCallback(
@@ -827,13 +860,13 @@ export const ClipTimeline = forwardRef<ClipTimelineHandle, ClipTimelineProps>(fu
 			{/* Scroll viewport: ruler + lanes share one horizontal scroll. */}
 			<div ref={scrollRef} className="relative flex min-h-0 flex-1 overflow-auto custom-scrollbar">
 				<div className="relative" style={{ width: contentWidth, minWidth: "100%" }}>
-					{/* Ruler */}
+					{/* Ruler — press + drag to scrub the playhead. */}
 					<div
-						className="sticky top-0 z-10 cursor-text border-b border-border bg-muted"
+						className="sticky top-0 z-10 cursor-ew-resize select-none border-b border-border bg-muted"
 						style={{ height: RULER_HEIGHT }}
 						onPointerDown={(e) => {
 							onSelectClip(null);
-							seekFromClientX(e.clientX);
+							beginScrub(e);
 						}}
 					>
 						{ticks.map((tick) => (
@@ -1065,12 +1098,23 @@ export const ClipTimeline = forwardRef<ClipTimelineHandle, ClipTimelineProps>(fu
 						)}
 					</div>
 
-					{/* Playhead spanning ruler + lanes */}
+					{/* Playhead spanning ruler + lanes. The line ignores pointers, but the
+					    stamp is a grabbable handle that scrubs (with a padded hit area). */}
 					<div
 						className="pointer-events-none absolute top-0 bottom-0 z-20 w-px bg-primary"
 						style={{ left: TRACK_HEADER_WIDTH + currentTime * pxPerSec }}
 					>
-						<div className="absolute -left-1 top-0 h-2 w-2 rounded-sm bg-primary" />
+						<button
+							type="button"
+							aria-label={t("clipTimeline.scrubPlayhead")}
+							onPointerDown={(e) => {
+								e.stopPropagation();
+								beginScrub(e);
+							}}
+							className="pointer-events-auto absolute -left-2 -top-0.5 flex h-4 w-4 cursor-ew-resize items-center justify-center bg-transparent"
+						>
+							<span className="h-2.5 w-2.5 rounded-full bg-primary" />
+						</button>
 					</div>
 				</div>
 			</div>

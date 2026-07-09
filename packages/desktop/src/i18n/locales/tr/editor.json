@@ -123,7 +123,8 @@
 		"addTrack": "Parça ekle",
 		"removeTrack": "Parçayı kaldır",
 		"addCrossfade": "Çapraz geçiş ekle",
-		"removeCrossfade": "Çapraz geçişi kaldır"
+		"removeCrossfade": "Çapraz geçişi kaldır",
+		"scrubPlayhead": "Oynatma başlığını kaydır"
 	},
 	"clipInspector": {
 		"title": "Klip",

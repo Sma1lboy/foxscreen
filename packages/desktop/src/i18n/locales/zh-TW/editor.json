@@ -123,7 +123,8 @@
 		"addTrack": "新增軌道",
 		"removeTrack": "刪除軌道",
 		"addCrossfade": "新增交叉淡化",
-		"removeCrossfade": "移除交叉淡化"
+		"removeCrossfade": "移除交叉淡化",
+		"scrubPlayhead": "拖曳播放頭"
 	},
 	"clipInspector": {
 		"title": "片段",
