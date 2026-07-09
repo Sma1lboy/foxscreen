@@ -57,7 +57,7 @@ button:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--primary);o
 .proj-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
 .proj-card{background:var(--panel);border:1px solid var(--line-soft);border-radius:var(--r-l);
   padding:0;text-align:left;overflow:hidden;transition:transform .12s ease,border-color .12s ease,box-shadow .16s ease}
-.proj-card:hover{transform:translateY(-2px);border-color:var(--line);box-shadow:0 8px 28px oklch(0% 0 0/.35)}
+.proj-card:hover{border-color:var(--line)}
 .proj-card:active{transform:scale(.98)}
 .proj-thumb{height:110px;position:relative}
 .proj-thumb .dur{position:absolute;right:8px;bottom:8px;font-family:var(--mono);font-size:11px;
@@ -134,9 +134,9 @@ button:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--primary);o
 .search input{background:none;border:none;color:var(--text);font:inherit;outline:none;width:100%}
 .media-grid{flex:1;overflow-y:auto;padding:0 14px;display:grid;grid-template-columns:1fr 1fr;gap:9px;align-content:start}
 .mcard{border-radius:var(--r-m);overflow:hidden;background:var(--inset);text-align:left;border:1px solid transparent;
-  transition:transform .12s ease,border-color .12s ease}
-.mcard:hover{transform:translateY(-2px)}
-.mcard.sel{border-color:var(--primary);box-shadow:0 0 0 1px var(--primary), 0 4px 16px var(--primary-glow)}
+  transition:border-color .12s ease}
+.mcard:hover{border-color:var(--line)}
+.mcard.sel{border-color:var(--primary)}
 .mthumb{height:64px;position:relative}
 .mthumb .dur{position:absolute;right:5px;bottom:5px;font-family:var(--mono);font-size:10px;
   background:oklch(10% 0 0/.66);padding:1px 5px;border-radius:4px}
@@ -211,7 +211,7 @@ button:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--primary);o
 .clip.textc .fill{background:var(--textclip-bg)}
 .clip.textc .fill::after{content:"T";position:absolute;left:8px;bottom:3px;font-size:13px;font-weight:800;color:var(--textclip)}
 .clip:hover{border-color:oklch(52% .02 265/.9)}
-.clip.sel{border-color:var(--primary);box-shadow:0 0 0 1.5px var(--primary), 0 4px 18px var(--primary-glow);z-index:10}
+.clip.sel{border-color:var(--primary);border-width:1.5px;z-index:10}
 .clip .hdl{position:absolute;top:15px;bottom:0;width:7px;z-index:3;opacity:0;transition:opacity .12s}
 .clip:hover .hdl,.clip.sel .hdl{opacity:1}
 .clip .hdl.l{left:0;border-radius:0 0 0 6px;background:linear-gradient(90deg,var(--primary),transparent)}
@@ -343,8 +343,8 @@ svg{display:block}
           <div class="mname">snow-3.mp4</div>
         </button>
         <button class="mcard">
-          <div class="mthumb" style="background:oklch(24% .02 50);display:grid;place-items:center">
-            <svg width="72" height="26" viewBox="0 0 72 26" aria-hidden="true"><g fill="oklch(70% .145 45)"><rect x="1" y="9" width="2" height="8" rx="1"/><rect x="5" y="5" width="2" height="16" rx="1"/><rect x="9" y="10" width="2" height="6" rx="1"/><rect x="13" y="3" width="2" height="20" rx="1"/><rect x="17" y="8" width="2" height="10" rx="1"/><rect x="21" y="6" width="2" height="14" rx="1"/><rect x="25" y="11" width="2" height="4" rx="1"/><rect x="29" y="4" width="2" height="18" rx="1"/><rect x="33" y="9" width="2" height="8" rx="1"/><rect x="37" y="7" width="2" height="12" rx="1"/><rect x="41" y="10" width="2" height="6" rx="1"/><rect x="45" y="5" width="2" height="16" rx="1"/><rect x="49" y="8" width="2" height="10" rx="1"/><rect x="53" y="11" width="2" height="5" rx="1"/><rect x="57" y="6" width="2" height="14" rx="1"/><rect x="61" y="9" width="2" height="8" rx="1"/><rect x="65" y="7" width="2" height="12" rx="1"/><rect x="69" y="10" width="2" height="6" rx="1"/></g></svg>
+          <div class="mthumb" style="background:oklch(19% .006 265);display:grid;place-items:center">
+            <svg width="72" height="26" viewBox="0 0 72 26" aria-hidden="true"><g fill="var(--audio)"><rect x="1" y="9" width="2" height="8" rx="1"/><rect x="5" y="5" width="2" height="16" rx="1"/><rect x="9" y="10" width="2" height="6" rx="1"/><rect x="13" y="3" width="2" height="20" rx="1"/><rect x="17" y="8" width="2" height="10" rx="1"/><rect x="21" y="6" width="2" height="14" rx="1"/><rect x="25" y="11" width="2" height="4" rx="1"/><rect x="29" y="4" width="2" height="18" rx="1"/><rect x="33" y="9" width="2" height="8" rx="1"/><rect x="37" y="7" width="2" height="12" rx="1"/><rect x="41" y="10" width="2" height="6" rx="1"/><rect x="45" y="5" width="2" height="16" rx="1"/><rect x="49" y="8" width="2" height="10" rx="1"/><rect x="53" y="11" width="2" height="5" rx="1"/><rect x="57" y="6" width="2" height="14" rx="1"/><rect x="61" y="9" width="2" height="8" rx="1"/><rect x="65" y="7" width="2" height="12" rx="1"/><rect x="69" y="10" width="2" height="6" rx="1"/></g></svg>
             <span class="dur">0:15</span>
           </div>
           <div class="mname">vo_master.wav</div>
