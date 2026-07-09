@@ -110,6 +110,34 @@ function bridgeData(domain: string, action: string): unknown {
 			return { success: true };
 		case "project.loadProjectFile":
 			return { canceled: true, success: false };
+		case "project.listWorkspaceProjects": {
+			// Headless QA: two believable workspace cards so the launcher renders
+			// populated (?seed=demo loads straight into the editor, ?seed=launcher
+			// stays on the launcher) — empty otherwise for the empty state.
+			const seed = new URLSearchParams(window.location.search).get("seed");
+			return seed === "demo" || seed === "launcher"
+				? {
+						success: true,
+						workspaceDir: "~/foxscreen",
+						projects: [
+							{
+								name: "snow-montage",
+								path: "~/foxscreen/snow-montage/project.foxscreen",
+								mtimeMs: Date.now() - 2 * 3600_000,
+								clipCount: 5,
+								durationSec: 15,
+							},
+							{
+								name: "talk-demo",
+								path: "~/foxscreen/talk-demo/project.foxscreen",
+								mtimeMs: Date.now() - 26 * 3600_000,
+								clipCount: 13,
+								durationSec: 7.6,
+							},
+						],
+					}
+				: { success: true, workspaceDir: "~/foxscreen", projects: [] };
+		}
 		// Cursor hooks run on every project with a source. They expect typed shapes
 		// (an array / a CursorRecordingData), not a bare {} — returning {} crashes the
 		// editor on `.filter`/`.length`. Empty-but-well-formed = inert, no crash.

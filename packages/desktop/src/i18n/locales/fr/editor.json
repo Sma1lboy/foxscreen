@@ -78,7 +78,9 @@
 			"unsupportedFormatMessage": "Seuls les fichiers .foxscreen peuvent être déposés ici. Pour importer une vidéo, utilisez plutôt le bouton \"Importer un fichier vidéo...\".",
 			"couldNotOpenTitle": "Impossible d'ouvrir le fichier",
 			"couldNotOpenMessage": "Le fichier de projet n'a pas pu être ouvert. La vidéo qu'il référence a peut-être été déplacée ou supprimée."
-		}
+		},
+		"workspaceTitle": "Espace de projets",
+		"clipsCount": "{{count}} clips"
 	},
 	"terminal": {
 		"title": "Terminal"

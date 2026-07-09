@@ -78,7 +78,9 @@
 			"unsupportedFormatMessage": "Chỉ có thể thả các tệp dự án .foxscreen vào đây. Để nhập video, hãy sử dụng nút \"Nhập tệp video...\" thay thế.",
 			"couldNotOpenTitle": "Không thể mở tệp",
 			"couldNotOpenMessage": "Không thể mở tệp dự án. Video mà nó tham chiếu có thể đã bị di chuyển hoặc xóa."
-		}
+		},
+		"workspaceTitle": "Không gian dự án",
+		"clipsCount": "{{count}} clip"
 	},
 	"terminal": {
 		"title": "Terminal"

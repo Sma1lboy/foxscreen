@@ -78,7 +78,9 @@
 			"unsupportedFormatMessage": "此處只能拖放 .foxscreen 專案檔案。要匯入影片，請使用「匯入影片檔案...」按鈕。",
 			"couldNotOpenTitle": "無法開啟檔案",
 			"couldNotOpenMessage": "無法開啟專案檔案。它所參照的影片可能已被移動或刪除。"
-		}
+		},
+		"workspaceTitle": "專案空間",
+		"clipsCount": "{{count}} 個片段"
 	},
 	"terminal": {
 		"title": "終端"

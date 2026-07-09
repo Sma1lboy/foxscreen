@@ -78,7 +78,9 @@
 			"unsupportedFormatMessage": "Solo se pueden soltar aquí archivos de proyecto .foxscreen. Para importar un video, usa el botón \"Importar archivo de video...\" en su lugar.",
 			"couldNotOpenTitle": "No se pudo abrir el archivo",
 			"couldNotOpenMessage": "No se pudo abrir el archivo de proyecto. El video al que hace referencia puede haber sido movido o eliminado."
-		}
+		},
+		"workspaceTitle": "Espacio de proyectos",
+		"clipsCount": "{{count}} clips"
 	},
 	"terminal": {
 		"title": "Terminal"

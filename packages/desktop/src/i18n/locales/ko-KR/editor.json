@@ -78,7 +78,9 @@
 			"unsupportedFormatMessage": ".foxscreen 프로젝트 파일만 여기에 드롭할 수 있습니다. 동영상을 가져오려면 \"동영상 파일 가져오기...\" 버튼을 사용하세요.",
 			"couldNotOpenTitle": "파일을 열 수 없음",
 			"couldNotOpenMessage": "프로젝트 파일을 열 수 없습니다. 참조된 동영상이 이동되었거나 삭제되었을 수 있습니다."
-		}
+		},
+		"workspaceTitle": "프로젝트 공간",
+		"clipsCount": "클립 {{count}}개"
 	},
 	"terminal": {
 		"title": "터미널"

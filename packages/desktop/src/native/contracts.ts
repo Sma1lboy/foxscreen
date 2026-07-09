@@ -186,6 +186,12 @@ export type NativeBridgeRequest =
 	  }
 	| {
 			domain: "project";
+			action: "listWorkspaceProjects";
+			payload?: EmptyPayload;
+			requestId?: string;
+	  }
+	| {
+			domain: "project";
 			action: "setCurrentVideoPath";
 			payload: {
 				path: string;

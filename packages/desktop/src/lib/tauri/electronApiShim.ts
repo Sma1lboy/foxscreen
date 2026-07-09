@@ -13,12 +13,15 @@
  */
 
 import { invoke } from "@tauri-apps/api/core";
+import { homeDir, join } from "@tauri-apps/api/path";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import {
 	exists,
 	mkdir,
+	readDir,
 	readFile,
 	readTextFile,
+	stat,
 	writeFile,
 	writeTextFile,
 } from "@tauri-apps/plugin-fs";
@@ -151,6 +154,62 @@ async function loadProjectFileFromPath(filePath: string) {
 	}
 }
 
+/**
+ * List the default project workspace (~/foxscreen): every directory holding a
+ * project.foxscreen becomes a launcher card. Clip count and duration are read
+ * from the project JSON (best-effort — unreadable projects are skipped).
+ */
+async function listWorkspaceProjects() {
+	const home = await homeDir();
+	const workspaceDir = await join(home, "foxscreen");
+	const projects: Array<{
+		name: string;
+		path: string;
+		mtimeMs: number;
+		clipCount: number;
+		durationSec: number;
+	}> = [];
+	try {
+		if (!(await exists(workspaceDir))) return { success: true, projects, workspaceDir };
+		const entries = await readDir(workspaceDir);
+		for (const entry of entries) {
+			if (!entry.isDirectory) continue;
+			const projectPath = await join(workspaceDir, entry.name, "project.foxscreen");
+			try {
+				if (!(await exists(projectPath))) continue;
+				const [text, info] = await Promise.all([readTextFile(projectPath), stat(projectPath)]);
+				const data = JSON.parse(text) as {
+					timelineClips?: Array<{
+						startSec: number;
+						inSec: number;
+						outSec: number;
+						speed?: number;
+					}>;
+				};
+				const clips = Array.isArray(data.timelineClips) ? data.timelineClips : [];
+				let durationSec = 0;
+				for (const c of clips) {
+					const speed = c.speed && Number.isFinite(c.speed) && c.speed > 0 ? c.speed : 1;
+					durationSec = Math.max(durationSec, c.startSec + Math.max(0, c.outSec - c.inSec) / speed);
+				}
+				projects.push({
+					name: entry.name,
+					path: projectPath,
+					mtimeMs: info.mtime ? info.mtime.getTime() : 0,
+					clipCount: clips.length,
+					durationSec,
+				});
+			} catch {
+				// Unreadable/corrupt project — skip rather than break the launcher.
+			}
+		}
+		projects.sort((a, b) => b.mtimeMs - a.mtimeMs);
+		return { success: true, projects, workspaceDir };
+	} catch (e) {
+		return { success: false, error: msg(e), projects, workspaceDir };
+	}
+}
+
 async function loadCurrentProjectFile() {
 	if (!currentProjectPath) return { success: false, message: "no current project" };
 	try {
@@ -265,6 +324,8 @@ async function invokeNativeBridge<TData = unknown>(request?: {
 			return ok(await loadCurrentProjectFile());
 		case "project.loadProjectFileFromPath":
 			return ok(await loadProjectFileFromPath(p.path as string));
+		case "project.listWorkspaceProjects":
+			return ok(await listWorkspaceProjects());
 		case "project.setCurrentVideoPath":
 			return ok(await setCurrentVideoPath(p.path as string));
 		case "project.getCurrentVideoPath":

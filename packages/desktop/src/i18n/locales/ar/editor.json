@@ -78,7 +78,9 @@
 			"unsupportedFormatMessage": "يمكن إسقاط ملفات مشروع .foxscreen فقط هنا. لاستيراد مقطع فيديو، استخدم زر \"استيراد ملف فيديو...\" بدلاً من ذلك.",
 			"couldNotOpenTitle": "تعذّر فتح الملف",
 			"couldNotOpenMessage": "تعذّر فتح ملف المشروع. ربما تم نقل الفيديو المرجعي أو حذفه."
-		}
+		},
+		"workspaceTitle": "مساحة المشاريع",
+		"clipsCount": "{{count}} مقطع"
 	},
 	"terminal": {
 		"title": "الطرفية"

@@ -1,9 +1,10 @@
 import { AlertCircle, FilePlus, Film, FolderOpen, Upload, X } from "lucide-react";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useScopedT } from "@/contexts/I18nContext";
 import { getProjectFolder, parentDirectoryOf, saveUserPreferences } from "@/lib/userPreferences";
 import { nativeBridgeClient } from "@/native";
+import type { WorkspaceProjectEntry } from "@/native/client";
 
 interface EditorEmptyStateProps {
 	onVideoImported: (videoPath: string) => void;
@@ -23,6 +24,38 @@ export function EditorEmptyState({
 	const te = useScopedT("editor");
 	const tc = useScopedT("common");
 	const [isDraggingOver, setIsDraggingOver] = useState(false);
+	// ~/foxscreen workspace listing → launcher cards (empty array = hidden).
+	const [workspaceProjects, setWorkspaceProjects] = useState<WorkspaceProjectEntry[]>([]);
+	useEffect(() => {
+		let alive = true;
+		nativeBridgeClient.project
+			.listWorkspaceProjects()
+			.then((res) => {
+				if (alive && res.success) setWorkspaceProjects(res.projects);
+			})
+			.catch(() => {
+				/* launcher degrades to the plain empty state */
+			});
+		return () => {
+			alive = false;
+		};
+	}, []);
+	const openWorkspaceProject = useCallback(
+		async (entry: WorkspaceProjectEntry) => {
+			const result = await nativeBridgeClient.project.loadProjectFileFromPath(entry.path);
+			if (!result.success || !result.project) {
+				setDropError("load-failed");
+				return;
+			}
+			onProjectOpened(result.project, result.path ?? entry.path);
+		},
+		[onProjectOpened],
+	);
+	const fmtDuration = (sec: number) => {
+		const m = Math.floor(sec / 60);
+		const r = Math.round(sec % 60);
+		return `${m}:${String(r).padStart(2, "0")}`;
+	};
 	const [dropError, setDropError] = useState<DropError>(null);
 	// Freeze the last non-null error type so dialog content doesn't snap to the else-branch
 	// during the closing animation (same pattern as UnsavedChangesDialog).
@@ -183,6 +216,43 @@ export function EditorEmptyState({
 						{te("emptyState.description")}
 					</p>
 				</div>
+
+				{/* Workspace projects (~/foxscreen) — the launcher grid */}
+				{workspaceProjects.length > 0 && (
+					<div className="w-full max-w-2xl text-left">
+						<p className="mb-3 text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground/80">
+							{te("emptyState.workspaceTitle")}
+							<span className="ml-2 font-mono normal-case tracking-normal text-muted-foreground/60">
+								~/foxscreen
+							</span>
+						</p>
+						<div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+							{workspaceProjects.slice(0, 6).map((proj) => (
+								<button
+									key={proj.path}
+									type="button"
+									onClick={() => void openWorkspaceProject(proj)}
+									className="group overflow-hidden rounded-xl border border-border/60 bg-panel text-left transition-colors hover:border-border"
+								>
+									<div className="relative h-16 bg-[repeating-linear-gradient(90deg,hsl(var(--muted))_0_34px,hsl(var(--accent))_34px_36px)]">
+										<span className="absolute bottom-1.5 right-1.5 rounded bg-background/70 px-1.5 py-0.5 font-mono text-[10px] text-foreground/90">
+											{fmtDuration(proj.durationSec)}
+										</span>
+									</div>
+									<div className="px-3 py-2.5">
+										<div className="truncate text-[13px] font-semibold text-foreground">
+											{proj.name}
+										</div>
+										<div className="mt-0.5 text-[11px] text-muted-foreground/80">
+											{te("emptyState.clipsCount", { count: String(proj.clipCount) })} ·{" "}
+											{new Date(proj.mtimeMs).toLocaleDateString()}
+										</div>
+									</div>
+								</button>
+							))}
+						</div>
+					</div>
+				)}
 
 				{/* Actions */}
 				<div className="flex flex-col gap-3 w-full max-w-xs">

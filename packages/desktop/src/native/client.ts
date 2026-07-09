@@ -12,6 +12,20 @@ import {
 	type SystemCapabilities,
 } from "./contracts";
 
+/** One entry of the ~/foxscreen workspace listing (launcher cards). */
+export interface WorkspaceProjectEntry {
+	name: string;
+	path: string;
+	mtimeMs: number;
+	clipCount: number;
+	durationSec: number;
+}
+export interface WorkspaceProjectsResult {
+	success: boolean;
+	projects: WorkspaceProjectEntry[];
+	workspaceDir: string;
+}
+
 function createRequestId() {
 	if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
 		return crypto.randomUUID();
@@ -100,6 +114,11 @@ export const nativeBridgeClient = {
 				domain: "project",
 				action: "loadProjectFileFromPath",
 				payload: { path },
+			}),
+		listWorkspaceProjects: () =>
+			requireNativeBridgeData<WorkspaceProjectsResult>({
+				domain: "project",
+				action: "listWorkspaceProjects",
 			}),
 		setCurrentVideoPath: (path: string) =>
 			requireNativeBridgeData<ProjectPathResult>({
