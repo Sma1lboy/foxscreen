@@ -33,11 +33,7 @@ export interface FcpxmlOptions {
 }
 
 const esc = (s: string): string =>
-	s
-		.replaceAll("&", "&amp;")
-		.replaceAll("<", "&lt;")
-		.replaceAll(">", "&gt;")
-		.replaceAll('"', "&quot;");
+	s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 /** Rational frame-aligned time: seconds → "Nn/Ds" at 1/fps granularity. */
 function rational(seconds: number, fps: number): string {
