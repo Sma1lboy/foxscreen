@@ -1523,7 +1523,7 @@ export default function VideoEditor() {
 		const { regions, applied, skipped } = runCuttiDemoEdit();
 		pushState(regions);
 		toast.success(
-			`cutti 引擎: applied ${applied} / skipped ${skipped} —— 字幕+变速已上(trim 暂不剪)`,
+			`剪辑引擎: applied ${applied} / skipped ${skipped} —— 字幕+变速已上(trim 暂不剪)`,
 		);
 	}, [pushState]);
 
@@ -1533,7 +1533,7 @@ export default function VideoEditor() {
 		const { samples, durationSec } = await extractMono16kFromVideoUrl(videoPath ?? "");
 		if (!Number.isFinite(durationSec) || durationSec <= 0 || samples.length < 800) return [];
 		const onStatus = (phase: "model" | "transcribe") => {
-			toast.loading(phase === "model" ? t("autoCaptions.loadingModel") : "cutti:转写中…", {
+			toast.loading(phase === "model" ? t("autoCaptions.loadingModel") : "转写中…", {
 				id: AUTO_CAPTION_PROGRESS_TOAST_ID,
 			});
 		};
@@ -1566,7 +1566,7 @@ export default function VideoEditor() {
 		}
 		isAutoCaptioningRef.current = true;
 		setIsAutoCaptioning(true);
-		toast.loading("cutti 初剪:转写中…", { id: AUTO_CAPTION_PROGRESS_TOAST_ID });
+		toast.loading("初剪:转写中…", { id: AUTO_CAPTION_PROGRESS_TOAST_ID });
 		try {
 			const captions = await cuttiTranscribe();
 			toast.dismiss(AUTO_CAPTION_PROGRESS_TOAST_ID);
@@ -1580,11 +1580,11 @@ export default function VideoEditor() {
 			);
 			pushState(regions);
 			toast.success(
-				`cutti 初剪:转写 ${total} 句,删 ${applied} 句口头禅 —— 字幕+trim 标记已上(trim 暂不剪)`,
+				`初剪:转写 ${total} 句,删 ${applied} 句口头禅 —— 字幕+trim 标记已上(trim 暂不剪)`,
 			);
 		} catch (e) {
 			toast.dismiss(AUTO_CAPTION_PROGRESS_TOAST_ID);
-			toast.error(`cutti 初剪失败: ${e instanceof Error ? e.message : String(e)}`);
+			toast.error(`初剪失败: ${e instanceof Error ? e.message : String(e)}`);
 		} finally {
 			isAutoCaptioningRef.current = false;
 			setIsAutoCaptioning(false);
@@ -1611,7 +1611,7 @@ export default function VideoEditor() {
 		}
 		isAutoCaptioningRef.current = true;
 		setIsAutoCaptioning(true);
-		toast.loading("cutti AI 剪:转写中…", { id: AUTO_CAPTION_PROGRESS_TOAST_ID });
+		toast.loading("AI 剪:转写中…", { id: AUTO_CAPTION_PROGRESS_TOAST_ID });
 		try {
 			const captions = await cuttiTranscribe();
 			if (captions.length === 0) {
@@ -1619,7 +1619,7 @@ export default function VideoEditor() {
 				toast.info(t("autoCaptions.noneHeard"));
 				return;
 			}
-			toast.loading(`cutti AI 剪:LLM 判断中(${config.model})…`, {
+			toast.loading(`AI 剪:LLM 判断中(${config.model})…`, {
 				id: AUTO_CAPTION_PROGRESS_TOAST_ID,
 			});
 			const { regions, total, applied } = await transcriptToFirstCutAI(
@@ -1630,11 +1630,11 @@ export default function VideoEditor() {
 			toast.dismiss(AUTO_CAPTION_PROGRESS_TOAST_ID);
 			pushState(regions);
 			toast.success(
-				`cutti AI 剪:转写 ${total} 句,LLM 删 ${applied} 句 —— 字幕+trim 标记已上(trim 暂不剪)`,
+				`AI 剪:转写 ${total} 句,LLM 删 ${applied} 句 —— 字幕+trim 标记已上(trim 暂不剪)`,
 			);
 		} catch (e) {
 			toast.dismiss(AUTO_CAPTION_PROGRESS_TOAST_ID);
-			toast.error(`cutti AI 剪失败: ${e instanceof Error ? e.message : String(e)}`);
+			toast.error(`AI 剪失败: ${e instanceof Error ? e.message : String(e)}`);
 		} finally {
 			isAutoCaptioningRef.current = false;
 			setIsAutoCaptioning(false);
@@ -3771,7 +3771,7 @@ export default function VideoEditor() {
 								className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-accent transition-colors text-[11px] font-medium"
 							>
 								<Captions size={14} />
-								cutti 字幕
+								字幕 demo
 							</button>
 							<button
 								type="button"
@@ -3779,7 +3779,7 @@ export default function VideoEditor() {
 								className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-accent transition-colors text-[11px] font-medium"
 							>
 								<Scissors size={14} />
-								cutti 初剪
+								初剪
 							</button>
 							<button
 								type="button"
@@ -3787,7 +3787,7 @@ export default function VideoEditor() {
 								className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-accent transition-colors text-[11px] font-medium"
 							>
 								<Sparkles size={14} />
-								cutti AI 剪
+								AI 剪
 							</button>
 						</>
 					)}

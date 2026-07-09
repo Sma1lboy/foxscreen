@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Smoke test for `cutti edit *` — the NLE half of the editing agent's CLI
+// Smoke test for `foxscreen edit *` — the NLE half of the editing agent's CLI
 // surface. Exercises inspect → apply (split/setClip/addTrack/addClip) →
 // add-media → remove-media against a fixture project, asserting the on-disk
 // result each step, so a regression in the ops executor or the CLI's IO
@@ -19,7 +19,7 @@ function run(...args) {
 	if (r.status !== 0) {
 		console.error(r.stdout);
 		console.error(r.stderr);
-		throw new Error(`cutti ${args.join(" ")} exited ${r.status}`);
+		throw new Error(`foxscreen ${args.join(" ")} exited ${r.status}`);
 	}
 	return r.stdout;
 }

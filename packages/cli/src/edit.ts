@@ -1,5 +1,5 @@
 /**
- * `cutti edit` — the NLE half of the headless editing API.
+ * `foxscreen edit` — the NLE half of the headless editing API.
  *
  * Operates on DESKTOP editor project files (the `.foxscreen` JSON the GUI's
  * Save Project writes: `{ version, editor, mediaLibrary?, timelineClips?,
@@ -107,7 +107,7 @@ async function loadEditorProject(path: string): Promise<EditorProjectFile> {
 	if (typeof data.editor !== "object" && !Array.isArray(data.timelineClips)) {
 		throw new Error(
 			`${path}: not a desktop editor project (no "editor" state or "timelineClips"). ` +
-				`Segment projects from firstcut/ai use \`cutti inspect/apply\` instead.`,
+				`Segment projects from firstcut/ai use \`foxscreen inspect/apply\` instead.`,
 		);
 	}
 	return data;
@@ -336,7 +336,7 @@ Notes: seconds are absolute timeline positions; blendMode ∈ normal|multiply|sc
 color amounts ∈ [-100,100]; scale ∈ [0.1,2]; edits on locked lanes are rejected. Verify with \`edit inspect --json\`.
 
 Media bin (separate from the ops batch — these are their own subcommands, not TimelineOps):
-  cutti edit add-media <project.foxscreen> <sourcePath> [--name X] [--duration secs] [--out p]
-  cutti edit remove-media <project.foxscreen> <assetId> [--out p]
+  foxscreen edit add-media <project.foxscreen> <sourcePath> [--name X] [--duration secs] [--out p]
+  foxscreen edit remove-media <project.foxscreen> <assetId> [--out p]
 add-media dedups by sourcePath (re-adding the same path updates name/duration in place) and returns
 the new/updated asset's id — reference it as a clip's "assetId" (or just pass sourcePath to addClip).`;

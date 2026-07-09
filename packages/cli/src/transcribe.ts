@@ -1,11 +1,11 @@
 /**
- * `cutti transcribe` — headless video/audio → transcript.json.
+ * `foxscreen transcribe` — headless video/audio → transcript.json.
  *
  * ffmpeg extracts mono 16 kHz PCM (same shape the desktop editor feeds its
  * captioning worker), then the SAME core `runTranscription` algorithm drives
  * Whisper via Transformers.js — here on the node backend instead of a Web
  * Worker. Output is `{ segments: CaptionSegment[] }`, directly consumable by
- * `cutti firstcut` / `cutti ai`.
+ * `foxscreen firstcut` / `foxscreen ai`.
  *
  * First run downloads the model weights (~40 MB for whisper-tiny) into the
  * Transformers.js cache; later runs are offline.

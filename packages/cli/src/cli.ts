@@ -1,15 +1,15 @@
 #!/usr/bin/env -S bun run
 /**
- * foxscreen cutti CLI — the headless surface an agent (Claude) or a human drives
- * to exercise the cutti engine without the GUI. Thin wrapper over
+ * foxscreen CLI — the headless surface an agent (Claude) or a human drives
+ * to run the foxscreen editing engine without the GUI. Thin wrapper over
  * `@foxscreen/cutti-core` (the same engine the desktop renderer runs) + node IO.
  *
- *   cutti transcribe <media> [--out t.json] [--model id]   video/audio → transcript (ffmpeg+Whisper)
- *   cutti init     <project.json>                          fresh empty project
- *   cutti inspect  <project.json>                          dump tracks / segments / duration
- *   cutti apply    <project.json> <batch.json> [--out p]   run an AIActionBatch
- *   cutti firstcut <transcript.json> [--out p] [--src id]  transcript → heuristic keep/cut
- *   cutti ai       <transcript.json> [--out p] [--src id]  transcript → LLM keep/cut (env config)
+ *   foxscreen transcribe <media> [--out t.json] [--model id]   video/audio → transcript (ffmpeg+Whisper)
+ *   foxscreen init     <project.json>                          fresh empty project
+ *   foxscreen inspect  <project.json>                          dump tracks / segments / duration
+ *   foxscreen apply    <project.json> <batch.json> [--out p]   run an AIActionBatch
+ *   foxscreen firstcut <transcript.json> [--out p] [--src id]  transcript → heuristic keep/cut
+ *   foxscreen ai       <transcript.json> [--out p] [--src id]  transcript → LLM keep/cut (env config)
  *
  * `firstcut`/`ai` with `--timeline <video path>` write the cut as a DESKTOP
  * editor project (clip timeline) instead of a segment project — the bridge
@@ -17,11 +17,11 @@
  * the full video-in → timeline-out headless chain.
  *
  * NLE clip-timeline editing on DESKTOP editor projects (GUI "Save Project" files):
- *   cutti edit inspect      <project.foxscreen> [--json]      media / tracks / clips / transitions
- *   cutti edit apply        <project.foxscreen> <ops.json> [--out p]   atomic TimelineOp batch
- *   cutti edit ops                                            print the TimelineOp reference
- *   cutti edit add-media    <project.foxscreen> <src> [--name] [--duration secs] [--out p]
- *   cutti edit remove-media <project.foxscreen> <assetId> [--out p]
+ *   foxscreen edit inspect      <project.foxscreen> [--json]      media / tracks / clips / transitions
+ *   foxscreen edit apply        <project.foxscreen> <ops.json> [--out p]   atomic TimelineOp batch
+ *   foxscreen edit ops                                            print the TimelineOp reference
+ *   foxscreen edit add-media    <project.foxscreen> <src> [--name] [--duration secs] [--out p]
+ *   foxscreen edit remove-media <project.foxscreen> <assetId> [--out p]
  *
  * transcript.json is a CaptionSegment[] (or { segments: CaptionSegment[] }),
  * each { startSec, endSec, text }. The firstcut/ai commands are the test harness:
@@ -92,7 +92,7 @@ function parseCaptions(raw: string, sourcePath: string): CaptionSegment[] {
 function llmConfigFromEnv(): CuttiLlmConfig {
 	const apiKey = process.env.CUTTI_LLM_API_KEY ?? process.env.OPENAI_API_KEY;
 	if (!apiKey) {
-		throw new Error("set CUTTI_LLM_API_KEY (or OPENAI_API_KEY) for `cutti ai`");
+		throw new Error("set CUTTI_LLM_API_KEY (or OPENAI_API_KEY) for `foxscreen ai`");
 	}
 	return {
 		apiKey,
@@ -171,7 +171,7 @@ async function cmdApply(projectPath: string, batchPath: string, outPath: string)
 /**
  * `--timeline <video>` output path: bake the keep/cut into a FRESH desktop
  * editor project (clips on a clip timeline) instead of a segment project, so
- * the GUI and `cutti edit` can keep refining the cut.
+ * the GUI and `foxscreen edit` can keep refining the cut.
  */
 async function writeFirstCutTimeline(
 	core: FirstCutCoreResult,
@@ -191,7 +191,7 @@ async function writeFirstCutTimeline(
 	);
 	for (const w of warnings) console.log(`  ⚠ ${w}`);
 	console.log(`timeline: ${clips.length} clips, ${fmt(clipsTotalDuration(clips))}s`);
-	console.log(`saved: ${outPath} (desktop editor project — GUI Load Project / cutti edit)`);
+	console.log(`saved: ${outPath} (desktop editor project — GUI Load Project / foxscreen edit)`);
 }
 
 async function cmdFirstCut(
@@ -223,26 +223,26 @@ async function cmdAi(
 }
 
 function usage(): void {
-	console.log(`foxscreen cutti CLI
+	console.log(`foxscreen CLI
 Usage:
-  cutti transcribe <video-or-audio> [--out <transcript.json>] [--model <hf-id>]
-  cutti init     <project.json>
-  cutti inspect  <project.json>
-  cutti apply    <project.json> <batch.json> [--out <project.json>]
-  cutti firstcut <transcript.json> [--out <p>] [--src <sourceVideoID>] [--timeline <video path>]
-  cutti ai       <transcript.json> [--out <p>] [--src <sourceVideoID>] [--timeline <video path>]
+  foxscreen transcribe <video-or-audio> [--out <transcript.json>] [--model <hf-id>]
+  foxscreen init     <project.json>
+  foxscreen inspect  <project.json>
+  foxscreen apply    <project.json> <batch.json> [--out <project.json>]
+  foxscreen firstcut <transcript.json> [--out <p>] [--src <sourceVideoID>] [--timeline <video path>]
+  foxscreen ai       <transcript.json> [--out <p>] [--src <sourceVideoID>] [--timeline <video path>]
 
-  cutti edit inspect      <project.foxscreen> [--json]
-  cutti edit apply        <project.foxscreen> <ops.json> [--out <project.foxscreen>]
-  cutti edit ops
-  cutti edit add-media    <project.foxscreen> <sourcePath> [--name x] [--duration secs] [--out p]
-  cutti edit remove-media <project.foxscreen> <assetId> [--out <project.foxscreen>]
+  foxscreen edit inspect      <project.foxscreen> [--json]
+  foxscreen edit apply        <project.foxscreen> <ops.json> [--out <project.foxscreen>]
+  foxscreen edit ops
+  foxscreen edit add-media    <project.foxscreen> <sourcePath> [--name x] [--duration secs] [--out p]
+  foxscreen edit remove-media <project.foxscreen> <assetId> [--out <project.foxscreen>]
 
 transcript.json: CaptionSegment[] or { segments: [...] }, each { startSec, endSec, text }.
 \`transcribe\` needs ffmpeg on PATH; first run downloads Whisper weights, then offline.
 \`ai\` reads CUTTI_LLM_API_KEY (or OPENAI_API_KEY), CUTTI_LLM_BASE_URL, CUTTI_LLM_MODEL from env.
 \`--timeline <video>\` writes the keep/cut as a DESKTOP editor project (clips) instead of segments,
-so \`cutti transcribe v.mp4 | firstcut --timeline v.mp4 | edit …\` is the full headless chain.
+so \`foxscreen transcribe v.mp4 | firstcut --timeline v.mp4 | edit …\` is the full headless chain.
 \`edit *\` works on desktop editor projects (GUI Save Project); \`edit ops\` prints the op schema.`);
 }
 
