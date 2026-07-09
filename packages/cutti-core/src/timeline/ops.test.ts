@@ -179,6 +179,29 @@ describe("applyTimelineOps — clip speed", () => {
 	});
 });
 
+describe("applyTimelineOps — crop & flip", () => {
+	it("setClip accepts crop insets + flips, validates fractions, null clears", () => {
+		const { state: next } = apply(state(), {
+			op: "setClip",
+			clipId: "c1",
+			patch: { crop: { left: 0.25, top: 0.1 }, flipH: true },
+		});
+		expect(next.clips[0]).toMatchObject({ crop: { left: 0.25, top: 0.1 }, flipH: true });
+		const { state: cleared } = apply(next, {
+			op: "setClip",
+			clipId: "c1",
+			patch: { crop: null, flipH: false },
+		});
+		expect(cleared.clips[0]?.crop).toBeUndefined();
+		expect(() =>
+			apply(state(), { op: "setClip", clipId: "c1", patch: { crop: { left: 1.2 } } }),
+		).toThrow(/fraction in \[0, 1\)/);
+		expect(() =>
+			apply(state(), { op: "setClip", clipId: "c1", patch: { crop: { middle: 0.2 } as never } }),
+		).toThrow(/crop only accepts/);
+	});
+});
+
 describe("applyTimelineOps — insertClip", () => {
 	it("splices at a point: straddler splits, later material shifts right", () => {
 		const s = state({

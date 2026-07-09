@@ -562,7 +562,12 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 			const k = srcW > 0 && stage.width > 0 ? stage.width / srcW : 1;
 			videoContainer.pivot.set(cx, cy);
 			videoContainer.position.set(cx + t.tx * k, cy + t.ty * k);
-			videoContainer.scale.set(t.scale);
+			// Flip mirrors around the stage centre (crop stays export-only for now,
+			// like crossfades — it needs per-sprite masking of the video texture).
+			videoContainer.scale.set(
+				t.scale * (clip?.flipH ? -1 : 1),
+				t.scale * (clip?.flipV ? -1 : 1),
+			);
 			videoContainer.rotation = t.rotateRad;
 			videoSprite.alpha = clip ? clipOpacity(clip) : 1;
 			videoSprite.blendMode = clip ? clipBlendMode(clip) : "normal";

@@ -27,10 +27,12 @@ import {
 	buildClipCanvasFilter,
 	clipColor,
 	clipCompositeOperation,
+	clipCrop,
 	clipOpacity,
 	clipSourceTimeAt,
 	clipSpeed,
 	clipTransform,
+	hasCrop,
 	type TimelineClip,
 } from "@/components/video-editor/timeline/clipModel";
 import type { TimelineTrack } from "@/components/video-editor/timeline/trackModel";
@@ -128,8 +130,30 @@ function drawClipFrame(
 	ctx.filter = buildClipCanvasFilter(clipColor(clip));
 	ctx.translate(outWidth / 2 + tx, outHeight / 2 + ty);
 	ctx.rotate(rotateRad);
-	ctx.scale(scale, scale);
-	ctx.drawImage(frame, -drawW / 2, -drawH / 2, drawW, drawH);
+	// Flip mirrors the (possibly cropped) picture around the clip's own centre.
+	ctx.scale(scale * (clip.flipH ? -1 : 1), scale * (clip.flipV ? -1 : 1));
+	const crop = clipCrop(clip);
+	if (hasCrop(crop)) {
+		// Crop trims the source; the surviving region keeps its natural place in
+		// the contain-fit frame (no re-fit), mirroring palmier's crop semantics.
+		const sx = srcW * crop.left;
+		const sy = srcH * crop.top;
+		const sw = srcW * (1 - crop.left - crop.right);
+		const sh = srcH * (1 - crop.top - crop.bottom);
+		ctx.drawImage(
+			frame,
+			sx,
+			sy,
+			sw,
+			sh,
+			-drawW / 2 + drawW * crop.left,
+			-drawH / 2 + drawH * crop.top,
+			drawW * (sw / srcW),
+			drawH * (sh / srcH),
+		);
+	} else {
+		ctx.drawImage(frame, -drawW / 2, -drawH / 2, drawW, drawH);
+	}
 	ctx.restore();
 }
 

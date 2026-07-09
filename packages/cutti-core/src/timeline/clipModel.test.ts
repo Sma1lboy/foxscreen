@@ -6,6 +6,7 @@ import {
 	clipColor,
 	clipColorMatrix,
 	clipCompositeOperation,
+	clipCrop,
 	clipDuration,
 	clipEndSec,
 	clipOpacity,
@@ -19,6 +20,7 @@ import {
 	clipTransform,
 	duplicateClip,
 	gainAt,
+	hasCrop,
 	MAX_CLIP_SCALE,
 	MAX_CLIP_SPEED,
 	MIN_CLIP_LENGTH,
@@ -90,6 +92,24 @@ describe("clip speed", () => {
 		expect(right.inSec).toBe(2);
 		expect(right.startSec).toBe(1);
 		expect(clipDuration(left) + clipDuration(right)).toBe(4);
+	});
+});
+
+describe("clipCrop / hasCrop", () => {
+	it("defaults to zero insets; clamps each to [0, 0.95]", () => {
+		expect(clipCrop(clip())).toEqual({ top: 0, right: 0, bottom: 0, left: 0 });
+		const c = clipCrop(clip({ crop: { top: -1, left: 2, right: 0.3 } }));
+		expect(c.top).toBe(0);
+		expect(c.left).toBe(0.95 * (0.95 / 1.25)); // pair-rescaled below
+	});
+	it("rescales an opposing pair that would leave nothing", () => {
+		const c = clipCrop(clip({ crop: { left: 0.6, right: 0.6 } }));
+		expect(c.left + c.right).toBeCloseTo(0.95, 10);
+		expect(c.left).toBeCloseTo(c.right, 10);
+	});
+	it("hasCrop is false only for all-zero insets", () => {
+		expect(hasCrop(clipCrop(clip()))).toBe(false);
+		expect(hasCrop(clipCrop(clip({ crop: { top: 0.1 } })))).toBe(true);
 	});
 });
 

@@ -66,6 +66,16 @@ export interface TimelineClip {
 	saturation?: number;
 	/** Colour temperature −100 (cool) … 100 (warm), default 0. */
 	temperature?: number;
+	/**
+	 * Source-edge crop insets, each a 0–1 fraction of that source dimension
+	 * (default 0 = no crop). The remaining picture stays at its natural place in
+	 * the frame (crop trims, it does not re-fit).
+	 */
+	crop?: { top?: number; right?: number; bottom?: number; left?: number };
+	/** Mirror the picture horizontally (default false). */
+	flipH?: boolean;
+	/** Mirror the picture vertically (default false). */
+	flipV?: boolean;
 }
 
 export type TrackKind = "video" | "audio";
@@ -91,6 +101,45 @@ export const MAX_CLIP_SPEED = 4;
 /** Colour-adjustment slider range (exposure/contrast/saturation/temperature). */
 export const CLIP_COLOR_MIN = -100;
 export const CLIP_COLOR_MAX = 100;
+
+/** The four crop insets, defaulted/clamped (see {@link clipCrop}). */
+export interface ClipCrop {
+	top: number;
+	right: number;
+	bottom: number;
+	left: number;
+}
+
+const cropInset = (v: number | undefined): number =>
+	v !== undefined && Number.isFinite(v) ? Math.max(0, Math.min(0.95, v)) : 0;
+
+/**
+ * Defaulted + clamped crop insets. Each inset is clamped to [0, 0.95]; if an
+ * opposing pair still sums ≥ 1 (nothing left to show), both are rescaled to a
+ * 0.95 total so a sliver always survives.
+ */
+export function clipCrop(clip: Pick<TimelineClip, "crop">): ClipCrop {
+	let top = cropInset(clip.crop?.top);
+	let bottom = cropInset(clip.crop?.bottom);
+	let left = cropInset(clip.crop?.left);
+	let right = cropInset(clip.crop?.right);
+	if (top + bottom >= 1) {
+		const k = 0.95 / (top + bottom);
+		top *= k;
+		bottom *= k;
+	}
+	if (left + right >= 1) {
+		const k = 0.95 / (left + right);
+		left *= k;
+		right *= k;
+	}
+	return { top, right, bottom, left };
+}
+
+/** True when any inset is non-zero (callers can skip crop work entirely). */
+export function hasCrop(crop: ClipCrop): boolean {
+	return crop.top > 0 || crop.right > 0 || crop.bottom > 0 || crop.left > 0;
+}
 
 /** Defaulted + clamped opacity (0–1). */
 export function clipOpacity(clip: Pick<TimelineClip, "opacity">): number {

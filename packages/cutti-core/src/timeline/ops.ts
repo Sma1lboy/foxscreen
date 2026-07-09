@@ -74,6 +74,11 @@ export interface ClipPatch {
 	contrast?: number;
 	saturation?: number;
 	temperature?: number;
+	/** Source-edge crop insets (0–1 fractions of each source dimension); `null` clears. */
+	crop?: { top?: number; right?: number; bottom?: number; left?: number } | null;
+	/** Mirror horizontally / vertically (default false). */
+	flipH?: boolean;
+	flipV?: boolean;
 }
 
 const CLIP_PATCH_NUMERIC_KEYS = [
@@ -465,6 +470,9 @@ function applyOne(
 					key === "name" ||
 					key === "muted" ||
 					key === "blendMode" ||
+					key === "crop" ||
+					key === "flipH" ||
+					key === "flipV" ||
 					(CLIP_PATCH_NUMERIC_KEYS as readonly string[]).includes(key);
 				if (!isKnown) {
 					throw new TimelineOpError(
@@ -495,7 +503,19 @@ function applyOne(
 					`speed must be within [${MIN_CLIP_SPEED}, ${MAX_CLIP_SPEED}], got ${patch.speed}`,
 				);
 			}
-			const next = { ...clip, ...patch };
+			if (patch.crop !== undefined && patch.crop !== null) {
+				const CROP_KEYS = ["top", "right", "bottom", "left"];
+				for (const [k, v] of Object.entries(patch.crop) as Array<[string, number | undefined]>) {
+					if (!CROP_KEYS.includes(k)) {
+						throw new TimelineOpError(i, `crop only accepts ${CROP_KEYS.join("/")}, got "${k}"`);
+					}
+					if (v !== undefined && (!Number.isFinite(v) || v < 0 || v >= 1)) {
+						throw new TimelineOpError(i, `crop.${k} must be a fraction in [0, 1), got ${v}`);
+					}
+				}
+			}
+			const next: TimelineClip = { ...clip, ...patch, crop: patch.crop ?? clip.crop };
+			if (patch.crop === null) delete next.crop;
 			return {
 				state: { ...state, clips: replaceClip(state.clips, next) },
 				note: `setClip ${clip.id} { ${Object.keys(patch).join(", ")} }`,
