@@ -8,6 +8,7 @@
  */
 export * from "./clipModel";
 export * from "./fromFlat";
+export * from "./layouts";
 export * from "./ops";
 export * from "./sourceMap";
 export * from "./textModel";

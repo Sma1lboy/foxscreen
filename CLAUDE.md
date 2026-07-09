@@ -157,9 +157,11 @@ electron 系依赖、openscreen 旧 Electron CI(build.yml/winget/nix/homebrew/di
 `.github/workflows/release.yml`(tauri-action,windows+mac,手动 dispatch 或 `v*` tag)在 CI 出 `.msi`/`.exe` 上传为 artifact;
 需先把仓库 push 到 GitHub remote(当前无 remote)。`ci.yml` 改成 bun `selftest` 门禁。
 
-**已知 v1 渲染边界**:导出与预览目前只渲染最顶轨 video clip(无跨轨合成 V2-over-V1)——PIP/并排
-layout 宏因此后置,等跨轨合成落地(文本/字幕 overlay 不受此限,是画在帧上的);clip crop 预览暂 export-only
-(需 video 纹理 mask),flip 预览已生效。
+**渲染边界(更新)**:**导出已支持跨轨合成**——同一时刻多轨 video clip 逐层绘制(track 0 最上),
+底层经带背压的 FramePump 双流 lockstep 解码(内存 O(1),`renderCompositedSegment`);`applyLayout` op
+(10 模板:PIP×4/并排/上下/grid_2x2/main_sidebar/three_up/full,fill 裁剪 fit 信箱)按 slot 纯几何算
+posX/posY/scale/crop(core `timeline/layouts.ts`,单测)。**Pixi 预览仍只放最顶 clip**(布局效果用导出验);
+clip crop 预览暂 export-only,flip 预览已生效;文本/字幕 overlay 不受任何限制。
 
 **待打磨(非阻塞)**:`mediaAssets` 仍非 undoable(撤销某 asset 最后一条 clip 会被 seed effect 重新补一条占位 —
 沿用既有 seed 语义)。trim-skip 用 timeupdate(~4x/s),进 cut 可能过冲 ~250ms。LLM key 走 localStorage(无设置 UI)。

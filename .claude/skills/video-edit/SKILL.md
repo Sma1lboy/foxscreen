@@ -96,9 +96,11 @@ $CLI edit apply <project.foxscreen> <ops.json> [--out <edited.foxscreen>]
   of the picture, no compositing needed); `$CLI edit add-captions <project>
   <transcript.json> [--max-words 5]` bakes the whole transcript into captions
   that follow the edited timeline. Style via `setClip { textStyle }`.
-- Rendering boundary: export/preview sequence the TOPMOST video clip per
-  moment (no cross-track compositing yet) — don't promise PIP/side-by-side
-  results; transforms/crop shape the single visible layer.
+- Layouts: `applyLayout` arranges clips into PIP/split/grid templates (10
+  named layouts; the macro computes posX/posY/scale/crop per slot — never
+  hand-derive a transform). EXPORT composites all video tracks per frame
+  (track 0 on top; put the PIP inset on a lower track index than main). The
+  live PREVIEW still shows only the top clip — verify layouts via export.
 - Only `timelineClips`/`tracks`/`transitions` are touched; all other project
   keys (editor regions, media library, settings) round-trip untouched, so the
   user can reopen the result in the GUI (their undo history starts fresh).

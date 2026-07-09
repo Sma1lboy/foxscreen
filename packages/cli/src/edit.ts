@@ -739,6 +739,14 @@ Coordinate systems — the one thing to get right:
       // crop insets are 0–1 fractions of each SOURCE edge (crop trims in place, no re-fit);
       // crop: null clears. flipH/flipV mirror the picture. Preview renders flips; crop is
       // export-only for now (like crossfades).
+      // Export composites ALL video tracks per frame (track 0 on top) — PIP/split layouts
+      // render for real; the live preview still shows only the top clip.
+  { "op": "applyLayout",      "layout": "pip_bottom_right", "slots": { "main": "…", "inset": "…" },
+                              "canvasWidth"?: 1920, "canvasHeight"?: 1080, "fit"?: "fill"|"fit" }
+      // layouts: full, side_by_side, top_bottom, pip_{bottom,top}_{left,right}, grid_2x2,
+      // main_sidebar, three_up. The macro computes posX/posY/scale/crop per slot — never
+      // hand-derive a transform. fill = cover-crop to the slot, fit = letterbox whole.
+      // Track 0 renders ON TOP: put the PIP inset on a lower track index than main.
   { "op": "addTrack" }
   { "op": "removeTrack",      "trackIndex": 3 }                                      // drops its clips, reindexes
   { "op": "setTrack",         "trackIndex": 0, "muted"?: true, "locked"?: true, "solo"?: true }

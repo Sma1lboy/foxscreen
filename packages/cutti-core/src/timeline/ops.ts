@@ -34,6 +34,14 @@ import {
 	type TimelineClip,
 	trackEndSec,
 } from "./clipModel";
+import {
+	LAYOUT_NAMES,
+	LAYOUT_TEMPLATES,
+	type LayoutFit,
+	type LayoutName,
+	layoutPatchForSlot,
+	type SlotRect,
+} from "./layouts";
 import type { TextStyle } from "./textModel";
 import {
 	addTrack,
@@ -166,6 +174,24 @@ export type TimelineOp =
 	  }
 	| { op: "duplicateClip"; clipId: string }
 	| { op: "setClip"; clipId: string; patch: ClipPatch }
+	| {
+			/**
+			 * Arrange clips into a multi-video layout template (PIP/split/grid) by
+			 * assigning each named slot the clip ids to place there — the macro
+			 * computes posX/posY/scale/crop so the agent never hand-derives a
+			 * transform. `fill` (default) cover-crops each picture to its slot;
+			 * `fit` letterboxes it whole. Remember: track 0 renders ON TOP, so the
+			 * PIP `inset` clip belongs on a lower track index than `main`.
+			 */
+			op: "applyLayout";
+			layout: LayoutName;
+			/** Every slot of the template → the clip id(s) it patches. */
+			slots: Record<string, string | string[]>;
+			/** Output canvas the pixel offsets are computed for (default 1920×1080). */
+			canvasWidth?: number;
+			canvasHeight?: number;
+			fit?: LayoutFit;
+	  }
 	| { op: "addTrack" }
 	| { op: "removeTrack"; trackIndex: number }
 	| { op: "setTrack"; trackIndex: number; muted?: boolean; locked?: boolean; solo?: boolean }
@@ -598,6 +624,66 @@ function applyOne(
 			return {
 				state: { ...state, clips: replaceClip(state.clips, next) },
 				note: `setClip ${clip.id} { ${Object.keys(patch).join(", ")} }`,
+			};
+		}
+		case "applyLayout": {
+			const template = LAYOUT_TEMPLATES[op.layout] as Record<string, SlotRect> | undefined;
+			if (!template) {
+				throw new TimelineOpError(
+					i,
+					`unknown layout "${op.layout}" — one of: ${LAYOUT_NAMES.join(", ")}`,
+				);
+			}
+			if (!op.slots || typeof op.slots !== "object") {
+				throw new TimelineOpError(i, "applyLayout requires slots: { <slotName>: clipId(s) }");
+			}
+			const slotNames = Object.keys(template);
+			for (const name of Object.keys(op.slots)) {
+				if (!slotNames.includes(name)) {
+					throw new TimelineOpError(
+						i,
+						`layout "${op.layout}" has no slot "${name}" — slots: ${slotNames.join(", ")}`,
+					);
+				}
+			}
+			const missing = slotNames.filter((name) => op.slots[name] === undefined);
+			if (missing.length > 0) {
+				throw new TimelineOpError(
+					i,
+					`layout "${op.layout}" needs every slot assigned — missing: ${missing.join(", ")}`,
+				);
+			}
+			const canvas = { width: op.canvasWidth ?? 1920, height: op.canvasHeight ?? 1080 };
+			if (
+				!Number.isFinite(canvas.width) ||
+				!Number.isFinite(canvas.height) ||
+				canvas.width <= 0 ||
+				canvas.height <= 0
+			) {
+				throw new TimelineOpError(i, "canvasWidth/canvasHeight must be positive numbers");
+			}
+			const fit: LayoutFit = op.fit ?? "fill";
+			if (fit !== "fill" && fit !== "fit") {
+				throw new TimelineOpError(i, `fit must be "fill" or "fit", got "${op.fit}"`);
+			}
+			let clips = state.clips;
+			const placed: string[] = [];
+			for (const [slotName, rect] of Object.entries(template)) {
+				const ids = op.slots[slotName];
+				const idList = Array.isArray(ids) ? ids : [ids];
+				const patch = layoutPatchForSlot(rect, canvas, fit);
+				for (const clipId of idList) {
+					const clip = findClip({ ...state, clips }, i, clipId);
+					assertUnlocked(state, i, clip);
+					const next: TimelineClip = { ...clip, ...patch, crop: patch.crop ?? undefined };
+					if (patch.crop === null) delete next.crop;
+					clips = replaceClip(clips, next);
+					placed.push(`${clipId}→${slotName}`);
+				}
+			}
+			return {
+				state: { ...state, clips },
+				note: `applyLayout ${op.layout} (${fit}, ${canvas.width}×${canvas.height}): ${placed.join(", ")}`,
 			};
 		}
 		case "addTrack": {
