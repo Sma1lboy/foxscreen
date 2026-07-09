@@ -22,6 +22,24 @@ atomicity hold.
 CLI="bun run packages/cli/src/cli.ts"   # run from the repo root
 ```
 
+## Project space convention
+
+Default workspace: **`~/foxscreen/<project-name>/`** — one directory per project:
+
+```
+~/foxscreen/<project>/
+├── project.foxscreen   # the editor project (Save/Load target)
+├── assets/             # media the timeline plays (copied in, durable paths)
+├── refs/               # origins of GENERATED assets (compositions, source
+│                       #   images) — add-media --origin points HERE
+└── renders/            # outputs (edit render / GUI export)
+```
+
+Shared cross-project raw material lives in `~/foxscreen/stock/` (images/, raw/).
+When creating projects or importing media for a user, default to this layout;
+keep every path inside the project dir (never /tmp) so origins stay durable.
+After copying/moving refs, re-run add-media --origin to refresh fingerprints.
+
 ## Which pipeline?
 
 Two project shapes, two command families — `edit inspect` tells you instantly

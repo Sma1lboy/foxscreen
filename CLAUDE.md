@@ -96,6 +96,8 @@ keep/cut 初剪(启发式去口头禅 / 自带 key LLM)→ 标准 NLE 多轨时�
    **`edit add-media/remove-media`** = 独立子命令(不进 ops 批,mediaLibrary 是项目级概念不进纯 timeline 模型):
    按 `sourcePath` 去重(重复添加 = 更新 name/duration,不重复建条目),`stat` 兜底探测文件大小;
    `addClip` 本身只需 `sourcePath` 就能播,注册进 mediaLibrary 只是为了 GUI 媒体库里看得见,非必需。
+   **默认 project space**:`~/foxscreen/<project>/`(project.foxscreen + assets/ 常规素材 + refs/ 生成式
+   素材源 + renders/ 出片);跨项目原始素材在 `~/foxscreen/stock/`。路径全在项目内,origin 索引持久。
    **剪辑 agent 模式(参考 mc-launcher)**:原子能力 = core `timeline/ops.ts` 纯执行器;API = 本 CLI;
    harness = Claude Code + repo skill **`.claude/skills/video-edit/SKILL.md`**(inspect→计划 ops→apply→inspect 验证的循环,
    口播 keep/cut 与 NLE ops 两条链路统一在一个 agent 下)。加新 op 加在 core ops.ts + 单测,CLI 只做 IO。
