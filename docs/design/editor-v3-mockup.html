@@ -93,8 +93,8 @@ button:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--primary);o
 .menu button{padding:5px 9px;border-radius:var(--r-s);color:var(--muted);font-size:12.5px}
 .menu button:hover{background:var(--panel);color:var(--text)}
 .top-center{flex:1;display:flex;justify-content:center;align-items:center;gap:8px;min-width:0}
-.top-center b{font-weight:600;font-size:12.5px}
-.savedot{width:6px;height:6px;border-radius:50%;background:var(--ok)}
+.top-center b{font-weight:600;font-size:12.5px;letter-spacing:0}
+.savedot{width:4px;height:4px;border-radius:50%;background:oklch(70% 0.10 155);opacity:.9}
 .top-center small{color:var(--faint);font-size:11.5px}
 .top-actions{display:flex;align-items:center;gap:6px}
 .icon-btn{width:29px;height:29px;display:grid;place-items:center;border-radius:var(--r-s);color:var(--muted)}
@@ -295,7 +295,7 @@ svg{display:block}
       <button>File</button><button>Edit</button><button>View</button><button>Help</button>
     </nav>
     <div class="top-center">
-      <b id="proj-name">snow-montage</b><span class="savedot" aria-hidden="true"></span><small>已保存</small>
+      <b id="proj-name">snow-montage</b><small style="display:flex;align-items:center;gap:5px"><span class="savedot" aria-hidden="true"></span>已保存</small>
     </div>
     <div class="top-actions">
       <button class="icon-btn" data-tip="撤销" aria-label="撤销"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7v6h6M3 13a9 9 0 1 0 3-7.7"/></svg></button>
