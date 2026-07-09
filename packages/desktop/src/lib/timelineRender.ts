@@ -38,7 +38,7 @@ import {
 const VIDEO_TRACK_INDICES = new Set([0, 1]);
 
 function isVideoClip(clip: TimelineClip): boolean {
-	return VIDEO_TRACK_INDICES.has(clip.trackIndex);
+	return clip.kind !== "text" && VIDEO_TRACK_INDICES.has(clip.trackIndex);
 }
 
 /** One contiguous span of the flattened output timeline. */

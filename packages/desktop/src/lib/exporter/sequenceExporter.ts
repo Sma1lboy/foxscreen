@@ -23,6 +23,13 @@
  * outright, no V2-over-V1) and no per-clip openscreen effects
  * (zoom/padding/wallpaper/cursor) — those remain on the legacy single-source path.
  */
+
+import {
+	activeTextClips,
+	isTextClip,
+	TEXT_REFERENCE_HEIGHT,
+	textStyleOf,
+} from "@foxscreen/cutti-core/timeline";
 import {
 	buildClipCanvasFilter,
 	clipColor,
@@ -183,6 +190,60 @@ function drawContainBitmap(
 	ctx.globalAlpha = prevAlpha;
 }
 
+/**
+ * Draw every text clip active at `timelineSec` ON TOP of whatever is on the
+ * canvas (text needs no cross-track video compositing — it's painted per
+ * frame). Font size is expressed against a 1080p-high canvas and scales with
+ * the real output; posX/posY are output-pixel offsets from the anchor band
+ * (textStyle.anchorV: top 14% / center 50% / bottom 86% of the height).
+ */
+function drawTextOverlays(
+	ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
+	clips: TimelineClip[],
+	timelineSec: number,
+	outWidth: number,
+	outHeight: number,
+) {
+	const active = activeTextClips(clips, timelineSec);
+	if (active.length === 0) return;
+	const k = outHeight / TEXT_REFERENCE_HEIGHT;
+	for (const clip of active) {
+		const style = textStyleOf(clip);
+		const fontSize = style.fontSize * k;
+		const lineHeight = fontSize * 1.3;
+		const lines = (clip.text ?? "").split("\n");
+		const bandY = style.anchorV === "top" ? 0.14 : style.anchorV === "center" ? 0.5 : 0.86;
+		const cx = outWidth / 2 + (clip.posX ?? 0);
+		const blockCenterY = outHeight * bandY + (clip.posY ?? 0);
+		const firstLineY = blockCenterY - ((lines.length - 1) * lineHeight) / 2;
+		ctx.save();
+		ctx.globalAlpha = clipOpacity(clip);
+		ctx.globalCompositeOperation = "source-over";
+		ctx.filter = "none";
+		ctx.font = `${style.italic ? "italic " : ""}${style.bold ? "bold " : ""}${fontSize}px ${style.fontFamily}`;
+		ctx.textAlign = "center";
+		ctx.textBaseline = "middle";
+		lines.forEach((line, idx) => {
+			const y = firstLineY + idx * lineHeight;
+			if (style.backgroundColor) {
+				const w = ctx.measureText(line).width;
+				const padX = fontSize * 0.4;
+				const padY = fontSize * 0.1;
+				ctx.fillStyle = style.backgroundColor;
+				ctx.fillRect(
+					cx - w / 2 - padX,
+					y - lineHeight / 2 - padY,
+					w + padX * 2,
+					lineHeight + padY * 2,
+				);
+			}
+			ctx.fillStyle = style.color;
+			ctx.fillText(line, cx, y);
+		});
+		ctx.restore();
+	}
+}
+
 export class SequenceVideoExporter {
 	private config: SequenceVideoExporterConfig;
 	private plan: TimelineRenderPlan;
@@ -336,6 +397,13 @@ export class SequenceVideoExporter {
 									// Apply the clip's v2 transform/composite/colour (no-op at defaults).
 									// Crossfade segments keep their own dual-clip alpha blend above.
 									drawClipFrame(ctx, frame, this.config.width, this.config.height, segmentClip);
+									drawTextOverlays(
+										ctx,
+										this.config.clips,
+										(segment.startFrame + emitted) / this.config.frameRate,
+										this.config.width,
+										this.config.height,
+									);
 									await encodeCanvasFrame();
 									emitted++;
 								}
@@ -349,9 +417,22 @@ export class SequenceVideoExporter {
 				}
 
 				// Pad (or fully fill a gap) with the last drawn content / black so the
-				// segment contributes exactly its planned frame count.
+				// segment contributes exactly its planned frame count. Gap frames redraw
+				// text overlays per frame (their windows can start/end mid-gap); padding
+				// a short decode keeps the last frame's baked overlay (sub-second case).
+				const overlayGap = segment.clip === null && this.config.clips.some(isTextClip);
 				if (emitted === 0) clearToBlack(ctx);
 				while (emitted < expected && !this.cancelled) {
+					if (overlayGap) {
+						clearToBlack(ctx);
+						drawTextOverlays(
+							ctx,
+							this.config.clips,
+							(segment.startFrame + emitted) / this.config.frameRate,
+							this.config.width,
+							this.config.height,
+						);
+					}
 					await encodeCanvasFrame();
 					emitted++;
 				}
@@ -485,6 +566,13 @@ export class SequenceVideoExporter {
 				if (ib && incoming > 0) {
 					drawContainBitmap(ctx, ib, this.config.width, this.config.height, incoming);
 				}
+				drawTextOverlays(
+					ctx,
+					this.config.clips,
+					timelineSec,
+					this.config.width,
+					this.config.height,
+				);
 				await encodeCanvasFrame();
 				emitted++;
 			}

@@ -76,6 +76,14 @@ export interface TimelineClip {
 	flipH?: boolean;
 	/** Mirror the picture vertically (default false). */
 	flipV?: boolean;
+
+	// --- text clips (kind "text") — overlays drawn on top of the picture ---
+	/** Clip kind (default "video"). Text clips are excluded from video sequencing/audio. */
+	kind?: "video" | "text";
+	/** Text content for kind "text" (`\n` allowed). */
+	text?: string;
+	/** Styling for kind "text" (see timeline/textModel.ts for defaults). */
+	textStyle?: import("./textModel").TextStyle;
 }
 
 export type TrackKind = "video" | "audio";
@@ -503,7 +511,7 @@ export function clipsTotalDuration(clips: TimelineClip[]): number {
 const VIDEO_TRACK_INDICES = new Set([0, 1]);
 
 function isVideoClip(clip: TimelineClip): boolean {
-	return VIDEO_TRACK_INDICES.has(clip.trackIndex);
+	return clip.kind !== "text" && VIDEO_TRACK_INDICES.has(clip.trackIndex);
 }
 
 /**
@@ -519,6 +527,7 @@ export function clipAtTime(clips: TimelineClip[], timelineSec: number): Timeline
 	let best: TimelineClip | null = null;
 	for (const clip of clips) {
 		if (!isVideoClip(clip)) continue;
+		if (clip.kind === "text") continue; // overlays, not the picture
 		if (timelineSec < clip.startSec || timelineSec >= clipEndSec(clip)) continue;
 		if (best === null || clip.trackIndex < best.trackIndex) best = clip;
 	}

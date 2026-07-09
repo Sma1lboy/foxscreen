@@ -10,5 +10,6 @@ export * from "./clipModel";
 export * from "./fromFlat";
 export * from "./ops";
 export * from "./sourceMap";
+export * from "./textModel";
 export * from "./trackModel";
 export * from "./transitionModel";

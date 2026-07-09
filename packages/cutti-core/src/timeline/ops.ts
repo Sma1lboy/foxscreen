@@ -34,6 +34,7 @@ import {
 	type TimelineClip,
 	trackEndSec,
 } from "./clipModel";
+import type { TextStyle } from "./textModel";
 import {
 	addTrack,
 	defaultTracksForClips,
@@ -79,6 +80,10 @@ export interface ClipPatch {
 	/** Mirror horizontally / vertically (default false). */
 	flipH?: boolean;
 	flipV?: boolean;
+	/** New content for a text clip (rejected on video clips). */
+	text?: string;
+	/** Style patch for a text clip; `null` clears back to defaults. */
+	textStyle?: TextStyle | null;
 }
 
 const CLIP_PATCH_NUMERIC_KEYS = [
@@ -126,6 +131,22 @@ export type TimelineOp =
 			atSec: number;
 			clip: NewClipSpec;
 			allTracks?: boolean;
+	  }
+	| {
+			/**
+			 * Place a text/caption overlay spanning `[startSec, endSec)` TIMELINE
+			 * seconds. Text clips draw ON TOP of the picture (no video compositing
+			 * needed) and are excluded from video sequencing/audio. Position with
+			 * setClip posX/posY (+ textStyle.anchorV band); style via textStyle.
+			 */
+			op: "addText";
+			text: string;
+			startSec: number;
+			endSec: number;
+			/** Lane for the overlay (default 1). */
+			trackIndex?: number;
+			textStyle?: TextStyle;
+			id?: string;
 	  }
 	| { op: "splitClip"; clipId: string; atSec: number }
 	| { op: "trimClip"; clipId: string; edge: "start" | "end"; toSec: number }
@@ -296,6 +317,47 @@ function applyOne(
 					`insertClip ${clip.id} (${clip.name}) at ${op.atSec}s on track ${clip.trackIndex}, ` +
 					`later material shifted +${clipDuration(clip).toFixed(3)}s` +
 					`${op.allTracks ? " (all tracks)" : ""}`,
+			};
+		}
+		case "addText": {
+			if (typeof op.text !== "string" || op.text.length === 0) {
+				throw new TimelineOpError(i, "addText requires non-empty text");
+			}
+			assertFinite(i, "startSec", op.startSec);
+			assertFinite(i, "endSec", op.endSec);
+			if (op.startSec < 0)
+				throw new TimelineOpError(i, `startSec must be >= 0, got ${op.startSec}`);
+			if (op.endSec - op.startSec < MIN_CLIP_LENGTH) {
+				throw new TimelineOpError(
+					i,
+					`text span [${op.startSec}, ${op.endSec}) is shorter than MIN_CLIP_LENGTH (${MIN_CLIP_LENGTH}s)`,
+				);
+			}
+			const trackIndex = op.trackIndex ?? 1;
+			if (!trackAtIndex(state.tracks, trackIndex)) {
+				throw new TimelineOpError(i, `no track ${trackIndex} (use addTrack first)`);
+			}
+			if (isTrackLocked(state.tracks, trackIndex)) {
+				throw new TimelineOpError(i, `track ${trackIndex} is locked`);
+			}
+			const duration = op.endSec - op.startSec;
+			const preview = op.text.length > 24 ? `${op.text.slice(0, 24)}…` : op.text;
+			const clip: TimelineClip = {
+				id: op.id ?? makeId(),
+				kind: "text",
+				assetId: "",
+				name: `T: ${preview}`,
+				sourcePath: "",
+				trackIndex,
+				startSec: op.startSec,
+				inSec: 0,
+				outSec: duration,
+				text: op.text,
+				...(op.textStyle ? { textStyle: op.textStyle } : {}),
+			};
+			return {
+				state: { ...state, clips: [...state.clips, clip] },
+				note: `addText ${clip.id} [${op.startSec}s→${op.endSec}s) ${JSON.stringify(preview)} on track ${trackIndex}`,
 			};
 		}
 		case "splitClip": {
@@ -473,6 +535,8 @@ function applyOne(
 					key === "crop" ||
 					key === "flipH" ||
 					key === "flipV" ||
+					key === "text" ||
+					key === "textStyle" ||
 					(CLIP_PATCH_NUMERIC_KEYS as readonly string[]).includes(key);
 				if (!isKnown) {
 					throw new TimelineOpError(
@@ -514,8 +578,23 @@ function applyOne(
 					}
 				}
 			}
-			const next: TimelineClip = { ...clip, ...patch, crop: patch.crop ?? clip.crop };
+			if ((patch.text !== undefined || patch.textStyle !== undefined) && clip.kind !== "text") {
+				throw new TimelineOpError(
+					i,
+					`clip "${clip.id}" is not a text clip — text/textStyle only apply to kind "text" (addText)`,
+				);
+			}
+			if (patch.text !== undefined && (typeof patch.text !== "string" || patch.text.length === 0)) {
+				throw new TimelineOpError(i, "text must be a non-empty string");
+			}
+			const next: TimelineClip = {
+				...clip,
+				...patch,
+				crop: patch.crop ?? clip.crop,
+				textStyle: patch.textStyle ?? clip.textStyle,
+			};
 			if (patch.crop === null) delete next.crop;
+			if (patch.textStyle === null) delete next.textStyle;
 			return {
 				state: { ...state, clips: replaceClip(state.clips, next) },
 				note: `setClip ${clip.id} { ${Object.keys(patch).join(", ")} }`,

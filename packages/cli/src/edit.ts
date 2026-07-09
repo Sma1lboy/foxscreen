@@ -144,6 +144,9 @@ function slimClip(c: TimelineClip): Record<string, unknown> {
 		sourcePath: c.sourcePath,
 		name: c.name,
 	};
+	if (c.kind && c.kind !== "video") out.kind = c.kind;
+	if (c.text !== undefined) out.text = c.text;
+	if (c.textStyle !== undefined) out.textStyle = c.textStyle;
 	if (c.speed !== undefined && c.speed !== 1) out.speed = c.speed;
 	if (c.volume !== undefined && c.volume !== 1) out.volume = c.volume;
 	if (c.muted) out.muted = true;
@@ -215,6 +218,7 @@ export async function cmdEditInspect(path: string, asJson: boolean): Promise<voi
 	console.log(`clips: ${state.clips.length}`);
 	for (const c of state.clips) {
 		const extras: string[] = [];
+		if (c.kind === "text") extras.push("text");
 		if (c.speed !== undefined && c.speed !== 1) extras.push(`${c.speed}x`);
 		if (c.volume !== undefined && c.volume !== 1) extras.push(`vol=${c.volume}`);
 		if (c.muted) extras.push("muted");
@@ -411,6 +415,100 @@ export async function cmdEditRemoveWords(
 		return;
 	}
 	await applyOpsAndSave(data, [{ op: "rippleDeleteRanges", ranges: timelineRanges }], opts.outPath);
+}
+
+/** Break between caption groups when the source gap between segments exceeds this. */
+const CAPTION_GAP_BREAK_SEC = 1.0;
+
+/**
+ * `edit add-captions` — bake the transcript into text-clip captions that
+ * follow the EDITED timeline.
+ *
+ * Consecutive transcript segments group up to `--max-words` words (breaking
+ * early at silence gaps > 1s in source time); each group's source span is
+ * mapped onto the timeline (speed/trim-aware — words that were cut away
+ * simply produce no caption, and a group split by an edit yields one caption
+ * clip per surviving span). Captions land as `kind:"text"` clips on
+ * `--track` (default 1), styled lower-third with a translucent pill.
+ */
+export async function cmdEditAddCaptions(
+	projectPath: string,
+	transcriptPath: string,
+	opts: {
+		maxWords: number;
+		trackIndex: number;
+		fontSize?: number;
+		color?: string;
+		source?: string;
+		outPath: string;
+	},
+): Promise<void> {
+	const data = await loadEditorProject(projectPath);
+	const state = timelineStateOf(data);
+	const sourcePath = resolveSourcePath(state.clips, opts.source);
+	const segments = parseCaptions(await readFile(transcriptPath, "utf8"), transcriptPath);
+	if (segments.length === 0) throw new Error(`${transcriptPath}: transcript has no segments`);
+
+	// Group source segments into caption lines.
+	interface Group {
+		text: string[];
+		startSec: number;
+		endSec: number;
+	}
+	const groups: Group[] = [];
+	for (const seg of segments) {
+		const word = seg.text.trim();
+		if (!word) continue;
+		const prev = groups[groups.length - 1];
+		const wordsIn = word.split(/\s+/).length;
+		if (
+			prev &&
+			prev.text.reduce((n, w) => n + w.split(/\s+/).length, 0) + wordsIn <= opts.maxWords &&
+			seg.startSec - prev.endSec < CAPTION_GAP_BREAK_SEC
+		) {
+			prev.text.push(word);
+			prev.endSec = Math.max(prev.endSec, seg.endSec);
+		} else {
+			groups.push({ text: [word], startSec: seg.startSec, endSec: seg.endSec });
+		}
+	}
+
+	const textStyle = {
+		...(opts.fontSize !== undefined ? { fontSize: opts.fontSize } : {}),
+		...(opts.color !== undefined ? { color: opts.color } : {}),
+		backgroundColor: "rgba(0,0,0,0.55)",
+		anchorV: "bottom" as const,
+	};
+
+	const ops: TimelineOp[] = [];
+	// Auto-create lanes up to the caption track (a firstcut --timeline project has one lane).
+	for (let lane = state.tracks.length; lane <= opts.trackIndex; lane++) {
+		ops.push({ op: "addTrack" });
+	}
+	for (const g of groups) {
+		const spans = sourceRangesToTimeline(state.clips, [[g.startSec, g.endSec]], sourcePath);
+		for (const [a, b] of spans) {
+			if (b - a < 0.1) continue; // sub-MIN caption flash, skip
+			ops.push({
+				op: "addText",
+				text: g.text.join(" "),
+				startSec: a,
+				endSec: b,
+				trackIndex: opts.trackIndex,
+				textStyle,
+			});
+		}
+	}
+	if (ops.length === 0) {
+		console.log("no caption survives on the timeline — nothing added");
+		await writeFile(opts.outPath, JSON.stringify(data, null, 2), "utf8");
+		console.log(`saved: ${opts.outPath} (unchanged copy)`);
+		return;
+	}
+	console.log(
+		`captions: ${groups.length} group(s) → ${ops.length} text clip(s) on track ${opts.trackIndex}`,
+	);
+	await applyOpsAndSave(data, ops, opts.outPath);
 }
 
 /** One `[start, end)` silence window in SOURCE seconds, from ffmpeg silencedetect. */
@@ -616,6 +714,13 @@ Coordinate systems — the one thing to get right:
                               "allTracks"?: false }
       // splice: material on the rippled lane(s) at/after atSec shifts right by the clip's
       // timeline duration; a straddling clip is split there. allTracks keeps lanes in sync.
+  { "op": "addText",          "text": "Hello\\nworld", "startSec": 3, "endSec": 5.5,
+                              "trackIndex"?: 1, "textStyle"?: { fontSize?: 48, color?: "#FFF",
+                              backgroundColor?: "rgba(0,0,0,.55)", anchorV?: "top"|"center"|"bottom",
+                              bold?, italic?, fontFamily? } }
+      // text clips draw ON TOP of the picture (excluded from video sequencing/audio);
+      // position with setClip posX/posY relative to the anchorV band. fontSize is px at
+      // 1080p height and scales with the export canvas.
   { "op": "splitClip",        "clipId": "…", "atSec": 12.5 }
   { "op": "trimClip",         "clipId": "…", "edge": "start"|"end", "toSec": 3.0 }   // timeline seconds
   { "op": "moveClip",         "clipId": "…", "startSec"?: 8, "trackIndex"?: 1 }
@@ -628,7 +733,8 @@ Coordinate systems — the one thing to get right:
   { "op": "setClip",          "clipId": "…", "patch": { name?, volume?, muted?, fadeInSec?, fadeOutSec?,
                                speed?, posX?, posY?, scale?, rotationDeg?, opacity?, blendMode?,
                                exposure?, contrast?, saturation?, temperature?,
-                               crop?: {top?,right?,bottom?,left?} | null, flipH?, flipV? } }
+                               crop?: {top?,right?,bottom?,left?} | null, flipH?, flipV?,
+                               text? (text clips only), textStyle? | null } }
       // speed keeps the source window and rescales the clip's timeline length (right edge moves)
       // crop insets are 0–1 fractions of each SOURCE edge (crop trims in place, no re-fit);
       // crop: null clears. flipH/flipV mirror the picture. Preview renders flips; crop is
@@ -648,6 +754,7 @@ Semantic commands built on these ops (prefer them over hand-computing ranges):
   foxscreen edit remove-words   <project> <transcript.json> --match "um,uh" | --indices "3,7,12-18"
       [--pad tight|balanced|loose]        # transcript is SOURCE-time; mapping to timeline is automatic
   foxscreen edit remove-silence <project> [--noise -30] [--min-dur 0.35] [--keep 0.08]
+  foxscreen edit add-captions   <project> <transcript.json> [--max-words 5] [--track 1]
 
 Media bin (separate from the ops batch — these are their own subcommands, not TimelineOps):
   foxscreen edit add-media <project.foxscreen> <sourcePath> [--name X] [--duration secs] [--out p]

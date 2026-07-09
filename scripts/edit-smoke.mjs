@@ -160,6 +160,24 @@ assert(
 );
 assert(afterWords.editor, "remove-words must round-trip the editor state");
 
+// add-captions: transcript groups must land as text clips following the timeline
+// (kind "text", auto-created lane, spans mapped through the clip windows).
+const capProject = join(dir, "captions.foxscreen");
+run("edit", "add-captions", project, transcript, "--max-words", "3", "--out", capProject);
+const afterCaps = JSON.parse(readFileSync(capProject, "utf8"));
+const textClips = afterCaps.timelineClips.filter((c) => c.kind === "text");
+assert(textClips.length > 0, "add-captions must create text clips");
+assert(
+	textClips.every((c) => c.trackIndex === 1 && typeof c.text === "string" && c.text.length > 0),
+	"caption clips must be kind text on track 1 with content",
+);
+// fixture clip covers source [0,10) → the "hello Um, world" transcript (0.5–2.5s)
+// must appear within that window on the timeline.
+assert(
+	textClips.every((c) => c.startSec >= 0 && c.startSec < 10),
+	"caption spans must fall inside the timeline",
+);
+
 // remove-silence needs ffmpeg + real audio; run it only when ffmpeg is present
 // (generated tone with a silent middle) so the gate stays green without it.
 let hasFfmpeg = true;

@@ -51,6 +51,7 @@ import {
 } from "@foxscreen/cutti-core";
 import { clipsTotalDuration, timelineFromFlat } from "@foxscreen/cutti-core/timeline";
 import {
+	cmdEditAddCaptions,
 	cmdEditAddMedia,
 	cmdEditApply,
 	cmdEditInspect,
@@ -230,6 +231,8 @@ Usage:
       [--source <path>] [--out p]      # transcript is SOURCE-time (from \`transcribe\`)
   foxscreen edit remove-silence <project.foxscreen>
       [--noise -30] [--min-dur 0.35] [--keep 0.08] [--source <path>] [--out p]
+  foxscreen edit add-captions   <project.foxscreen> <transcript.json>
+      [--max-words 5] [--track 1] [--font-size 48] [--color "#FFF"] [--source <path>] [--out p]
 
 transcript.json: CaptionSegment[] or { segments: [...] }, each { startSec, endSec, text }.
 \`transcribe\` needs ffmpeg on PATH; first run downloads Whisper weights, then offline.
@@ -321,6 +324,25 @@ async function main(): Promise<void> {
 					indices: flagOpt(args, "--indices"),
 					source: flagOpt(args, "--source"),
 					pad: flag(args, "--pad", "balanced"),
+					outPath: flag(args, "--out", args[0]),
+				});
+			}
+			if (sub === "add-captions" && args[0] && args[1]) {
+				const maxWords = Number(flag(args, "--max-words", "5"));
+				const track = Number(flag(args, "--track", "1"));
+				const fontSizeStr = flagOpt(args, "--font-size");
+				if (!Number.isFinite(maxWords) || maxWords < 1) {
+					throw new Error("--max-words must be a positive number");
+				}
+				if (!Number.isInteger(track) || track < 0) {
+					throw new Error("--track must be a non-negative integer");
+				}
+				return cmdEditAddCaptions(args[0], args[1], {
+					maxWords,
+					trackIndex: track,
+					fontSize: fontSizeStr !== undefined ? Number(fontSizeStr) : undefined,
+					color: flagOpt(args, "--color"),
+					source: flagOpt(args, "--source"),
 					outPath: flag(args, "--out", args[0]),
 				});
 			}
