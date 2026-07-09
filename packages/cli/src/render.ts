@@ -202,3 +202,81 @@ export async function renderProxy(clips: TimelineClip[], opts: RenderOptions): P
 	await runFfmpeg(args);
 	return warnings;
 }
+
+/**
+ * `edit inspect-color` backend — quantitative colour readout of one rendered
+ * moment, so an agent can judge exposure/balance/saturation WITHOUT eyes:
+ * ffmpeg signalstats (per-channel min/avg/max, luma) over a single frame at
+ * the given SOURCE time of a media file.
+ */
+export interface ColorStats {
+	/** 0–255 luma statistics. */
+	luma: { min: number; avg: number; max: number };
+	/** 0–255 per-channel averages. */
+	rgb: { r: number; g: number; b: number };
+	/** Average saturation 0–1 (HSV, sampled). */
+	saturation: number;
+	/** Warm/cool bias: (R−B)/255, −1…1. */
+	warmCool: number;
+}
+
+export async function probeColorStats(sourcePath: string, atSec: number): Promise<ColorStats> {
+	const args = [
+		"-ss",
+		atSec.toFixed(3),
+		"-i",
+		sourcePath,
+		"-frames:v",
+		"1",
+		"-vf",
+		"signalstats,metadata=print:file=-",
+		"-f",
+		"null",
+		"-",
+	];
+	const out = await new Promise<string>((resolve, reject) => {
+		const proc = spawn("ffmpeg", ["-v", "error", ...args], {
+			stdio: ["ignore", "pipe", "pipe"],
+		});
+		let stdout = "";
+		let stderr = "";
+		proc.on("error", (e: NodeJS.ErrnoException) => {
+			reject(
+				e.code === "ENOENT"
+					? new Error("ffmpeg not found on PATH — install it (e.g. `brew install ffmpeg`)")
+					: e,
+			);
+		});
+		proc.stdout.on("data", (c: Buffer) => {
+			stdout += c.toString();
+		});
+		proc.stderr.on("data", (c: Buffer) => {
+			stderr += c.toString();
+		});
+		proc.on("close", (code) => {
+			if (code === 0) resolve(stdout);
+			else reject(new Error(`ffmpeg signalstats failed (exit ${code}):\n${stderr.slice(-400)}`));
+		});
+	});
+	const grab = (key: string): number => {
+		const m = out.match(new RegExp(`signalstats\\.${key}=(-?[\\d.]+)`));
+		if (!m?.[1])
+			throw new Error(`${sourcePath}: no video frame at ${atSec}s (or signalstats missing ${key})`);
+		return Number(m[1]);
+	};
+	// signalstats works in YUV; approximate RGB averages from Y/U/V means.
+	const y = grab("YAVG");
+	const u = grab("UAVG") - 128;
+	const v = grab("VAVG") - 128;
+	const r = Math.max(0, Math.min(255, y + 1.402 * v));
+	const g = Math.max(0, Math.min(255, y - 0.344 * u - 0.714 * v));
+	const b = Math.max(0, Math.min(255, y + 1.772 * u));
+	const maxc = Math.max(r, g, b);
+	const minc = Math.min(r, g, b);
+	return {
+		luma: { min: grab("YMIN"), avg: y, max: grab("YMAX") },
+		rgb: { r: Math.round(r), g: Math.round(g), b: Math.round(b) },
+		saturation: maxc > 0 ? (maxc - minc) / maxc : 0,
+		warmCool: (r - b) / 255,
+	};
+}

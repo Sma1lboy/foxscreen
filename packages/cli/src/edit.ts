@@ -17,7 +17,9 @@ import { readFile, stat, writeFile } from "node:fs/promises";
 import {
 	activeTransitions,
 	applyTimelineOps,
+	clipAtTime,
 	clipEndSec,
+	clipSourceTimeAt,
 	clipsTotalDuration,
 	defaultTracksForClips,
 	padRanges,
@@ -30,7 +32,7 @@ import {
 	timelineToFcpxml,
 	trackGaps,
 } from "@foxscreen/cutti-core/timeline";
-import { renderProxy } from "./render";
+import { probeColorStats, renderProxy } from "./render";
 import { parseCaptions } from "./transcribe";
 
 const fmt = (n: number): string => n.toFixed(3);
@@ -462,6 +464,46 @@ export async function cmdEditRender(
 	const warnings = await renderProxy(state.clips, opts);
 	for (const w of warnings) console.log(`  ⚠ ${w}`);
 	console.log(`saved: ${opts.outPath}`);
+}
+
+/**
+ * `edit inspect-color` — quantitative colour readout at a TIMELINE moment:
+ * resolves the top clip under the playhead, converts to its SOURCE time
+ * (speed/trim-aware) and runs ffmpeg signalstats on that frame. Gives the
+ * agent numbers (luma/RGB/saturation/warm-cool) instead of eyes, plus the
+ * clip's current grade so it can decide setClip adjustments.
+ */
+export async function cmdEditInspectColor(projectPath: string, atSec: number): Promise<void> {
+	const data = await loadEditorProject(projectPath);
+	const state = timelineStateOf(data);
+	const clip = clipAtTime(state.clips, atSec);
+	if (!clip) {
+		throw new Error(
+			`no video clip at ${fmt(atSec)}s — timeline is [0, ${fmt(clipsTotalDuration(state.clips))})`,
+		);
+	}
+	const sourceSec = clipSourceTimeAt(clip, atSec);
+	const stats = await probeColorStats(clip.sourcePath, sourceSec);
+	console.log(
+		JSON.stringify(
+			{
+				timelineSec: atSec,
+				clipId: clip.id,
+				sourceSec,
+				stats,
+				currentGrade: {
+					exposure: clip.exposure ?? 0,
+					contrast: clip.contrast ?? 0,
+					saturation: clip.saturation ?? 0,
+					temperature: clip.temperature ?? 0,
+				},
+				hints:
+					"luma.avg < 90 → raise exposure; > 170 → lower. warmCool > 0.1 → cool with temperature < 0; < -0.1 → warm it. saturation < 0.15 → raise saturation.",
+			},
+			null,
+			2,
+		),
+	);
 }
 
 /** Break between caption groups when the source gap between segments exceeds this. */

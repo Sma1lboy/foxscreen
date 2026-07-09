@@ -96,6 +96,9 @@ $CLI edit apply <project.foxscreen> <ops.json> [--out <edited.foxscreen>]
   of the picture, no compositing needed); `$CLI edit add-captions <project>
   <transcript.json> [--max-words 5]` bakes the whole transcript into captions
   that follow the edited timeline. Style via `setClip { textStyle }`.
+- Colour by numbers: `$CLI edit inspect-color <project> --at <sec>` returns
+  luma/RGB/saturation/warm-cool stats + the clip's current grade + hints —
+  judge and fix exposure/balance with setClip without needing to see frames.
 - Keyframes: `setKeyframes` animates volume/opacity/scale/rotationDeg/posX/
   posY (clip-relative seconds, linear|hold|smooth). Export applies them per
   frame; setClip on a property clears its animation.
