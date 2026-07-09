@@ -42,7 +42,6 @@
 		"step1Title": "1. Adicionar Recorte",
 		"step1DescriptionBefore": "Pressione ",
 		"step1DescriptionAfter": " ou clique no ícone da tesoura para marcar uma seção para remoção.",
-
 		"step2Title": "2. Ajustar",
 		"step2Description": "Arraste as bordas da região vermelha para cobrir exatamente o que você deseja cortar."
 	},
@@ -67,5 +66,16 @@
 		"videoFiles": "Arquivos de Vídeo",
 		"openscreenProject": "Projeto foxscreen",
 		"allFiles": "Todos os Arquivos"
+	},
+	"permissions": {
+		"title": "Permissões e acesso",
+		"description": "O foxscreen depende dos acessos abaixo. Uma permissão negada degrada o recurso correspondente.",
+		"workspace": "Acesso a arquivos do espaço de projetos",
+		"screen": "Gravação de tela",
+		"camera": "Câmera",
+		"granted": "Concedida",
+		"denied": "Negada",
+		"unavailable": "Ainda não disponível",
+		"recheck": "Verificar novamente"
 	}
 }

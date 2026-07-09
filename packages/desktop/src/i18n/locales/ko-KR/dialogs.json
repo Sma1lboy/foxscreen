@@ -72,5 +72,16 @@
 		"videoFiles": "비디오 파일",
 		"openscreenProject": "foxscreen 프로젝트",
 		"allFiles": "모든 파일"
+	},
+	"permissions": {
+		"title": "권한 및 접근",
+		"description": "foxscreen은 아래 시스템 접근에 의존합니다. 거부된 권한은 해당 기능을 제한합니다.",
+		"workspace": "프로젝트 공간 파일 접근",
+		"screen": "화면 녹화",
+		"camera": "카메라",
+		"granted": "허용됨",
+		"denied": "거부됨",
+		"unavailable": "아직 미지원",
+		"recheck": "다시 확인"
 	}
 }

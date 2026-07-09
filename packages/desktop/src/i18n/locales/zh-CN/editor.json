@@ -191,7 +191,8 @@
 		"untitledProject": "未命名项目",
 		"autosaved": "已自动保存",
 		"unsaved": "未保存",
-		"exportButton": "导出"
+		"exportButton": "导出",
+		"permissions": "权限与访问…"
 	},
 	"statusBar": {
 		"ready": "就绪",

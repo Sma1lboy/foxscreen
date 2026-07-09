@@ -66,5 +66,16 @@
 		"videoFiles": "File video",
 		"openscreenProject": "Progetto foxscreen",
 		"allFiles": "Tutti i file"
+	},
+	"permissions": {
+		"title": "Permessi e accesso",
+		"description": "foxscreen dipende dagli accessi seguenti. Un permesso negato degrada la funzione corrispondente.",
+		"workspace": "Accesso ai file dello spazio progetti",
+		"screen": "Registrazione schermo",
+		"camera": "Fotocamera",
+		"granted": "Concesso",
+		"denied": "Negato",
+		"unavailable": "Non ancora attivo",
+		"recheck": "Ricontrolla"
 	}
 }

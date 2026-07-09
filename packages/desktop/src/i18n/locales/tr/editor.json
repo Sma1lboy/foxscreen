@@ -191,7 +191,8 @@
 		"untitledProject": "Adsız Proje",
 		"autosaved": "Otomatik kaydedildi",
 		"unsaved": "Kaydedilmedi",
-		"exportButton": "Dışa Aktar"
+		"exportButton": "Dışa Aktar",
+		"permissions": "İzinler…"
 	},
 	"statusBar": {
 		"ready": "Hazır",

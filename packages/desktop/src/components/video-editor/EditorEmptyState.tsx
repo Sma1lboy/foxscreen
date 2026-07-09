@@ -31,10 +31,13 @@ export function EditorEmptyState({
 		nativeBridgeClient.project
 			.listWorkspaceProjects()
 			.then((res) => {
-				if (alive && res.success) setWorkspaceProjects(res.projects);
+				if (!alive) return;
+				if (res.success) setWorkspaceProjects(res.projects);
+				else console.warn("[launcher] listWorkspaceProjects unsuccessful:", res);
 			})
-			.catch(() => {
-				/* launcher degrades to the plain empty state */
+			.catch((e) => {
+				// Launcher degrades to the plain empty state — but never silently.
+				console.warn("[launcher] listWorkspaceProjects failed:", e);
 			});
 		return () => {
 			alive = false;
@@ -202,13 +205,18 @@ export function EditorEmptyState({
 			</Dialog>
 
 			<div className="relative flex flex-col items-center gap-8 px-6 text-center">
-				{/* Logo */}
-				<img
-					src="./foxscreen-logo.png"
-					alt=""
-					aria-hidden="true"
-					className="h-16 w-16 rounded-2xl opacity-90"
-				/>
+				{/* Brand lockup — the v3 display wordmark (mockup: fox white + screen terracotta) */}
+				<div className="flex items-center gap-4">
+					<img
+						src="./foxscreen-logo.png"
+						alt=""
+						aria-hidden="true"
+						className="h-11 w-11 rounded-xl opacity-90"
+					/>
+					<span className="text-[44px] font-bold leading-none tracking-[-0.045em] text-foreground">
+						fox<span className="text-primary">screen</span>
+					</span>
+				</div>
 
 				<div className="flex flex-col gap-2">
 					<h2 className="text-xl font-semibold text-foreground">{te("emptyState.title")}</h2>

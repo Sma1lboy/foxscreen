@@ -42,7 +42,6 @@
 		"step1Title": "1. 削除範囲を追加",
 		"step1DescriptionBefore": "キーボードの",
 		"step1DescriptionAfter": "、またはハサミのアイコンをクリックして、削除したい範囲を指定します。",
-
 		"step2Title": "2. 範囲を調整",
 		"step2Description": "赤い領域の両端をドラッグして、削除したい範囲を正確に調整します。"
 	},
@@ -73,5 +72,16 @@
 		"videoFiles": "動画ファイル",
 		"openscreenProject": "foxscreen プロジェクト",
 		"allFiles": "すべてのファイル"
+	},
+	"permissions": {
+		"title": "権限とアクセス",
+		"description": "foxscreen は以下のシステムアクセスに依存します。拒否された権限は対応する機能を制限します。",
+		"workspace": "プロジェクトスペースのファイルアクセス",
+		"screen": "画面収録",
+		"camera": "カメラ",
+		"granted": "許可済み",
+		"denied": "拒否",
+		"unavailable": "未対応",
+		"recheck": "再チェック"
 	}
 }

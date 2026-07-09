@@ -72,5 +72,16 @@
 		"videoFiles": "ملفات فيديو",
 		"openscreenProject": "مشروع foxscreen",
 		"allFiles": "جميع الملفات"
+	},
+	"permissions": {
+		"title": "الأذونات والوصول",
+		"description": "يعتمد foxscreen على الوصول التالي. الإذن المرفوض يحدّ من الميزة المقابلة.",
+		"workspace": "الوصول إلى ملفات مساحة المشاريع",
+		"screen": "تسجيل الشاشة",
+		"camera": "الكاميرا",
+		"granted": "ممنوح",
+		"denied": "مرفوض",
+		"unavailable": "غير متاح بعد",
+		"recheck": "إعادة الفحص"
 	}
 }

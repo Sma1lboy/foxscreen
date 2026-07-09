@@ -171,7 +171,8 @@
 		"untitledProject": "Progetto senza titolo",
 		"autosaved": "Salvato automaticamente",
 		"unsaved": "Non salvato",
-		"exportButton": "Esporta"
+		"exportButton": "Esporta",
+		"permissions": "Permessi…"
 	},
 	"statusBar": {
 		"ready": "Pronto",

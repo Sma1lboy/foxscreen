@@ -191,7 +191,8 @@
 		"untitledProject": "Untitled Project",
 		"autosaved": "Autosaved",
 		"unsaved": "Unsaved",
-		"exportButton": "Export"
+		"exportButton": "Export",
+		"permissions": "Permissions…"
 	},
 	"statusBar": {
 		"ready": "Ready",

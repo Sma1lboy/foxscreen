@@ -72,5 +72,16 @@
 		"videoFiles": "影片檔案",
 		"openscreenProject": "foxscreen 專案",
 		"allFiles": "所有檔案"
+	},
+	"permissions": {
+		"title": "權限與存取",
+		"description": "foxscreen 依賴以下系統存取。被拒絕的權限會使對應功能降級(例如啟動頁不顯示專案空間)。",
+		"workspace": "專案空間檔案存取",
+		"screen": "螢幕錄製",
+		"camera": "攝影機",
+		"granted": "已授權",
+		"denied": "被拒絕",
+		"unavailable": "暫未啟用",
+		"recheck": "重新檢測"
 	}
 }

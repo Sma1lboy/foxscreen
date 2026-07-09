@@ -72,5 +72,16 @@
 		"videoFiles": "Fichiers vidéo",
 		"openscreenProject": "Projet foxscreen",
 		"allFiles": "Tous les fichiers"
+	},
+	"permissions": {
+		"title": "Autorisations et accès",
+		"description": "foxscreen dépend des accès ci-dessous. Une autorisation refusée dégrade la fonction correspondante.",
+		"workspace": "Accès aux fichiers de l'espace de projets",
+		"screen": "Enregistrement d'écran",
+		"camera": "Caméra",
+		"granted": "Accordé",
+		"denied": "Refusé",
+		"unavailable": "Pas encore disponible",
+		"recheck": "Revérifier"
 	}
 }

@@ -191,7 +191,8 @@
 		"untitledProject": "제목 없는 프로젝트",
 		"autosaved": "자동 저장됨",
 		"unsaved": "저장 안 됨",
-		"exportButton": "내보내기"
+		"exportButton": "내보내기",
+		"permissions": "권한…"
 	},
 	"statusBar": {
 		"ready": "준비됨",

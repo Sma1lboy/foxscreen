@@ -191,7 +191,8 @@
 		"untitledProject": "無題のプロジェクト",
 		"autosaved": "自動保存済み",
 		"unsaved": "未保存",
-		"exportButton": "書き出し"
+		"exportButton": "書き出し",
+		"permissions": "権限…"
 	},
 	"statusBar": {
 		"ready": "準備完了",

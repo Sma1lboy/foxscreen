@@ -191,7 +191,8 @@
 		"untitledProject": "Безымянный проект",
 		"autosaved": "Автосохранено",
 		"unsaved": "Не сохранено",
-		"exportButton": "Экспорт"
+		"exportButton": "Экспорт",
+		"permissions": "Разрешения…"
 	},
 	"statusBar": {
 		"ready": "Готово",

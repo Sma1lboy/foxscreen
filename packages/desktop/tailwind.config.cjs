@@ -6,6 +6,7 @@ module.exports = {
 		extend: {
 			fontFamily: {
 				sans: [
+					"Space Grotesk",
 					"Plus Jakarta Sans",
 					"system-ui",
 					"-apple-system",

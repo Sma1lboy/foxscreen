@@ -191,7 +191,8 @@
 		"untitledProject": "مشروع بدون عنوان",
 		"autosaved": "تم الحفظ تلقائيًا",
 		"unsaved": "غير محفوظ",
-		"exportButton": "تصدير"
+		"exportButton": "تصدير",
+		"permissions": "الأذونات…"
 	},
 	"statusBar": {
 		"ready": "جاهز",

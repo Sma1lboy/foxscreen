@@ -72,5 +72,16 @@
 		"videoFiles": "Archivos de video",
 		"openscreenProject": "Proyecto foxscreen",
 		"allFiles": "Todos los archivos"
+	},
+	"permissions": {
+		"title": "Permisos y acceso",
+		"description": "foxscreen depende de los accesos siguientes. Un permiso denegado degrada la función correspondiente.",
+		"workspace": "Acceso a archivos del espacio de proyectos",
+		"screen": "Grabación de pantalla",
+		"camera": "Cámara",
+		"granted": "Concedido",
+		"denied": "Denegado",
+		"unavailable": "Aún no disponible",
+		"recheck": "Volver a comprobar"
 	}
 }

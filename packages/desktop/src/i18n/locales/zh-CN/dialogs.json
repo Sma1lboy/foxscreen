@@ -72,5 +72,16 @@
 		"videoFiles": "视频文件",
 		"openscreenProject": "foxscreen 项目",
 		"allFiles": "所有文件"
+	},
+	"permissions": {
+		"title": "权限与访问",
+		"description": "foxscreen 依赖以下系统访问。被拒绝的权限会导致对应功能降级(例如启动页不显示项目空间)。",
+		"workspace": "项目空间文件访问",
+		"screen": "屏幕录制",
+		"camera": "摄像头",
+		"granted": "已授权",
+		"denied": "被拒绝",
+		"unavailable": "暂未启用",
+		"recheck": "重新检测"
 	}
 }

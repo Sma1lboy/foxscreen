@@ -95,6 +95,7 @@ import {
 	DEFAULT_SOURCE_DIMENSIONS,
 } from "./editorDefaults";
 import type { MediaAsset } from "./MediaBin";
+import { PermissionsDialog } from "./PermissionsDialog";
 import PlaybackControls from "./PlaybackControls";
 import {
 	createProjectData,
@@ -575,6 +576,7 @@ export default function VideoEditor() {
 	const [showNewRecordingDialog, setShowNewRecordingDialog] = useState(false);
 	// Help → Tutorial opens the existing <TutorialHelp> dialog (now controllable).
 	const [showTutorial, setShowTutorial] = useState(false);
+	const [showPermissions, setShowPermissions] = useState(false);
 	// Edge/playhead snapping lives here so the View → Toggle Snapping menu item and
 	// the timeline magnet button share one source of truth.
 	const [snapEnabled, setSnapEnabled] = useState(true);
@@ -3555,11 +3557,14 @@ export default function VideoEditor() {
 	const helpMenu: MenuEntry[] = [
 		{ kind: "item", label: tm("keyboardShortcuts"), onSelect: openConfig },
 		{ kind: "item", label: tm("tutorial"), onSelect: () => setShowTutorial(true) },
+		{ kind: "separator" },
+		{ kind: "item", label: tm("permissions"), onSelect: () => setShowPermissions(true) },
 	];
 
 	return (
 		<div className="flex flex-col h-screen bg-card text-foreground overflow-hidden selection:bg-primary/30">
 			<TutorialHelp open={showTutorial} onOpenChange={setShowTutorial} />
+			<PermissionsDialog open={showPermissions} onOpenChange={setShowPermissions} />
 			<Dialog open={showNewRecordingDialog} onOpenChange={setShowNewRecordingDialog}>
 				<DialogContent
 					className="sm:max-w-[425px]"
@@ -3678,9 +3683,9 @@ export default function VideoEditor() {
 					style={{ WebkitAppRegion: "no-drag" } as CSSProperties}
 				>
 					<span
-						className={`font-extrabold text-[13.5px] tracking-tight text-foreground ${isMac ? "ml-16" : "ml-1"}`}
+						className={`text-[15px] font-bold tracking-[-0.03em] text-foreground ${isMac ? "ml-16" : "ml-1"}`}
 					>
-						foxscreen
+						fox<span className="text-primary">screen</span>
 					</span>
 					<span className="h-4 w-px bg-border" />
 					<nav className="flex items-center gap-0.5">

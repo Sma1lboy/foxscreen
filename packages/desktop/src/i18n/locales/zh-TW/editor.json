@@ -191,7 +191,8 @@
 		"untitledProject": "未命名專案",
 		"autosaved": "已自動儲存",
 		"unsaved": "未儲存",
-		"exportButton": "匯出"
+		"exportButton": "匯出",
+		"permissions": "權限與存取…"
 	},
 	"statusBar": {
 		"ready": "就緒",

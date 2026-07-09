@@ -42,7 +42,6 @@
 		"step1Title": "1. Add Trim",
 		"step1DescriptionBefore": "Press ",
 		"step1DescriptionAfter": " or click the scissors icon to mark a section for removal.",
-
 		"step2Title": "2. Adjust",
 		"step2Description": "Drag the edges of the red region to cover exactly what you want to cut out."
 	},
@@ -75,5 +74,16 @@
 		"videoFiles": "Video Files",
 		"openscreenProject": "foxscreen Project",
 		"allFiles": "All Files"
+	},
+	"permissions": {
+		"title": "Permissions & access",
+		"description": "foxscreen relies on the system access below. A denied permission degrades the matching feature (e.g. the launcher hides the project space).",
+		"workspace": "Project space file access",
+		"screen": "Screen recording",
+		"camera": "Camera",
+		"granted": "Granted",
+		"denied": "Denied",
+		"unavailable": "Not enabled yet",
+		"recheck": "Re-check"
 	}
 }

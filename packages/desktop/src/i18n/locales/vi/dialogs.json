@@ -72,5 +72,16 @@
 		"videoFiles": "Tệp Video",
 		"openscreenProject": "Dự án foxscreen",
 		"allFiles": "Tất cả các tệp"
+	},
+	"permissions": {
+		"title": "Quyền và truy cập",
+		"description": "foxscreen phụ thuộc vào các quyền truy cập bên dưới. Quyền bị từ chối sẽ hạn chế tính năng tương ứng.",
+		"workspace": "Truy cập tệp không gian dự án",
+		"screen": "Ghi màn hình",
+		"camera": "Máy ảnh",
+		"granted": "Đã cấp",
+		"denied": "Bị từ chối",
+		"unavailable": "Chưa khả dụng",
+		"recheck": "Kiểm tra lại"
 	}
 }

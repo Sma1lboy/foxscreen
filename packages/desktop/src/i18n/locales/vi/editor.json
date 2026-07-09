@@ -191,7 +191,8 @@
 		"untitledProject": "Dự án chưa đặt tên",
 		"autosaved": "Đã tự động lưu",
 		"unsaved": "Chưa lưu",
-		"exportButton": "Xuất"
+		"exportButton": "Xuất",
+		"permissions": "Quyền…"
 	},
 	"statusBar": {
 		"ready": "Sẵn sàng",

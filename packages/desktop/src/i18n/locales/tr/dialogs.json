@@ -72,5 +72,16 @@
 		"videoFiles": "Video Dosyaları",
 		"openscreenProject": "foxscreen Projesi",
 		"allFiles": "Tüm Dosyalar"
+	},
+	"permissions": {
+		"title": "İzinler ve erişim",
+		"description": "foxscreen aşağıdaki sistem erişimlerine dayanır. Reddedilen izin ilgili özelliği kısıtlar.",
+		"workspace": "Proje alanı dosya erişimi",
+		"screen": "Ekran kaydı",
+		"camera": "Kamera",
+		"granted": "Verildi",
+		"denied": "Reddedildi",
+		"unavailable": "Henüz etkin değil",
+		"recheck": "Yeniden denetle"
 	}
 }
