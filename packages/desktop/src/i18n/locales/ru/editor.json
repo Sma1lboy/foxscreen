@@ -192,7 +192,8 @@
 		"autosaved": "Автосохранено",
 		"unsaved": "Не сохранено",
 		"exportButton": "Экспорт",
-		"permissions": "Разрешения…"
+		"permissions": "Разрешения…",
+		"goHome": "Вернуться на главную"
 	},
 	"statusBar": {
 		"ready": "Готово",

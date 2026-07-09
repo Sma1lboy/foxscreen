@@ -192,7 +192,8 @@
 		"autosaved": "Otomatik kaydedildi",
 		"unsaved": "Kaydedilmedi",
 		"exportButton": "Dışa Aktar",
-		"permissions": "İzinler…"
+		"permissions": "İzinler…",
+		"goHome": "Ana sayfaya dön"
 	},
 	"statusBar": {
 		"ready": "Hazır",

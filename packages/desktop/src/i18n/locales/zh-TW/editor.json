@@ -192,7 +192,8 @@
 		"autosaved": "已自動儲存",
 		"unsaved": "未儲存",
 		"exportButton": "匯出",
-		"permissions": "權限與存取…"
+		"permissions": "權限與存取…",
+		"goHome": "回到主頁"
 	},
 	"statusBar": {
 		"ready": "就緒",

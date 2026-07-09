@@ -192,7 +192,8 @@
 		"autosaved": "تم الحفظ تلقائيًا",
 		"unsaved": "غير محفوظ",
 		"exportButton": "تصدير",
-		"permissions": "الأذونات…"
+		"permissions": "الأذونات…",
+		"goHome": "العودة إلى الرئيسية"
 	},
 	"statusBar": {
 		"ready": "جاهز",

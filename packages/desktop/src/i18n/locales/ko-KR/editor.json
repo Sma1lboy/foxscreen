@@ -192,7 +192,8 @@
 		"autosaved": "자동 저장됨",
 		"unsaved": "저장 안 됨",
 		"exportButton": "내보내기",
-		"permissions": "권한…"
+		"permissions": "권한…",
+		"goHome": "홈으로 돌아가기"
 	},
 	"statusBar": {
 		"ready": "준비됨",

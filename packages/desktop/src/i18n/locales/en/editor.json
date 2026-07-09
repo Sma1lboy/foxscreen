@@ -192,7 +192,8 @@
 		"autosaved": "Autosaved",
 		"unsaved": "Unsaved",
 		"exportButton": "Export",
-		"permissions": "Permissions…"
+		"permissions": "Permissions…",
+		"goHome": "Back to home"
 	},
 	"statusBar": {
 		"ready": "Ready",

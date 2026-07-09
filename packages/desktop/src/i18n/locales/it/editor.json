@@ -172,7 +172,8 @@
 		"autosaved": "Salvato automaticamente",
 		"unsaved": "Non salvato",
 		"exportButton": "Esporta",
-		"permissions": "Permessi…"
+		"permissions": "Permessi…",
+		"goHome": "Torna alla home"
 	},
 	"statusBar": {
 		"ready": "Pronto",

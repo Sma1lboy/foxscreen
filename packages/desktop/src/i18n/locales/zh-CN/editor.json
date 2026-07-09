@@ -192,7 +192,8 @@
 		"autosaved": "已自动保存",
 		"unsaved": "未保存",
 		"exportButton": "导出",
-		"permissions": "权限与访问…"
+		"permissions": "权限与访问…",
+		"goHome": "回到主页"
 	},
 	"statusBar": {
 		"ready": "就绪",

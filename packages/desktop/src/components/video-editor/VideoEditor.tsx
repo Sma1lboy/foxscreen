@@ -3677,16 +3677,20 @@ export default function VideoEditor() {
 				className="h-12 flex-shrink-0 bg-panel border-b border-border flex items-center gap-3 px-3 z-50"
 				style={{ WebkitAppRegion: "drag" } as CSSProperties}
 			>
-				{/* Left cluster: wordmark, menu bar, project name + autosave indicator */}
+				{/* Left cluster: wordmark (→ home), menu bar, project name + autosave indicator */}
 				<div
 					className="flex items-center gap-2 min-w-0"
 					style={{ WebkitAppRegion: "no-drag" } as CSSProperties}
 				>
-					<span
-						className={`text-[15px] font-bold tracking-[-0.03em] text-foreground ${isMac ? "ml-16" : "ml-1"}`}
+					<button
+						type="button"
+						onClick={handleNewProject}
+						title={tm("goHome")}
+						aria-label={tm("goHome")}
+						className={`text-[15px] font-bold tracking-[-0.03em] text-foreground transition-opacity hover:opacity-80 ${isMac ? "ml-16" : "ml-1"}`}
 					>
 						fox<span className="text-primary">screen</span>
-					</span>
+					</button>
 					<span className="h-4 w-px bg-border" />
 					<nav className="flex items-center gap-0.5">
 						<TopMenu label={tm("file")} items={fileMenu} />
@@ -3694,13 +3698,8 @@ export default function VideoEditor() {
 						<TopMenu label={tm("view")} items={viewMenu} />
 						<TopMenu label={tm("help")} items={helpMenu} />
 					</nav>
-				</div>
-
-				{/* Center cluster: project identity + save state (v3: calm 4px dot). */}
-				<div
-					className="flex min-w-0 flex-1 items-center justify-center gap-2"
-					style={{ WebkitAppRegion: "drag" } as CSSProperties}
-				>
+					<span className="h-4 w-px bg-border" />
+					{/* Project identity + save state (v3: calm 4px dot), inline after the menus. */}
 					<span className="truncate max-w-[220px] text-[12.5px] font-semibold text-foreground">
 						{projectName}
 					</span>
@@ -3712,6 +3711,9 @@ export default function VideoEditor() {
 						{hasUnsavedChanges ? tm("unsaved") : tm("autosaved")}
 					</span>
 				</div>
+
+				{/* Drag spacer between the clusters. */}
+				<div className="min-w-0 flex-1" style={{ WebkitAppRegion: "drag" } as CSSProperties} />
 
 				{/* Right cluster: language, theme, undo/redo, recorder, load, save, export */}
 				<div

@@ -192,7 +192,8 @@
 		"autosaved": "自動保存済み",
 		"unsaved": "未保存",
 		"exportButton": "書き出し",
-		"permissions": "権限…"
+		"permissions": "権限…",
+		"goHome": "ホームに戻る"
 	},
 	"statusBar": {
 		"ready": "準備完了",
