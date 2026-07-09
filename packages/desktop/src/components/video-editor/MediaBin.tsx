@@ -34,12 +34,16 @@ export interface MediaAsset {
 	peaks?: number[];
 }
 
+/** Classify a filename/path by extension; defaults to video for unknown types. */
+export function assetKindOf(nameOrPath: string): AssetKind {
+	if (AUDIO_EXT.test(nameOrPath)) return "audio";
+	if (IMAGE_EXT.test(nameOrPath)) return "image";
+	return "video";
+}
+
 /** Classify an asset by extension; defaults to video for unknown types. */
 export function assetKind(asset: MediaAsset): AssetKind {
-	const name = asset.name || asset.path;
-	if (AUDIO_EXT.test(name)) return "audio";
-	if (IMAGE_EXT.test(name)) return "image";
-	return "video";
+	return assetKindOf(asset.name || asset.path);
 }
 
 /** Stable non-negative hash of a string (for deterministic placeholders). */
@@ -199,7 +203,10 @@ export function MediaBin({
 			setIsDraggingOver(false);
 			const paths: string[] = [];
 			for (const file of Array.from(e.dataTransfer.files)) {
-				if (!VIDEO_EXT.test(file.name)) continue;
+				// Accept every kind the bin can render (video / image / audio) — an image
+				// dropped here becomes a still clip (a background when placed full-frame).
+				if (!VIDEO_EXT.test(file.name) && !IMAGE_EXT.test(file.name) && !AUDIO_EXT.test(file.name))
+					continue;
 				try {
 					const p = window.electronAPI.getPathForFile(file);
 					if (p) paths.push(p);

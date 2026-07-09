@@ -13,6 +13,7 @@ import {
 	clipDuration,
 	clipSpeed,
 	clipsTotalDuration,
+	isImageClip,
 	isTextClip,
 	MAX_CLIP_SPEED,
 	type TimelineClip,
@@ -77,12 +78,17 @@ function probeHasStream(sourcePath: string, kind: "a" | "v"): Promise<boolean> {
 /** Render the top-track sequence of `clips` to `opts.outPath`. Returns proxy warnings. */
 export async function renderProxy(clips: TimelineClip[], opts: RenderOptions): Promise<string[]> {
 	const warnings: string[] = [];
-	const av = clips.filter((c) => !isTextClip(c));
+	// The ffmpeg proxy concats real footage only — still images (backgrounds) need
+	// per-frame compositing, which is the GUI/WebCodecs exporter's job.
+	const av = clips.filter((c) => !isTextClip(c) && !isImageClip(c));
 	const top = av.filter((c) => c.trackIndex === 0).sort((a, b) => a.startSec - b.startSec);
 	if (top.length === 0) throw new Error("track 0 has no video clips — nothing to render");
 
 	if (clips.some(isTextClip)) {
 		warnings.push("text/caption overlays are not rendered in the proxy (use the GUI export)");
+	}
+	if (clips.some(isImageClip)) {
+		warnings.push("image/background clips are not rendered in the proxy (use the GUI export)");
 	}
 	if (av.some((c) => c.trackIndex !== 0 && c.trackIndex !== 2)) {
 		warnings.push("lower video lanes (PIP/layout layers) are not composited in the proxy");

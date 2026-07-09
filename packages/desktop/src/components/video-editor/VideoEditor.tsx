@@ -94,7 +94,7 @@ import {
 	DEFAULT_GIF_SETTINGS,
 	DEFAULT_SOURCE_DIMENSIONS,
 } from "./editorDefaults";
-import type { MediaAsset } from "./MediaBin";
+import { assetKind, assetKindOf, type MediaAsset } from "./MediaBin";
 import { PermissionsDialog } from "./PermissionsDialog";
 import PlaybackControls from "./PlaybackControls";
 import {
@@ -1164,9 +1164,16 @@ export default function VideoEditor() {
 	// (already loaded), else the placeholder — refined later by the duration effect.
 	const handleAddClipFromBin = useCallback(
 		(asset: MediaAsset, trackIndex: number, startSec: number) => {
-			const out = asset.path === videoSourcePath && duration > 0 ? duration : FALLBACK_CLIP_SECONDS;
+			// A still image is picture with no source timeline — its span is a default
+			// display duration (trim to taste); footage uses its real/placeholder length.
+			const isImage = assetKind(asset) === "image";
+			const out =
+				!isImage && asset.path === videoSourcePath && duration > 0
+					? duration
+					: FALLBACK_CLIP_SECONDS;
 			const clip: TimelineClip = {
 				id: genClipId(),
+				...(isImage ? { kind: "image" as const } : {}),
 				assetId: asset.id,
 				name: asset.name,
 				sourcePath: asset.path,
@@ -1192,11 +1199,16 @@ export default function VideoEditor() {
 		let added = false;
 		for (const asset of mediaAssets) {
 			if (seen.has(asset.id)) continue;
-			const out = asset.path === videoSourcePath && duration > 0 ? duration : FALLBACK_CLIP_SECONDS;
+			const isImage = assetKind(asset) === "image";
+			const out =
+				!isImage && asset.path === videoSourcePath && duration > 0
+					? duration
+					: FALLBACK_CLIP_SECONDS;
 			working = [
 				...working,
 				{
 					id: genClipId(),
+					...(isImage ? { kind: "image" as const } : {}),
 					assetId: asset.id,
 					name: asset.name,
 					sourcePath: asset.path,
@@ -1244,17 +1256,23 @@ export default function VideoEditor() {
 		[videoSourcePath, pushState],
 	);
 
-	// Import video files dropped onto the bin: add all, load the first into the preview.
+	// Import media dropped onto the bin: add all to the library. Load the first
+	// VIDEO into the preview (a still image can't be a <video> source — it becomes
+	// an image clip via the seed effect and shows through the backdrop instead).
 	const importMediaPaths = useCallback(
 		async (paths: string[]) => {
 			for (const p of paths) addMediaAsset(p);
-			const first = paths[0];
-			if (!first) return;
-			const setResult = await nativeBridgeClient.project.setCurrentVideoPath(first);
+			const firstVideo = paths.find((p) => assetKindOf(p) === "video");
+			if (!firstVideo) {
+				// Image/audio-only import: keep the current preview, just open the editor.
+				setProjectOpen(true);
+				return;
+			}
+			const setResult = await nativeBridgeClient.project.setCurrentVideoPath(firstVideo);
 			if (!setResult.success) return;
 			setError(null);
-			setVideoSourcePath(first);
-			setVideoPath(toFileUrl(first));
+			setVideoSourcePath(firstVideo);
+			setVideoPath(toFileUrl(firstVideo));
 			setWebcamVideoPath(null);
 			setWebcamVideoSourcePath(null);
 			setProjectOpen(true);

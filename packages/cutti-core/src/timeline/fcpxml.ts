@@ -18,6 +18,7 @@ import {
 	clipSpeed,
 	clipsTotalDuration,
 	hasCrop,
+	isImageClip,
 	type TimelineClip,
 } from "./clipModel";
 import { isTextClip } from "./textModel";
@@ -56,14 +57,24 @@ export function timelineToFcpxml(
 	const name = options.name ?? "foxscreen export";
 	const warnings: string[] = [];
 
-	// Assets: one per distinct sourcePath among av clips.
-	const sources = [...new Set(clips.filter((c) => !isTextClip(c)).map((c) => c.sourcePath))];
+	// Still images aren't emitted as FCPXML resources yet (they'd need an image
+	// asset + video-clip, not a footage asset-clip) — drop them with a warning,
+	// like text titles, rather than writing a broken video ref.
+	const isFootage = (c: TimelineClip) => !isTextClip(c) && !isImageClip(c);
+	if (clips.some(isImageClip)) {
+		warnings.push("image/background clips are not carried to FCPXML (re-add them in the NLE)");
+	}
+
+	// Assets: one per distinct sourcePath among footage clips.
+	const sources = [...new Set(clips.filter(isFootage).map((c) => c.sourcePath))];
 	const assetIdOf = new Map(sources.map((src, i) => [src, `a${i + 1}`]));
 
 	const assets = sources
 		.map((src, i) => {
 			// Duration is not knowable without probing; use the max outSec seen (safe upper bound).
-			const maxOut = Math.max(...clips.filter((c) => c.sourcePath === src).map((c) => c.outSec));
+			const maxOut = Math.max(
+				...clips.filter((c) => isFootage(c) && c.sourcePath === src).map((c) => c.outSec),
+			);
 			return `    <asset id="a${i + 1}" name="${esc(src.split("/").pop() || src)}" src="file://${esc(
 				src,
 			)}" start="0s" duration="${rational(maxOut, fps)}" hasVideo="1" hasAudio="1"/>`;
@@ -73,9 +84,9 @@ export function timelineToFcpxml(
 	// Spine = track 0 in start order; other av lanes connect to the spine clip
 	// under them (lane = spineTrackIndexDelta); text clips become titles.
 	const spineClips = clips
-		.filter((c) => !isTextClip(c) && c.trackIndex === 0)
+		.filter((c) => isFootage(c) && c.trackIndex === 0)
 		.sort((a, b) => a.startSec - b.startSec);
-	const connected = clips.filter((c) => !isTextClip(c) && c.trackIndex !== 0);
+	const connected = clips.filter((c) => isFootage(c) && c.trackIndex !== 0);
 	const titles = clips.filter((c) => isTextClip(c));
 
 	const clipElement = (clip: TimelineClip, indent: string, laneAttr: string): string => {
