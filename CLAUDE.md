@@ -61,6 +61,12 @@ keep/cut 初剪(启发式去口头禅 / 自带 key LLM)→ 标准 NLE 多轨时�
    **AI-friendly 约定**:TIMELINE 秒(绝对输出时间)vs SOURCE 秒(clip 媒体内,`source = inSec+(t−startSec)×speed`),
    区间一律半开 `[start,end)`;`edit ops` 开头就写坐标系;`inspect --json` 省略默认值字段 + 每轨列 `gaps`;
    `apply` 每 op 打一行 delta + 时长前后。
+   **文本/字幕 clip**:`kind:"text"` 的 clip 是画在画面之上的 overlay(不参与视频排序/音频,无需跨轨
+   合成)——`addText` op 放置、`setClip {text,textStyle}` 改写;`textStyle` 有 fontSize(1080p 基准随
+   canvas 缩放)/color/背景 pill/anchorV(top|center|bottom 带)/bold/italic,位置用 posX/posY 相对带偏移。
+   导出在视频/转场/gap 三条路径逐帧绘制;Pixi 预览暂缓(export-first 先例)。
+   **`edit add-captions <transcript>`** = 字幕宏:词组到 --max-words(源静音 >1s 断组),每组源区间映射到
+   **剪辑后**时间线(被剪的词自动无字幕、跨剪辑点的组自动分段),落成 text clip 到 --track(缺轨自动 addTrack)。
    **转写驱动精修(Descript 式,对任意已存项目可反复做)**:`edit remove-silence`(ffmpeg silencedetect
    真音频检测,--noise/--min-dur/--keep 留呼吸拍,无需转写)先紧节奏,再 `edit remove-words <transcript>`
    (--match "um,uh" 词面匹配大小写标点无关 / --indices;--pad tight|balanced|loose 控留白)——

@@ -92,6 +92,10 @@ $CLI edit apply <project.foxscreen> <ops.json> [--out <edited.foxscreen>]
   which compute the ranges for you. `insertClip` splices at a point (later
   material shifts right; straddler splits). `setClip { crop, flipH, flipV }`
   trims source edges (0–1 fractions, in place) and mirrors.
+- Text/caption overlays: `addText` places a `kind:"text"` clip (draws ON TOP
+  of the picture, no compositing needed); `$CLI edit add-captions <project>
+  <transcript.json> [--max-words 5]` bakes the whole transcript into captions
+  that follow the edited timeline. Style via `setClip { textStyle }`.
 - Rendering boundary: export/preview sequence the TOPMOST video clip per
   moment (no cross-track compositing yet) — don't promise PIP/side-by-side
   results; transforms/crop shape the single visible layer.
