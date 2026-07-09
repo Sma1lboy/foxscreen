@@ -148,6 +148,18 @@ desktop `video-editor/timeline/{clipModel,trackModel,transitionModel}.ts` 只是
   `buildClipCanvasFilter` 同序同值,单测 8 例)。**预览转场 crossfade 仍未做**(需第二 video 源 + 双 sprite,继续
   export-only);颜色直方图暂略。Pixi 视觉效果 headless 验不了,待用户跑 Tauri 实测。
 
+**编辑器 v3 精修统一**(设计真相源 docs/design/editor-v3-mockup.html,四批已全部落地):
+- 色彩语义:terracotta 只做交互/选中;`--audio` 金 = 音频、`--textclip` 紫 = 文本 clip(index.css 双主题);
+  时间线 clip = 中性石墨 + 单 1.5px 选中描边 + 变速徽标,无装饰 shadow/glow。
+- 控件系统:`ui/Segmented.tsx`(唯一 segmented,active=深 terracotta 白字,SEG_* 常量供 shadcn Tabs 复用)
+  + `ui/SliderRow.tsx` + index.css 全局 range 样式(3px 轨道 + 白 thumb terracotta 环)——媒体库 chips/
+  inspector tabs/Background tabs/Export 段全走同一套;主按钮一律扁平纯色白字。
+- 顶栏三分组:菜单|项目名+4px 保存点(居中,drag region)|动作;冗余 Load/Save 移除(File 菜单有),
+  录制收成 icon,Export 单入口。
+- 启动页:EditorEmptyState 即 launcher——`listWorkspaceProjects` bridge(Tauri fs 扫 ~/foxscreen)出项目卡
+  (名称/时长/clip 数/日期),点卡走 loadProjectFileFromPath;headless 用 `?seed=launcher` 出双 demo 卡。
+- 注:FormatSelector/GifOptionsPanel 是死代码(导出 UI 内联在 SettingsPanel),待删。
+
 **主题**:terracotta 暖橙(取自 kobe Claude 品牌色 + codefox shadcn 变量结构);`ThemeContext` + 工具栏
 `ThemeToggle`(light/dark/system,持久化 localStorage `foxscreen.theme`)。light 模式已基本补齐(media/preview/
 时间线/面板都走变量);openscreen 个别深色面板仍有零星硬编码,见到即接变量(emerald→`--primary` 已扫多处)。
