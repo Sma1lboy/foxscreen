@@ -49,12 +49,30 @@ registered in the media bin. Warnings are printed for anything lossy
 (speed ≠ 1× has no clip equivalent). Prefer this whenever the user will touch
 the result again — in the GUI or with `edit` ops.
 
+## Transcript-driven refinement (Descript-style, works on ANY saved project)
+
+```bash
+$CLI edit remove-silence <project.foxscreen> [--noise -30] [--min-dur 0.35] [--keep 0.08] [--out p]
+$CLI edit remove-words   <project.foxscreen> <transcript.json> \
+    --match "um,uh,so" [--pad tight|balanced|loose] [--out p]     # or --indices "3,7,12-18"
+```
+
+- Run remove-silence FIRST (tighten pacing), then remove-words. Both are one
+  atomic ripple across all tracks; both print the removed seconds + duration delta.
+- The transcript is SOURCE-time (`transcribe` output for the same media the
+  clips play) — word spans are mapped onto the timeline automatically
+  (speed/trim-aware; words already cut away are skipped, no error).
+- `--match` is word-face matching (case/punctuation-insensitive), best with
+  word-level transcripts; `--pad` decides how much surrounding pause goes with
+  the word (tight = snappiest). remove-silence needs no transcript at all —
+  it's real audio-level detection (ffmpeg silencedetect on the source).
+
 ## NLE clip-timeline editing (the general lineage)
 
 ```bash
 $CLI edit inspect <project.foxscreen>          # human summary
-$CLI edit inspect <project.foxscreen> --json   # machine state: tracks/clips/transitions
-$CLI edit ops                                  # the full TimelineOp JSON reference
+$CLI edit inspect <project.foxscreen> --json   # machine state; defaults omitted, per-track gaps listed
+$CLI edit ops                                  # the full TimelineOp JSON reference + coordinate systems
 $CLI edit apply <project.foxscreen> <ops.json> [--out <edited.foxscreen>]
 ```
 
@@ -62,9 +80,16 @@ $CLI edit apply <project.foxscreen> <ops.json> [--out <edited.foxscreen>]
   **atomic + fail-fast**: the first invalid op aborts everything with a precise
   error (bad clip id → it lists the valid ids; missing lane → it tells you to
   `addTrack`). Fix the batch and re-apply — nothing was written.
-- Seconds are absolute timeline positions. Track lanes: 0/1 = video (0 wins on
-  overlap), 2 = audio by convention. A crossfade (`addTransition`) requires the
-  two clips to actually overlap on the same track — `moveClip` one first.
+- TIMELINE seconds are absolute output positions; SOURCE seconds live inside a
+  clip's media file (`source = inSec + (timelineSec − startSec) × speed`).
+  Ranges are half-open `[start, end)`. `edit ops` restates all of this.
+- Track lanes: 0/1 = video (0 wins on overlap), 2 = audio by convention. A
+  crossfade (`addTransition`) requires the two clips to actually overlap on
+  the same track — `moveClip` one first.
+- `setClip { speed }` (0.25–4) keeps the source window and rescales the clip's
+  timeline length. `rippleDeleteRanges` cuts arbitrary timeline windows and
+  closes the gaps — prefer the remove-words/remove-silence commands above,
+  which compute the ranges for you.
 - Only `timelineClips`/`tracks`/`transitions` are touched; all other project
   keys (editor regions, media library, settings) round-trip untouched, so the
   user can reopen the result in the GUI (their undo history starts fresh).

@@ -27,6 +27,7 @@ import {
 	type TimelineState,
 	type TimelineTrack,
 	type Transition,
+	trackGaps,
 } from "@foxscreen/cutti-core/timeline";
 import { parseCaptions } from "./transcribe";
 
@@ -126,25 +127,70 @@ function timelineStateOf(data: EditorProjectFile): TimelineState {
 	};
 }
 
+/**
+ * Token-lean clip projection for `inspect --json`: fields equal to their
+ * defaults are omitted (volume 1, speed 1, opacity 1, identity transform,
+ * zero colour grade, …); `endSec` is precomputed so the agent never has to
+ * apply the speed formula itself.
+ */
+function slimClip(c: TimelineClip): Record<string, unknown> {
+	const out: Record<string, unknown> = {
+		id: c.id,
+		trackIndex: c.trackIndex,
+		startSec: c.startSec,
+		endSec: clipEndSec(c),
+		inSec: c.inSec,
+		outSec: c.outSec,
+		sourcePath: c.sourcePath,
+		name: c.name,
+	};
+	if (c.speed !== undefined && c.speed !== 1) out.speed = c.speed;
+	if (c.volume !== undefined && c.volume !== 1) out.volume = c.volume;
+	if (c.muted) out.muted = true;
+	if (c.fadeInSec) out.fadeInSec = c.fadeInSec;
+	if (c.fadeOutSec) out.fadeOutSec = c.fadeOutSec;
+	if (c.posX) out.posX = c.posX;
+	if (c.posY) out.posY = c.posY;
+	if (c.scale !== undefined && c.scale !== 1) out.scale = c.scale;
+	if (c.rotationDeg) out.rotationDeg = c.rotationDeg;
+	if (c.opacity !== undefined && c.opacity !== 1) out.opacity = c.opacity;
+	if (c.blendMode && c.blendMode !== "normal") out.blendMode = c.blendMode;
+	if (c.exposure) out.exposure = c.exposure;
+	if (c.contrast) out.contrast = c.contrast;
+	if (c.saturation) out.saturation = c.saturation;
+	if (c.temperature) out.temperature = c.temperature;
+	return out;
+}
+
 export async function cmdEditInspect(path: string, asJson: boolean): Promise<void> {
 	const data = await loadEditorProject(path);
 	const state = timelineStateOf(data);
 	const live = activeTransitions(state.transitions, state.clips);
 
 	if (asJson) {
+		const total = clipsTotalDuration(state.clips);
 		console.log(
 			JSON.stringify(
 				{
 					project: path,
-					durationSec: clipsTotalDuration(state.clips),
+					timing: "seconds; ranges half-open [start,end); default-valued clip fields omitted",
+					durationSec: total,
 					mediaLibrary: (data.mediaLibrary ?? []).map((m) => ({
 						id: m.id,
 						name: m.name,
 						path: m.path,
 						type: m.type,
 					})),
-					tracks: state.tracks,
-					clips: state.clips,
+					tracks: state.tracks.map((t) => {
+						const out: Record<string, unknown> = { index: t.index, kind: t.kind, name: t.name };
+						if (t.muted) out.muted = true;
+						if (t.solo) out.solo = true;
+						if (t.locked) out.locked = true;
+						const gaps = trackGaps(state.clips, t.index, total);
+						if (gaps.length > 0) out.gaps = gaps;
+						return out;
+					}),
+					clips: state.clips.map(slimClip),
 					transitions: live.map((t) => ({ ...t.transition, window: t.window })),
 				},
 				null,
@@ -169,6 +215,7 @@ export async function cmdEditInspect(path: string, asJson: boolean): Promise<voi
 	console.log(`clips: ${state.clips.length}`);
 	for (const c of state.clips) {
 		const extras: string[] = [];
+		if (c.speed !== undefined && c.speed !== 1) extras.push(`${c.speed}x`);
 		if (c.volume !== undefined && c.volume !== 1) extras.push(`vol=${c.volume}`);
 		if (c.muted) extras.push("muted");
 		if (c.opacity !== undefined && c.opacity !== 1) extras.push(`opacity=${c.opacity}`);
@@ -554,26 +601,45 @@ export async function cmdEditRemoveMedia(
 }
 
 /** Machine/agent-readable op reference (also the single usage text). */
-export const EDIT_OPS_HELP = `TimelineOp reference (JSON, applied atomically in order; first invalid op aborts the whole batch):
+export const EDIT_OPS_HELP = `TimelineOp reference (JSON, applied atomically in order; first invalid op aborts the whole batch).
+
+Coordinate systems — the one thing to get right:
+  · TIMELINE seconds: absolute output-time positions (startSec, atSec, toSec, ranges). What the ruler shows.
+  · SOURCE seconds: positions inside a clip's media file (inSec, outSec). Fixed by trims, independent of
+    where the clip sits or its speed. source = inSec + (timelineSec − startSec) × speed.
+  · All ranges are HALF-OPEN [start, end): end is excluded; a clip's timeline span is
+    [startSec, startSec + (outSec − inSec)/speed).
+
   { "op": "addClip", "clip": { "sourcePath": "/abs.mp4", "trackIndex": 0, "inSec": 0, "outSec": 5,
-                               "startSec"?: <default: lane end>, "assetId"?, "name"?, "id"? } }
+                               "startSec"?: <default: lane end>, "speed"?: 1, "assetId"?, "name"?, "id"? } }
   { "op": "splitClip",        "clipId": "…", "atSec": 12.5 }
   { "op": "trimClip",         "clipId": "…", "edge": "start"|"end", "toSec": 3.0 }   // timeline seconds
   { "op": "moveClip",         "clipId": "…", "startSec"?: 8, "trackIndex"?: 1 }
   { "op": "deleteClip",       "clipId": "…" }
   { "op": "rippleDeleteClip", "clipId": "…" }                                        // later clips close the gap
+  { "op": "rippleDeleteRanges", "ranges": [[3.0, 4.5], …], "trackIndex"?: 0 }
+      // cut TIMELINE ranges out and close the gaps; omit trackIndex = all tracks stay in sync
+      // (the talking-head case). Overlapping ranges merge; straddled clips are trimmed/split.
   { "op": "duplicateClip",    "clipId": "…" }
   { "op": "setClip",          "clipId": "…", "patch": { name?, volume?, muted?, fadeInSec?, fadeOutSec?,
-                               posX?, posY?, scale?, rotationDeg?, opacity?, blendMode?,
+                               speed?, posX?, posY?, scale?, rotationDeg?, opacity?, blendMode?,
                                exposure?, contrast?, saturation?, temperature? } }
+      // speed keeps the source window and rescales the clip's timeline length (right edge moves)
   { "op": "addTrack" }
   { "op": "removeTrack",      "trackIndex": 3 }                                      // drops its clips, reindexes
   { "op": "setTrack",         "trackIndex": 0, "muted"?: true, "locked"?: true, "solo"?: true }
   { "op": "addTransition",    "fromClipId": "…", "toClipId": "…" }                   // clips must overlap (same track)
   { "op": "removeTransition", "id": "…" }
 
-Notes: seconds are absolute timeline positions; blendMode ∈ normal|multiply|screen|overlay|darken|lighten|difference;
-color amounts ∈ [-100,100]; scale ∈ [0.1,2]; edits on locked lanes are rejected. Verify with \`edit inspect --json\`.
+Notes: blendMode ∈ normal|multiply|screen|overlay|darken|lighten|difference; color amounts ∈ [-100,100];
+scale ∈ [0.1,2]; speed ∈ [0.25,4]; edits on locked lanes are rejected. \`edit apply\` prints one line per
+applied op (the change delta) + the duration before→after — verify against \`edit inspect --json\`
+(which omits default-valued fields and lists each track's empty spans as gaps).
+
+Semantic commands built on these ops (prefer them over hand-computing ranges):
+  foxscreen edit remove-words   <project> <transcript.json> --match "um,uh" | --indices "3,7,12-18"
+      [--pad tight|balanced|loose]        # transcript is SOURCE-time; mapping to timeline is automatic
+  foxscreen edit remove-silence <project> [--noise -30] [--min-dur 0.35] [--keep 0.08]
 
 Media bin (separate from the ops batch — these are their own subcommands, not TimelineOps):
   foxscreen edit add-media <project.foxscreen> <sourcePath> [--name X] [--duration secs] [--out p]

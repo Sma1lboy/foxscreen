@@ -415,6 +415,34 @@ export function trackEndSec(clips: TimelineClip[], trackIndex: number): number {
 	return end;
 }
 
+/**
+ * Empty spans on one track, as half-open `[startSec, endSec)` ranges over
+ * `[0, horizonSec)` (default: the track's own end — pass
+ * {@link clipsTotalDuration} to measure against the whole timeline). An empty
+ * track is one gap spanning the horizon; a contiguous track yields `[]`.
+ */
+export function trackGaps(
+	clips: TimelineClip[],
+	trackIndex: number,
+	horizonSec?: number,
+): Array<[number, number]> {
+	const horizon = horizonSec ?? trackEndSec(clips, trackIndex);
+	if (horizon <= 0) return [];
+	const spans = clips
+		.filter((c) => c.trackIndex === trackIndex)
+		.map((c) => [c.startSec, clipEndSec(c)] as [number, number])
+		.sort((a, b) => a[0] - b[0]);
+	const gaps: Array<[number, number]> = [];
+	let cursor = 0;
+	for (const [start, end] of spans) {
+		if (start > cursor) gaps.push([cursor, Math.min(start, horizon)]);
+		cursor = Math.max(cursor, end);
+		if (cursor >= horizon) break;
+	}
+	if (cursor < horizon) gaps.push([cursor, horizon]);
+	return gaps;
+}
+
 /** Overall timeline length across every clip on every track. */
 export function clipsTotalDuration(clips: TimelineClip[]): number {
 	let end = 0;

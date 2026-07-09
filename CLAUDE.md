@@ -54,8 +54,20 @@ keep/cut 初剪(启发式去口头禅 / 自带 key LLM)→ 标准 NLE 多轨时�
    源窗口保留、视频注册进媒体库;speedRate≠1 等有损处打 warning)——GUI 可直接 Load,`edit` ops 可继续精修。
    已实测:`say` 合成语音 → transcribe(21 词级 segments)→ firstcut 剪 14 留 7 → edit inspect 验证。
    **`edit inspect/apply/ops`** = NLE 链路:对 **desktop GUI 保存的项目文件** 做原子 TimelineOp 批
-   (split/trim/move/删/ripple/复制/setClip 变换·校色·音频/轨道/转场),批 = 原子 + fail-fast(报错带合法 id 列表),
-   只碰 `timelineClips/tracks/transitions` 三键,其余(editor regions/mediaLibrary)原样 round-trip,GUI 可直接重开。
+   (split/trim/move/删/ripple/复制/setClip 变换·校色·音频·**变速**/轨道/转场/**rippleDeleteRanges** 范围级删除合拢),
+   批 = 原子 + fail-fast(报错带合法 id 列表),只碰 `timelineClips/tracks/transitions` 三键,
+   其余(editor regions/mediaLibrary)原样 round-trip,GUI 可直接重开。
+   **AI-friendly 约定**:TIMELINE 秒(绝对输出时间)vs SOURCE 秒(clip 媒体内,`source = inSec+(t−startSec)×speed`),
+   区间一律半开 `[start,end)`;`edit ops` 开头就写坐标系;`inspect --json` 省略默认值字段 + 每轨列 `gaps`;
+   `apply` 每 op 打一行 delta + 时长前后。
+   **转写驱动精修(Descript 式,对任意已存项目可反复做)**:`edit remove-silence`(ffmpeg silencedetect
+   真音频检测,--noise/--min-dur/--keep 留呼吸拍,无需转写)先紧节奏,再 `edit remove-words <transcript>`
+   (--match "um,uh" 词面匹配大小写标点无关 / --indices;--pad tight|balanced|loose 控留白)——
+   源时间词区间经 core `timeline/sourceMap.ts`(`sourceRangesToTimeline`,speed/trim-aware,已剪掉的词自动跳过、
+   幸存相邻段自动合并)映射到 timeline,一次原子 rippleDeleteRanges 全轨删除。已在 say 合成语音上实测。
+   **clip 级变速**:`TimelineClip.speed`(0.25–4,源窗口不动、timeline 长度重算)贯穿模型纯函数
+   (`clipSpeed/clipSourceTimeAt`)、split/trim、渲染计划、预览(playbackRate + seek 换算)、导出
+   (视频按 speed 采样源帧:快放跳帧/慢放 frame-hold,音频按源率取样);fromFlat 现在直接携带 speedRate。
    **`edit add-media/remove-media`** = 独立子命令(不进 ops 批,mediaLibrary 是项目级概念不进纯 timeline 模型):
    按 `sourcePath` 去重(重复添加 = 更新 name/duration,不重复建条目),`stat` 兜底探测文件大小;
    `addClip` 本身只需 `sourcePath` 就能播,注册进 mediaLibrary 只是为了 GUI 媒体库里看得见,非必需。
@@ -178,6 +190,10 @@ bun run packages/cli/src/cli.ts edit inspect <project.foxscreen> --json
 bun run packages/cli/src/cli.ts edit apply <project.foxscreen> ops.json --out edited.foxscreen
 bun run packages/cli/src/cli.ts edit ops
 bun run packages/cli/src/cli.ts edit add-media <project.foxscreen> <src.mp4> --name "B-roll" --out edited.foxscreen
+
+# Descript 式精修(先紧静音、再删口头禅;transcript 为源时间,映射自动)
+bun run packages/cli/src/cli.ts edit remove-silence <project.foxscreen> --out tight.foxscreen
+bun run packages/cli/src/cli.ts edit remove-words tight.foxscreen /tmp/t.json --match "um,uh" --pad balanced --out final.foxscreen
 ```
 
 > 环境注:`electron`/`sharp` 二进制从 github 下载会撞企业 TLS 拦截。已在用户授权下用

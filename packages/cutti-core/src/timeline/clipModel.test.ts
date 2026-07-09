@@ -34,6 +34,7 @@ import {
 	splitClipAt,
 	type TimelineClip,
 	trackEndSec,
+	trackGaps,
 } from "./clipModel";
 
 function clip(over: Partial<TimelineClip> = {}): TimelineClip {
@@ -106,6 +107,26 @@ describe("trackEndSec / clipsTotalDuration", () => {
 	it("clipsTotalDuration is the rightmost edge across all tracks", () => {
 		expect(clipsTotalDuration(clips)).toBe(10);
 		expect(clipsTotalDuration([])).toBe(0);
+	});
+});
+
+describe("trackGaps", () => {
+	it("reports half-open empty spans between clips (and a leading gap)", () => {
+		const clips = [
+			clip({ id: "a", startSec: 1, inSec: 0, outSec: 2 }), // [1,3)
+			clip({ id: "b", startSec: 5, inSec: 0, outSec: 1 }), // [5,6)
+		];
+		expect(trackGaps(clips, 0)).toEqual([
+			[0, 1],
+			[3, 5],
+		]);
+	});
+	it("contiguous track → no gaps; horizon extends the tail", () => {
+		const clips = [clip({ id: "a", startSec: 0, inSec: 0, outSec: 3 })];
+		expect(trackGaps(clips, 0)).toEqual([]);
+		expect(trackGaps(clips, 0, 5)).toEqual([[3, 5]]);
+		// Empty lane measured against a horizon is one big gap.
+		expect(trackGaps(clips, 1, 5)).toEqual([[0, 5]]);
 	});
 });
 
