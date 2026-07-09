@@ -58,6 +58,19 @@ MCP/live 协作**不在本轮范围**——我们只保证 CLI 提供能力,重�
 - 布局/校色这类「组合操作」做成**宏工具**,不让 agent 手算 transform。
 - agent 指令:先 remove_silence 再 remove_words(先紧节奏);改完读 delta 不全量重读。
 
+## 落地状态(2026-07-09 本轮完成)
+
+三个梯队已全部落地,除两项**明确立项后置**:
+
+- ✅ 第一梯队:rippleDeleteRanges / sourceMap 词映射 / remove-silence + remove-words / clip speed
+- ✅ 第二梯队:insertClip / crop+flip / 文本字幕 clip + add-captions / applyLayout 10 模板 + **导出跨轨合成**(FramePump lockstep)
+- ✅ 第三梯队:keyframes 六属性(linear/hold/smooth)/ inspect-color 量化读色 / 特效子集(blur/vignette/grain)/
+  edit sync 多机位音频对齐 / CLI 出片(render 代理 mp4 + export-fcpxml)
+- ⏸ **后置专项 1 — 像素级视觉管线**:完整调色(色轮/曲线/hue 曲线/LUT)、glow/锐化/绿幕抠像都需要逐像素/卷积
+  处理,canvas filter 架构到顶;正确做法是导出与预览共用一条 WebGL(或 WebGPU)shader 管线,单独立项。
+- ⏸ **后置专项 2 — detect-beats 卡点**:需要真节拍检测(onset/spectral flux);PCM 提取管线已就绪
+  (sync 在用),算法或引入依赖(如 aubio wasm)单独评估。
+
 ## 建议落地顺序
 
 **第一轮(转写驱动闭环)**:`rippleDeleteRange` op(core+单测)→ 词→timeline 映射

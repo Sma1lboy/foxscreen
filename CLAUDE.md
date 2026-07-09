@@ -78,6 +78,10 @@ keep/cut 初剪(启发式去口头禅 / 自带 key LLM)→ 标准 NLE 多轨时�
    **keyframes**:`setKeyframes` 六属性动画(volume/opacity/scale/rotationDeg/posX/posY),
    clip 相对秒(随 clip 移动)、linear|hold|smooth 插值、整轨替换 []=清除;动画轨覆盖静态字段,
    setClip 写静态自动清轨;gainAt/导出逐帧应用(core `timeline/keyframeModel.ts`,预览暂缓)。
+   **特效(canvas 子集)**:`setClip {effects:{blur,vignette,grain}}`(导出生效;glow/锐化/抠像与完整调色
+   同属像素级管线专项,见 docs/agentic-editing-alignment.md 落地状态)。
+   **多机位对齐**:`edit sync <ref> <target>` = 音频包络互相关(100Hz,±window),报 offset+置信度,
+   --apply 移动目标 clip(负向对齐自动 trim 头);合成 0.7s 偏移实测 0.971 置信精确命中。
    **量化读色**:`edit inspect-color --at <秒>` = timeline 时刻 → 顶层 clip 源帧(speed/trim-aware)
    → ffmpeg signalstats(luma min/avg/max、RGB 均值、饱和、冷暖偏)+ 当前 grade + 调整 hints——
    agent 不用「看」就能校色(palmier inspect_color 等价)。
