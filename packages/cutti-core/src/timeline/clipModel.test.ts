@@ -21,6 +21,7 @@ import {
 	duplicateClip,
 	gainAt,
 	hasCrop,
+	isImageClip,
 	MAX_CLIP_SCALE,
 	MAX_CLIP_SPEED,
 	MIN_CLIP_LENGTH,
@@ -185,6 +186,30 @@ describe("clipAtTime", () => {
 	});
 	it("returns null for an empty timeline", () => {
 		expect(clipAtTime([], 0)).toBeNull();
+	});
+});
+
+describe("image clips (kind: image)", () => {
+	const bg = clip({ id: "bg", kind: "image", trackIndex: 1, startSec: 0, inSec: 0, outSec: 4 });
+	const vid = clip({ id: "vid", trackIndex: 0, startSec: 0, inSec: 0, outSec: 4 });
+
+	it("isImageClip identifies stills only", () => {
+		expect(isImageClip(bg)).toBe(true);
+		expect(isImageClip(vid)).toBe(false);
+		expect(isImageClip(clip({ kind: "text" }))).toBe(false);
+	});
+	it("is picture: sequences + composites (a full-frame image under footage is the background)", () => {
+		// Footage on track 0 wins the single-source preview; the image is the layer below.
+		expect(clipAtTime([vid, bg], 2)?.id).toBe("vid");
+		// With no footage over it, the image itself is the picture at that time.
+		expect(clipAtTime([bg], 2)?.id).toBe("bg");
+	});
+	it("carries no audio (gainAt is always 0, even unmuted with volume)", () => {
+		expect(gainAt(clip({ kind: "image", volume: 1, outSec: 4 }), 2)).toBe(0);
+	});
+	it("reads its source window as display duration", () => {
+		expect(clipDuration(bg)).toBe(4);
+		expect(clipEndSec(bg)).toBe(4);
 	});
 });
 

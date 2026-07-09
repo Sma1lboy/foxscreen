@@ -164,6 +164,27 @@ export type TimelineOp =
 			textStyle?: TextStyle;
 			id?: string;
 	  }
+	| {
+			/**
+			 * Place a still-image clip spanning `[startSec, endSec)` TIMELINE seconds.
+			 * `sourcePath` is an image file. An image is PICTURE: it sequences and
+			 * composites like a video clip (transform / crop / colour / effects all
+			 * apply via setClip) but has no audio and no source timeline — the span is
+			 * just how long the still shows. Default lands full-frame on the bottom
+			 * video track (`trackIndex` 1), i.e. a background; footage on track 0
+			 * composites above it. Raise the track / add transform to use it as an
+			 * overlay instead.
+			 */
+			op: "addImage";
+			sourcePath: string;
+			startSec: number;
+			endSec: number;
+			/** Lane for the still (default 1 = under track-0 footage). */
+			trackIndex?: number;
+			/** Display name in the bin/timeline (default: the file's basename). */
+			name?: string;
+			id?: string;
+	  }
 	| { op: "splitClip"; clipId: string; atSec: number }
 	| { op: "trimClip"; clipId: string; edge: "start" | "end"; toSec: number }
 	| { op: "moveClip"; clipId: string; startSec?: number; trackIndex?: number }
@@ -406,6 +427,45 @@ function applyOne(
 			return {
 				state: { ...state, clips: [...state.clips, clip] },
 				note: `addText ${clip.id} [${op.startSec}s→${op.endSec}s) ${JSON.stringify(preview)} on track ${trackIndex}`,
+			};
+		}
+		case "addImage": {
+			if (typeof op.sourcePath !== "string" || op.sourcePath.length === 0) {
+				throw new TimelineOpError(i, "addImage requires a non-empty sourcePath");
+			}
+			assertFinite(i, "startSec", op.startSec);
+			assertFinite(i, "endSec", op.endSec);
+			if (op.startSec < 0)
+				throw new TimelineOpError(i, `startSec must be >= 0, got ${op.startSec}`);
+			if (op.endSec - op.startSec < MIN_CLIP_LENGTH) {
+				throw new TimelineOpError(
+					i,
+					`image span [${op.startSec}, ${op.endSec}) is shorter than MIN_CLIP_LENGTH (${MIN_CLIP_LENGTH}s)`,
+				);
+			}
+			const trackIndex = op.trackIndex ?? 1;
+			if (!trackAtIndex(state.tracks, trackIndex)) {
+				throw new TimelineOpError(i, `no track ${trackIndex} (use addTrack first)`);
+			}
+			if (isTrackLocked(state.tracks, trackIndex)) {
+				throw new TimelineOpError(i, `track ${trackIndex} is locked`);
+			}
+			const basename = op.sourcePath.split(/[\\/]/).pop() || op.sourcePath;
+			const clip: TimelineClip = {
+				id: op.id ?? makeId(),
+				kind: "image",
+				assetId: "",
+				name: op.name ?? basename,
+				sourcePath: op.sourcePath,
+				trackIndex,
+				startSec: op.startSec,
+				// The source window is read as DISPLAY DURATION for a still (no source timeline).
+				inSec: 0,
+				outSec: op.endSec - op.startSec,
+			};
+			return {
+				state: { ...state, clips: [...state.clips, clip] },
+				note: `addImage ${clip.id} [${op.startSec}s→${op.endSec}s) ${JSON.stringify(clip.name)} on track ${trackIndex}`,
 			};
 		}
 		case "splitClip": {

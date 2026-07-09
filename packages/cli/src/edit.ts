@@ -1003,6 +1003,14 @@ Coordinate systems — the one thing to get right:
       // text clips draw ON TOP of the picture (excluded from video sequencing/audio);
       // position with setClip posX/posY relative to the anchorV band. fontSize is px at
       // 1080p height and scales with the export canvas.
+  { "op": "addImage",         "sourcePath": "/abs.png", "startSec": 0, "endSec": 4,
+                              "trackIndex"?: 1, "name"? }
+      // a still that IS picture: sequences + composites like a video clip (setClip
+      // transform/crop/colour/effects apply), but no audio and no source timeline —
+      // the span is just how long it shows. Default track 1 = full-frame background
+      // UNDER track-0 footage (the NLE way to place a background, vs a global wallpaper).
+      // Raise the track / add transform for an image overlay. Export renders it;
+      // the live preview shows a full-frame bottom image as the backdrop.
   { "op": "splitClip",        "clipId": "…", "atSec": 12.5 }
   { "op": "trimClip",         "clipId": "…", "edge": "start"|"end", "toSec": 3.0 }   // timeline seconds
   { "op": "moveClip",         "clipId": "…", "startSec"?: 8, "trackIndex"?: 1 }

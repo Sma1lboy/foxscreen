@@ -87,8 +87,17 @@ export interface TimelineClip {
 	effects?: { blur?: number; vignette?: number; grain?: number };
 
 	// --- text clips (kind "text") — overlays drawn on top of the picture ---
-	/** Clip kind (default "video"). Text clips are excluded from video sequencing/audio. */
-	kind?: "video" | "text";
+	/**
+	 * Clip kind (default "video").
+	 * - "video": decoded footage; drives the single `<video>` preview + audio.
+	 * - "text": overlay drawn on top of the picture; no picture sequencing, no audio.
+	 * - "image": a still that IS part of the picture (sequences + composites like a
+	 *   video clip) but has no audio and no source timeline — its `[inSec, outSec)`
+	 *   window is read purely as display DURATION (inSec 0, outSec = seconds shown).
+	 *   The NLE-correct way to place a background: a full-frame image on the bottom
+	 *   video track, footage composited above it.
+	 */
+	kind?: "video" | "text" | "image";
 	/** Text content for kind "text" (`\n` allowed). */
 	text?: string;
 	/** Styling for kind "text" (see timeline/textModel.ts for defaults). */
@@ -462,6 +471,9 @@ export function clipSourceTimeAt(clip: TimelineClip, timelineSec: number): numbe
  * right now" (preview today, export later).
  */
 export function gainAt(clip: TimelineClip, timelineSec: number): number {
+	// Text overlays and still images carry no audio — the single-source-of-truth
+	// guard so audio planning never picks up phantom gain from a non-audio clip.
+	if (clip.kind === "text" || clip.kind === "image") return 0;
 	const start = clip.startSec;
 	const end = clipEndSec(clip);
 	if (timelineSec < start || timelineSec >= end) return 0;
@@ -548,6 +560,16 @@ export function clipsTotalDuration(clips: TimelineClip[]): number {
 /** Track indices that carry picture (drive the single-source preview). */
 const VIDEO_TRACK_INDICES = new Set([0, 1]);
 
+/** A still-image clip (`kind: "image"`) — picture, but no `<video>` / audio. */
+export function isImageClip(clip: Pick<TimelineClip, "kind">): boolean {
+	return clip.kind === "image";
+}
+
+/**
+ * A "picture" clip — footage OR a still image on a video track. Both sequence and
+ * composite; only text overlays are excluded. (Named "video" for history; images
+ * ride the same picture path, distinguished by {@link isImageClip} where it matters.)
+ */
 function isVideoClip(clip: TimelineClip): boolean {
 	return clip.kind !== "text" && VIDEO_TRACK_INDICES.has(clip.trackIndex);
 }

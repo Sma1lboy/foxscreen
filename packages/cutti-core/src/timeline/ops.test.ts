@@ -293,6 +293,65 @@ describe("applyTimelineOps — effects", () => {
 	});
 });
 
+describe("applyTimelineOps — addImage", () => {
+	it("splices a full-frame still onto the bottom video track (default) as picture with no audio", () => {
+		const { state: next, applied } = apply(state(), {
+			op: "addImage",
+			sourcePath: "/refs/snow-bg.png",
+			startSec: 0,
+			endSec: 4,
+		});
+		const img = next.clips.find((c) => c.kind === "image");
+		expect(img).toBeDefined();
+		expect(img?.trackIndex).toBe(1);
+		expect(img?.sourcePath).toBe("/refs/snow-bg.png");
+		expect(img?.name).toBe("snow-bg.png");
+		// Source window is read as display duration: inSec 0, outSec = span length.
+		expect(img?.inSec).toBe(0);
+		expect(img?.outSec).toBe(4);
+		expect(clipEndSec(img as TimelineClip)).toBeCloseTo(4);
+		expect(applied[0]).toMatch(/addImage/);
+	});
+
+	it("accepts transform/crop/colour patches (image is picture, not an overlay)", () => {
+		const { state: withImg } = apply(state(), {
+			op: "addImage",
+			sourcePath: "/refs/bg.jpg",
+			startSec: 0,
+			endSec: 3,
+			id: "img1",
+			name: "BG",
+		});
+		const { state: next } = apply(withImg, {
+			op: "setClip",
+			clipId: "img1",
+			patch: { scale: 1.2, crop: { top: 0.1 }, saturation: 20 },
+		});
+		const img = next.clips.find((c) => c.id === "img1");
+		expect(img?.scale).toBe(1.2);
+		expect(img?.crop).toEqual({ top: 0.1 });
+		expect(img?.saturation).toBe(20);
+	});
+
+	it("rejects an empty source, a sub-minimum span, and a locked/absent track", () => {
+		expect(() =>
+			apply(state(), { op: "addImage", sourcePath: "", startSec: 0, endSec: 3 }),
+		).toThrow(/non-empty sourcePath/);
+		expect(() =>
+			apply(state(), { op: "addImage", sourcePath: "/a.png", startSec: 0, endSec: 0.01 }),
+		).toThrow(/MIN_CLIP_LENGTH/);
+		expect(() =>
+			apply(state(), {
+				op: "addImage",
+				sourcePath: "/a.png",
+				startSec: 0,
+				endSec: 3,
+				trackIndex: 9,
+			}),
+		).toThrow(/no track 9/);
+	});
+});
+
 describe("applyTimelineOps — rippleDeleteRanges", () => {
 	it("cuts the slice out of every track by default and prunes dead transitions", () => {
 		const s: TimelineState = {
