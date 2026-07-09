@@ -64,6 +64,11 @@ MCP/live 协作**不在本轮范围**——我们只保证 CLI 提供能力,重�
 
 - ✅ 第一梯队:rippleDeleteRanges / sourceMap 词映射 / remove-silence + remove-words / clip speed
 - ✅ 第二梯队:insertClip / crop+flip / 文本字幕 clip + add-captions / applyLayout 10 模板 + **导出跨轨合成**(FramePump lockstep)
+- ✅ **image 静帧 clip**(`kind:"image"` + `addImage` op):背景不再是全局 wallpaper,而是底轨一张铺满的静图,
+  footage 在其上合成——纯 NLE 模型。是「画面」(参与 sequencing/合成/transform/crop/校色/特效),无音频、
+  无源时间线(`[inSec,outSec)` = 显示时长)。GUI 拖图入轨即成 image clip、满屏底图显示为预览 backdrop;
+  导出逐帧画(缓存 ImageBitmap,drawClipLayer 已收 ImageBitmap)。**预览暂不能"播放穿过"纯图片段**
+  (停/拖可看、导出正常);CLI 代理 render / FCPXML 暂不出图(打 warning,GUI 导出才合成)。
 - ✅ 第三梯队:keyframes 六属性(linear/hold/smooth)/ inspect-color 量化读色 / 特效子集(blur/vignette/grain)/
   edit sync 多机位音频对齐 / CLI 出片(render 代理 mp4 + export-fcpxml)
 - ⏸ **后置专项 1 — 像素级视觉管线**:完整调色(色轮/曲线/hue 曲线/LUT)、glow/锐化/绿幕抠像都需要逐像素/卷积

@@ -65,6 +65,12 @@ keep/cut 初剪(启发式去口头禅 / 自带 key LLM)→ 标准 NLE 多轨时�
    合成)——`addText` op 放置、`setClip {text,textStyle}` 改写;`textStyle` 有 fontSize(1080p 基准随
    canvas 缩放)/color/背景 pill/anchorV(top|center|bottom 带)/bold/italic,位置用 posX/posY 相对带偏移。
    导出在视频/转场/gap 三条路径逐帧绘制;Pixi 预览暂缓(export-first 先例)。
+   **image 静帧 clip**:`kind:"image"` 是「画面」(参与 sequencing/合成/transform/crop/校色/特效,和 video clip 同路)
+   但**无音频、无源时间线**(`[inSec,outSec)` = 显示时长,`gainAt` 恒 0)——`addImage` op 放置(默认 track 1
+   铺满 = 背景,footage 在其上合成:纯 NLE 的「背景=底轨图片」,取代全局 wallpaper)。GUI 拖图入媒体库/时间线
+   即成 image clip;满屏底图在预览里显示为 backdrop(替代 wallpaper),导出逐帧画(缓存 ImageBitmap)。
+   **限制**:预览不能"播放穿过"纯图片段(停/拖可看、导出正常,image clip 不喂 `<video>`);CLI 代理
+   render / FCPXML 暂不出图(打 warning,GUI 导出才合成)。
    **`edit add-captions <transcript>`** = 字幕宏:词组到 --max-words(源静音 >1s 断组),每组源区间映射到
    **剪辑后**时间线(被剪的词自动无字幕、跨剪辑点的组自动分段),落成 text clip 到 --track(缺轨自动 addTrack)。
    **转写驱动精修(Descript 式,对任意已存项目可反复做)**:`edit remove-silence`(ffmpeg silencedetect

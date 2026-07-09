@@ -114,6 +114,13 @@ $CLI edit apply <project.foxscreen> <ops.json> [--out <edited.foxscreen>]
   of the picture, no compositing needed); `$CLI edit add-captions <project>
   <transcript.json> [--max-words 5]` bakes the whole transcript into captions
   that follow the edited timeline. Style via `setClip { textStyle }`.
+- Still images / backgrounds: `addImage { sourcePath, startSec, endSec,
+  trackIndex? }` places a `kind:"image"` clip — picture (transform/crop/colour/
+  effects via `setClip`), but no audio, and the span is just how long it shows.
+  A background is a full-frame image on the BOTTOM video track (default
+  trackIndex 1) with footage composited above — there is no global "wallpaper"
+  concept, just this. Rendered by the GUI export; the CLI proxy render/FCPXML
+  warn and skip it.
 - Effects: `setClip { effects: { blur, vignette, grain } }` (export-applied).
 - Multicam: `$CLI edit sync <project> <refClipId> <targetClipId> [--apply]`
   aligns by audio cross-correlation (offset + confidence; refuses weak locks).
