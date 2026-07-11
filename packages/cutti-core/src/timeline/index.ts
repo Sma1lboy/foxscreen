@@ -12,6 +12,7 @@ export * from "./fromFlat";
 export * from "./keyframeModel";
 export * from "./layouts";
 export * from "./ops";
+export * from "./opsDelta";
 export * from "./sourceMap";
 export * from "./textModel";
 export * from "./trackModel";

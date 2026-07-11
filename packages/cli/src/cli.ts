@@ -227,7 +227,9 @@ Usage:
   foxscreen ai       <transcript.json> [--out <p>] [--src <sourceVideoID>] [--timeline <video path>]
 
   foxscreen edit inspect      <project.foxscreen> [--json]
-  foxscreen edit apply        <project.foxscreen> <ops.json> [--out <project.foxscreen>]
+      [--range start:end] [--clips id,id] [--track n,n] [--fold-captions] [--fold-gap 0.5] [--no-gaps]
+  foxscreen edit apply        <project.foxscreen> <ops.json> [--out <project.foxscreen>] [--json]
+      # --json emits the clip-id delta (added/removed/changed) for the mutate→verify loop
   foxscreen edit ops
   foxscreen edit add-media    <project.foxscreen> <sourcePath> [--name x] [--duration secs]
       [--origin <kind>:<composition path>] [--no-probe] [--peaks N] [--out p]
@@ -313,10 +315,62 @@ async function main(): Promise<void> {
 				return;
 			}
 			if (sub === "inspect" && args[0]) {
-				return cmdEditInspect(args[0], args.includes("--json"));
+				const rangeStr = flagOpt(args, "--range");
+				let range: [number, number] | undefined;
+				if (rangeStr !== undefined) {
+					const sep = rangeStr.indexOf(":");
+					if (sep < 0)
+						throw new Error(`--range must be <start>:<end>, got ${JSON.stringify(rangeStr)}`);
+					const aStr = rangeStr.slice(0, sep);
+					const bStr = rangeStr.slice(sep + 1);
+					const start = aStr === "" ? 0 : Number(aStr);
+					const end = bStr === "" ? Infinity : Number(bStr);
+					if (
+						!Number.isFinite(start) ||
+						start < 0 ||
+						(end !== Infinity && !Number.isFinite(end)) ||
+						end <= start
+					) {
+						throw new Error(
+							`--range must be <start>:<end> timeline seconds with end>start, got ${JSON.stringify(rangeStr)}`,
+						);
+					}
+					range = [start, end];
+				}
+				const clipsStr = flagOpt(args, "--clips");
+				const clips = clipsStr
+					?.split(",")
+					.map((s) => s.trim())
+					.filter(Boolean);
+				const tracksStr = flagOpt(args, "--track");
+				let tracks: number[] | undefined;
+				if (tracksStr !== undefined) {
+					tracks = tracksStr.split(",").map((s) => Number(s.trim()));
+					if (tracks.some((n) => !Number.isInteger(n) || n < 0)) {
+						throw new Error("--track must be a comma list of non-negative integers");
+					}
+				}
+				const foldGapStr = flagOpt(args, "--fold-gap");
+				const foldGap = foldGapStr !== undefined ? Number(foldGapStr) : 0.5;
+				if (!Number.isFinite(foldGap) || foldGap < 0) {
+					throw new Error("--fold-gap must be a non-negative number");
+				}
+				return cmdEditInspect(args[0], args.includes("--json"), {
+					range,
+					clips: clips && clips.length > 0 ? clips : undefined,
+					tracks,
+					foldCaptions: args.includes("--fold-captions"),
+					foldGap,
+					noGaps: args.includes("--no-gaps"),
+				});
 			}
 			if (sub === "apply" && args[0] && args[1]) {
-				return cmdEditApply(args[0], args[1], flag(args, "--out", args[0]));
+				return cmdEditApply(
+					args[0],
+					args[1],
+					flag(args, "--out", args[0]),
+					args.includes("--json"),
+				);
 			}
 			if (sub === "add-media" && args[0] && args[1]) {
 				const durationStr = flagOpt(args, "--duration");

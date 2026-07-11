@@ -6,7 +6,7 @@
 // wrapper fails selftest instead of surfacing only when an agent hits it live.
 
 import { execSync, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -193,6 +193,93 @@ assert(
 	"caption spans must fall inside the timeline",
 );
 
+// inspect-v2: apply --json emits a clip-id delta so an agent re-inspects only
+// what changed; inspect gains range/clip scoping and caption folding.
+const deltaOps = join(dir, "delta-ops.json");
+writeFileSync(
+	deltaOps,
+	JSON.stringify({
+		ops: [
+			{ op: "addTrack" },
+			{ op: "addClip", clip: { sourcePath: "/tmp/x.mp4", trackIndex: 1, inSec: 0, outSec: 2 } },
+			{ op: "rippleDeleteClip", clipId: "c1" },
+		],
+	}),
+);
+const deltaOut = join(dir, "delta.foxscreen");
+const deltaJson = JSON.parse(run("edit", "apply", project, deltaOps, "--out", deltaOut, "--json"));
+assert(deltaJson.delta.added.length === 1, "apply --json must report exactly 1 added clip");
+assert(deltaJson.delta.removed.length >= 1, "apply --json must report the ripple-deleted clip");
+assert(
+	deltaJson.durationSec.after < deltaJson.durationSec.before,
+	"apply --json duration must shrink after the ripple delete",
+);
+
+// apply --json with a bad op: same JSON shape ({error}), nonzero exit, nothing written.
+const badJsonOps = join(dir, "bad-json-ops.json");
+writeFileSync(badJsonOps, JSON.stringify({ ops: [{ op: "deleteClip", clipId: "ghost" }] }));
+const badJsonOut = join(dir, "bad-json.foxscreen");
+const badJsonRun = spawnSync(
+	"bun",
+	[...CLI, "edit", "apply", project, badJsonOps, "--out", badJsonOut, "--json"],
+	{ encoding: "utf8" },
+);
+assert(badJsonRun.status !== 0, "apply --json with a bad op must exit non-zero");
+const errObj = JSON.parse(badJsonRun.stdout);
+assert(
+	typeof errObj.error === "string" && errObj.error.startsWith("op["),
+	"apply --json error must be { error: 'op[i]: …' }",
+);
+assert(!existsSync(badJsonOut), "apply --json must not write the output when an op fails");
+
+// inspect --range: only clips overlapping [0,2) survive; filtered.range echoes it.
+const rangeInspect = JSON.parse(run("edit", "inspect", tlProject, "--range", "0:2", "--json"));
+assert(
+	Array.isArray(rangeInspect.filtered?.range) &&
+		rangeInspect.filtered.range[0] === 0 &&
+		rangeInspect.filtered.range[1] === 2,
+	"inspect --range must echo filtered.range [0,2]",
+);
+assert(rangeInspect.clips.length >= 1, "inspect --range 0:2 must keep at least the opening clip");
+assert(
+	rangeInspect.clips.every((c) => c.startSec < 2 && c.endSec > 0),
+	"every ranged clip must overlap [0,2)",
+);
+
+// inspect --clips: exactly the requested clip.
+const firstId = tl.timelineClips[0].id;
+const clipInspect = JSON.parse(run("edit", "inspect", tlProject, "--clips", firstId, "--json"));
+assert(
+	clipInspect.clips.length === 1 && clipInspect.clips[0].id === firstId,
+	"inspect --clips must return exactly the requested clip",
+);
+
+// inspect --fold-captions: a run of contiguous same-track text clips folds into one group.
+const foldOps = join(dir, "fold-ops.json");
+writeFileSync(
+	foldOps,
+	JSON.stringify({
+		ops: [
+			{ op: "addTrack" },
+			{ op: "addText", text: "one", startSec: 0, endSec: 1, trackIndex: 1 },
+			{ op: "addText", text: "two", startSec: 1, endSec: 2, trackIndex: 1 },
+			{ op: "addText", text: "three", startSec: 2, endSec: 3, trackIndex: 1 },
+		],
+	}),
+);
+const foldProj = join(dir, "fold.foxscreen");
+run("edit", "apply", project, foldOps, "--out", foldProj);
+const foldInspect = JSON.parse(run("edit", "inspect", foldProj, "--fold-captions", "--json"));
+assert(
+	foldInspect.captionGroups?.length === 1 && foldInspect.captionGroups[0].count === 3,
+	"three contiguous captions must fold into one group of 3",
+);
+const foldedIds = new Set(foldInspect.captionGroups.flatMap((g) => g.clipIds));
+assert(
+	foldInspect.clips.every((c) => !foldedIds.has(c.id)),
+	"folded caption ids must leave the clips array",
+);
+
 // remove-silence needs ffmpeg + real audio; run it only when ffmpeg is present
 // (generated tone with a silent middle) so the gate stays green without it.
 let hasFfmpeg = true;
@@ -352,7 +439,7 @@ if (hasFfmpeg) {
 }
 
 console.log(
-	"cli edit smoke: inspect/apply/add-media/remove-media/atomicity/firstcut-timeline/remove-words" +
+	"cli edit smoke: inspect/apply/apply-json-delta/inspect-scope/fold-captions/add-media/remove-media/atomicity/firstcut-timeline/remove-words" +
 		(hasFfmpeg ? "/render/fcpxml" : "") +
 		(hasFfmpeg ? "/remove-silence/probe" : "") +
 		" all OK",

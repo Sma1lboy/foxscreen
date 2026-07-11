@@ -17,11 +17,14 @@ import { readFile, stat, writeFile } from "node:fs/promises";
 import {
 	activeTransitions,
 	applyTimelineOps,
+	type CaptionGroup,
 	clipAtTime,
 	clipEndSec,
 	clipSourceTimeAt,
 	clipsTotalDuration,
 	defaultTracksForClips,
+	diffClips,
+	foldCaptionGroups,
 	padRanges,
 	sourceRangesToTimeline,
 	type TimelineClip,
@@ -206,19 +209,80 @@ function slimClip(c: TimelineClip): Record<string, unknown> {
 	return out;
 }
 
-export async function cmdEditInspect(path: string, asJson: boolean): Promise<void> {
+/** Scoping/folding options for `edit inspect` (all optional; absent = full dump). */
+export interface InspectOpts {
+	/** TIMELINE seconds [start, end); `end` may be Infinity for open-ended. */
+	range?: [number, number];
+	/** keep only these clip ids (validated against the whole project). */
+	clips?: string[];
+	/** keep only clips on these track indices. */
+	tracks?: number[];
+	/** collapse runs of adjacent same-track text clips into group summaries. */
+	foldCaptions?: boolean;
+	/** max gap (s) between folded captions. */
+	foldGap?: number;
+	/** omit per-track gaps arrays. */
+	noGaps?: boolean;
+}
+
+/** Apply track → clips → range filters (AND); unknown --clips id throws with valid ids. */
+function filterInspectClips(all: TimelineClip[], opts: InspectOpts): TimelineClip[] {
+	let out = all;
+	if (opts.tracks) {
+		const want = new Set(opts.tracks);
+		out = out.filter((c) => want.has(c.trackIndex));
+	}
+	if (opts.clips) {
+		const valid = new Set(all.map((c) => c.id));
+		for (const id of opts.clips) {
+			if (!valid.has(id)) {
+				const ids = all.map((c) => c.id).join(", ") || "(no clips)";
+				throw new Error(`no clip "${id}" — existing clip ids: ${ids}`);
+			}
+		}
+		const want = new Set(opts.clips);
+		out = out.filter((c) => want.has(c.id));
+	}
+	if (opts.range) {
+		const [start, end] = opts.range;
+		out = out.filter((c) => c.startSec < end && clipEndSec(c) > start);
+	}
+	return out;
+}
+
+export async function cmdEditInspect(
+	path: string,
+	asJson: boolean,
+	opts: InspectOpts = {},
+): Promise<void> {
 	const data = await loadEditorProject(path);
 	const state = timelineStateOf(data);
 	const live = activeTransitions(state.transitions, state.clips);
+	const total = clipsTotalDuration(state.clips);
+
+	const filtered = filterInspectClips(state.clips, opts);
+	const hasFilter = Boolean(opts.range || opts.clips || opts.tracks);
+	const filteredEcho = hasFilter
+		? {
+				...(opts.range
+					? { range: [opts.range[0], Number.isFinite(opts.range[1]) ? opts.range[1] : null] }
+					: {}),
+				...(opts.clips ? { clips: opts.clips } : {}),
+				...(opts.tracks ? { tracks: opts.tracks } : {}),
+			}
+		: undefined;
+	const fold = opts.foldCaptions
+		? foldCaptionGroups(filtered, opts.foldGap ?? 0.5)
+		: { groups: [] as CaptionGroup[], ungrouped: filtered };
 
 	if (asJson) {
-		const total = clipsTotalDuration(state.clips);
 		console.log(
 			JSON.stringify(
 				{
 					project: path,
 					timing: "seconds; ranges half-open [start,end); default-valued clip fields omitted",
 					durationSec: total,
+					...(filteredEcho ? { filtered: filteredEcho } : {}),
 					mediaLibrary: (data.mediaLibrary ?? []).map((m) => ({
 						id: m.id,
 						name: m.name,
@@ -230,11 +294,14 @@ export async function cmdEditInspect(path: string, asJson: boolean): Promise<voi
 						if (t.muted) out.muted = true;
 						if (t.solo) out.solo = true;
 						if (t.locked) out.locked = true;
-						const gaps = trackGaps(state.clips, t.index, total);
-						if (gaps.length > 0) out.gaps = gaps;
+						if (!opts.noGaps) {
+							const gaps = trackGaps(state.clips, t.index, total);
+							if (gaps.length > 0) out.gaps = gaps;
+						}
 						return out;
 					}),
-					clips: state.clips.map(slimClip),
+					clips: fold.ungrouped.map(slimClip),
+					...(opts.foldCaptions ? { captionGroups: fold.groups } : {}),
 					transitions: live.map((t) => ({ ...t.transition, window: t.window })),
 				},
 				null,
@@ -256,8 +323,14 @@ export async function cmdEditInspect(path: string, asJson: boolean): Promise<voi
 			.join(" ");
 		console.log(`  [${t.index}] ${t.kind} ${t.name}${flags ? `  (${flags})` : ""}`);
 	}
-	console.log(`clips: ${state.clips.length}`);
-	for (const c of state.clips) {
+	if (filteredEcho) console.log(`filter: ${JSON.stringify(filteredEcho)}`);
+	for (const g of fold.groups) {
+		console.log(
+			`  captions[${g.track}] ${g.count} clips [${fmt(g.startSec)}→${fmt(g.endSec)}]s ${JSON.stringify(g.textPreview)}`,
+		);
+	}
+	console.log(`clips: ${fold.ungrouped.length}${hasFilter ? ` (of ${state.clips.length})` : ""}`);
+	for (const c of fold.ungrouped) {
 		const extras: string[] = [];
 		if (c.kind === "text") extras.push("text");
 		if (c.speed !== undefined && c.speed !== 1) extras.push(`${c.speed}x`);
@@ -285,11 +358,20 @@ export async function cmdEditInspect(path: string, asJson: boolean): Promise<voi
 	console.log(`timeline duration: ${fmt(clipsTotalDuration(state.clips))}s`);
 }
 
-/** Apply an op batch to a loaded project and save; prints the per-op change log + duration delta. */
+const round3 = (n: number): number => Math.round(n * 1000) / 1000;
+
+/**
+ * Apply an op batch to a loaded project and save. Default: per-op change log +
+ * duration delta (human). `asJson`: a single machine object with the clip-id
+ * delta (added/removed/changed) so a chaining agent re-inspects only touched
+ * ids instead of re-dumping the timeline. Throws before writing on any invalid
+ * op (fail-fast; nothing written) regardless of mode.
+ */
 async function applyOpsAndSave(
 	data: EditorProjectFile,
 	ops: TimelineOp[],
 	outPath: string,
+	asJson = false,
 ): Promise<void> {
 	const before = timelineStateOf(data);
 	const { state, applied } = applyTimelineOps(
@@ -306,6 +388,28 @@ async function applyOpsAndSave(
 	};
 	await writeFile(outPath, JSON.stringify(next, null, 2), "utf8");
 
+	if (asJson) {
+		const delta = diffClips(before.clips, state.clips);
+		console.log(
+			JSON.stringify(
+				{
+					project: outPath,
+					timing: "seconds; ranges half-open [start,end)",
+					durationSec: {
+						before: round3(clipsTotalDuration(before.clips)),
+						after: round3(clipsTotalDuration(state.clips)),
+					},
+					delta: { ...delta, note: "clip-level only; track/transition diffs not reported" },
+					applied,
+					saved: outPath,
+				},
+				null,
+				2,
+			),
+		);
+		return;
+	}
+
 	for (const note of applied) console.log(`  ✓ ${note}`);
 	console.log(
 		`timeline duration: ${fmt(clipsTotalDuration(before.clips))}s → ${fmt(clipsTotalDuration(state.clips))}s`,
@@ -317,12 +421,23 @@ export async function cmdEditApply(
 	projectPath: string,
 	opsPath: string,
 	outPath: string,
+	asJson = false,
 ): Promise<void> {
 	const data = await loadEditorProject(projectPath);
 	const parsed: unknown = JSON.parse(await readFile(opsPath, "utf8"));
 	const ops = Array.isArray(parsed) ? parsed : (parsed as { ops?: unknown })?.ops;
 	if (!Array.isArray(ops)) {
 		throw new Error(`${opsPath}: expected TimelineOp[] or { ops: [...] }`);
+	}
+	if (asJson) {
+		// Same JSON shape on success and op-failure so a chaining agent parses one thing.
+		try {
+			await applyOpsAndSave(data, ops as TimelineOp[], outPath, true);
+		} catch (e) {
+			console.log(JSON.stringify({ error: e instanceof Error ? e.message : String(e) }, null, 2));
+			process.exitCode = 1;
+		}
+		return;
 	}
 	await applyOpsAndSave(data, ops as TimelineOp[], outPath);
 }
@@ -1167,6 +1282,16 @@ Notes: blendMode ∈ normal|multiply|screen|overlay|darken|lighten|difference; c
 scale ∈ [0.1,2]; speed ∈ [0.25,4]; edits on locked lanes are rejected. \`edit apply\` prints one line per
 applied op (the change delta) + the duration before→after — verify against \`edit inspect --json\`
 (which omits default-valued fields and lists each track's empty spans as gaps).
+
+Token-economy read/verify loop (chain without re-dumping the whole timeline):
+  foxscreen edit apply <p> <ops.json> --json    # emits { delta:{added,removed,changed clip ids},
+      # durationSec:{before,after}, applied:[…] }; op errors print { "error": "op[i]: …" } (nonzero exit).
+      # Re-inspect only what changed:  edit inspect <p> --clips <changed ids> --json
+  foxscreen edit inspect <p> --json
+      [--range <start>:<end>]   # TIMELINE seconds, half-open; keep clips overlapping it ("30:" / ":5" open)
+      [--clips <id,id…>] [--track <n,n…>]   # scope to ids / lanes (AND); unknown id lists valid ids
+      [--fold-captions] [--fold-gap 0.5]    # collapse adjacent same-track text clips into captionGroups
+      [--no-gaps]               # omit per-track gap arrays
 
 Semantic commands built on these ops (prefer them over hand-computing ranges):
   foxscreen edit remove-words   <project> <transcript.json> --match "um,uh" | --indices "3,7,12-18"
