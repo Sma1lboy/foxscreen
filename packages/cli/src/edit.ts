@@ -1312,7 +1312,7 @@ export async function cmdEditRemoveSilence(
 
 /** `-12dB` → linear 0.251, or a bare linear amount (0–4). */
 export function parseDuckAmount(s: string): number {
-	const db = s.match(/^(-?[\d.]+)\s*db$/i);
+	const db = s.match(/^([-+]?[\d.]+)\s*db$/i);
 	if (db?.[1] !== undefined) return 10 ** (Number(db[1]) / 20);
 	const n = Number(s);
 	if (!Number.isFinite(n) || n < 0) {
@@ -1420,13 +1420,27 @@ export async function cmdEditDuck(
 		throw new Error(`no audio clips on voice track ${opts.voiceTrack}`);
 	}
 	const voiceSource = resolveSourcePath(voiceClips, opts.source);
+	// Silence is detected on ONE source, so only invert it over voice clips that
+	// actually play that source — clips from another file would get bogus speech
+	// spans (and be silently dropped by sourceRangesToTimeline's path filter).
+	const onSource = voiceClips.filter((c) => c.sourcePath === voiceSource);
+	const skippedVoice = voiceClips.length - onSource.length;
+	if (skippedVoice > 0) {
+		console.log(
+			`  ⚠ ${skippedVoice} voice clip(s) use a source other than ${voiceSource} — not ducked (re-run with their --source)`,
+		);
+	}
 
 	const silences = await detectSilence(voiceSource, -30, 0.3);
 	const speechSrc: Array<[number, number]> = [];
-	for (const vc of voiceClips) speechSrc.push(...invertRanges(silences, vc.inSec, vc.outSec));
+	for (const vc of onSource) speechSrc.push(...invertRanges(silences, vc.inSec, vc.outSec));
+	// Bridge any gap shorter than the ramp span: a gap below attack+release can't
+	// un-duck without the music swelling to full and back (audible pump), so the
+	// effective no-un-duck window is max(hold, attack+release) — --hold is a floor.
+	const mergeGap = Math.max(opts.hold, opts.attack + opts.release);
 	const speechTimeline = mergeWithinGap(
 		sourceRangesToTimeline(state.clips, speechSrc, voiceSource),
-		opts.hold,
+		mergeGap,
 	);
 	console.log(
 		`speech: ${speechTimeline.length} span(s) on the timeline (voice track ${opts.voiceTrack})`,
@@ -1508,13 +1522,16 @@ export async function cmdEditInspectAudio(
 	const stats = await probeAudioStats(clip.sourcePath, clip.inSec, clip.outSec);
 	const targetLufs = -14;
 	let hint: string;
-	if (stats.integratedLufs !== null) {
+	// ffmpeg's ebur128 gate floors integrated loudness at ~-70 LUFS for silence,
+	// so treat that (or a missing measurement) as "no signal" — otherwise a silent
+	// clip would be told to boost +12dB, amplifying only its noise floor.
+	if (stats.integratedLufs === null || stats.integratedLufs <= -70) {
+		hint = "no meaningful level (silent clip / no audio stream) — nothing to normalize";
+	} else {
 		const suggested = Math.min(MAX_CLIP_VOLUME, 10 ** ((targetLufs - stats.integratedLufs) / 20));
 		hint =
 			`clip is ${stats.integratedLufs.toFixed(1)} LUFS vs ${targetLufs} target → volume ≈ ${suggested.toFixed(2)}×` +
 			(suggested >= MAX_CLIP_VOLUME ? " (clamped to 4.0 / +12dB)" : "");
-	} else {
-		hint = "no integrated loudness measured (silent clip or no audio stream)";
 	}
 	console.log(
 		JSON.stringify(
@@ -1860,11 +1877,13 @@ Coordinate systems — the one thing to get right:
                                speed?, posX?, posY?, scale?, rotationDeg?, opacity?, blendMode?,
                                exposure?, contrast?, saturation?, temperature?,
                                crop?: {top?,right?,bottom?,left?} | null, flipH?, flipV?,
+                               effects?: {blur?,vignette?,grain?} | null,
                                text? (text clips only), textStyle? | null } }
       // speed keeps the source window and rescales the clip's timeline length (right edge moves)
       // crop insets are 0–1 fractions of each SOURCE edge (crop trims in place, no re-fit);
       // crop: null clears. flipH/flipV mirror the picture. Preview renders flips; crop is
-      // export-only for now (like crossfades).
+      // export-only for now (like crossfades). effects (blur px 0–100 / vignette 0–1 /
+      // grain 0–1; null clears) are export-only too.
       // Export composites ALL video tracks per frame (track 0 on top) — PIP/split layouts
       // render for real; the live preview still shows only the top clip.
   { "op": "setKeyframes",     "clipId": "…", "property": "volume|opacity|scale|rotationDeg|posX|posY",

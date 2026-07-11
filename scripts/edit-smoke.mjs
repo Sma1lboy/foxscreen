@@ -697,6 +697,9 @@ if (hasFfmpeg) {
 		}),
 	);
 	const ducked = join(dir, "ducked.foxscreen");
+	// Short attack/release (sum 0.3s) so the 0.8s inter-tone silence is longer than
+	// the ramp span — the envelope recovers to unity between spans (tests dip+rest);
+	// a gap below attack+release would (correctly) bridge and stay ducked.
 	run(
 		"edit",
 		"duck",
@@ -705,6 +708,10 @@ if (hasFfmpeg) {
 		"2",
 		"--hold",
 		"0.3",
+		"--attack",
+		"0.1",
+		"--release",
+		"0.2",
 		"--amount",
 		"-12dB",
 		"--out",

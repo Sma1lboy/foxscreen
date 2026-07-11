@@ -1225,20 +1225,21 @@ function applyOne(
 			};
 		}
 		case "reorderTracks": {
-			const n = state.tracks.length;
-			if (!Array.isArray(op.order) || op.order.length !== n) {
-				throw new TimelineOpError(
-					i,
-					`order must be a permutation of all ${n} lane indices (0..${n - 1}), got ${JSON.stringify(op.order)}`,
-				);
-			}
-			const seen = new Set(op.order);
+			// Validate against the ACTUAL lane indices, not 0..n-1: a project may carry
+			// a non-contiguous `tracks` array (legacy/hand-authored), and reorderTracks
+			// keys off each track's own `.index`. Requiring a permutation of the real
+			// indices both rejects bad input and normalizes the result to 0..n-1.
+			const existing = state.tracks.map((t) => t.index);
+			const existingSet = new Set(existing);
 			const isPermutation =
-				seen.size === n && op.order.every((x) => Number.isInteger(x) && x >= 0 && x < n);
+				Array.isArray(op.order) &&
+				op.order.length === existing.length &&
+				new Set(op.order).size === op.order.length &&
+				op.order.every((x) => existingSet.has(x));
 			if (!isPermutation) {
 				throw new TimelineOpError(
 					i,
-					`order must contain each lane index 0..${n - 1} exactly once — got ${JSON.stringify(op.order)}`,
+					`order must contain each current lane index (${existing.join(", ")}) exactly once — got ${JSON.stringify(op.order)}`,
 				);
 			}
 			if (op.order.every((oldIndex, newIndex) => oldIndex === newIndex)) {

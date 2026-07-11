@@ -175,7 +175,8 @@ export function reorderTracks(
 	order.forEach((oldIndex, newIndex) => remap.set(oldIndex, newIndex));
 	const byOld = new Map(tracks.map((t) => [t.index, t]));
 	const next = order.map((oldIndex, newIndex) => {
-		const t = byOld.get(oldIndex) as TimelineTrack;
+		const t = byOld.get(oldIndex);
+		if (!t) throw new Error(`reorderTracks: order references unknown lane index ${oldIndex}`);
 		return {
 			...t,
 			index: newIndex,

@@ -650,7 +650,9 @@ export interface AudioStats {
  * so an agent can judge levels (and pick a duck/normalize amount) without ears.
  * Runs ffmpeg ebur128 + volumedetect (their summaries print at info level, so
  * this spawns without `-v error`). Fields are null when a measure is absent
- * (e.g. a silent clip has no integrated loudness).
+ * (e.g. no audio stream at all). Note: for actual silence ebur128 still reports
+ * `integratedLufs ≈ -70` (its gate floor), NOT null — callers treat ≤ -70 as
+ * "no signal" rather than a real level.
  */
 export async function probeAudioStats(
 	sourcePath: string,

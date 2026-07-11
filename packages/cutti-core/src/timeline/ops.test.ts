@@ -545,12 +545,42 @@ describe("applyTimelineOps — tracks & transitions", () => {
 		expect(next.clips.find((c) => c.id === "a")?.trackIndex).toBe(1);
 		expect(next.transitions).toHaveLength(1); // ids stable, survives
 		expect(() => apply(withXfade, { op: "reorderTracks", order: [0, 0, 1] })).toThrow(
-			/each lane index 0\.\.2 exactly once/,
+			/each current lane index \(0, 1, 2\) exactly once/,
 		);
-		expect(() => apply(withXfade, { op: "reorderTracks", order: [0, 1] })).toThrow(/permutation/);
+		expect(() => apply(withXfade, { op: "reorderTracks", order: [0, 1] })).toThrow(
+			/each current lane index/,
+		);
 		expect(apply(withXfade, { op: "reorderTracks", order: [0, 1, 2] }).applied[0]).toMatch(
 			/no change/,
 		);
+	});
+
+	it("reorderTracks handles a NON-contiguous tracks array (validates real indices, normalizes)", () => {
+		// A legacy/hand-authored project: two lanes but indices 0 and 2 (audio kept at 2).
+		const s: TimelineState = {
+			clips: [
+				clip({ id: "v", trackIndex: 0, startSec: 0, outSec: 4 }),
+				clip({ id: "a", trackIndex: 2, startSec: 0, outSec: 4 }),
+			],
+			tracks: [
+				{ ...makeTrack(0), customName: "cam", locked: true },
+				{ ...makeTrack(2), kind: "audio" },
+			],
+			transitions: [],
+			markers: [],
+		};
+		// order must be a permutation of the REAL indices {0,2}; 0..n-1 is rejected.
+		expect(() => apply(s, { op: "reorderTracks", order: [0, 1] })).toThrow(
+			/each current lane index \(0, 2\) exactly once/,
+		);
+		// order [2,0]: audio lane → new 0, cam lane → new 1. Result normalizes to 0..1
+		// with flags/customName intact and clips remapped — no undefined-flag corruption.
+		const { state: next } = apply(s, { op: "reorderTracks", order: [2, 0] });
+		expect(next.tracks.map((t) => t.index)).toEqual([0, 1]);
+		expect(next.tracks[1].customName).toBe("cam");
+		expect(next.tracks[1].locked).toBe(true);
+		expect(next.clips.find((c) => c.id === "a")?.trackIndex).toBe(0);
+		expect(next.clips.find((c) => c.id === "v")?.trackIndex).toBe(1);
 	});
 
 	it("renameTrack sets and clears the display name; validates", () => {
