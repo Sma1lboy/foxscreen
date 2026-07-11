@@ -90,7 +90,7 @@ async function fileFingerprint(path: string): Promise<string | undefined> {
 }
 
 /** The slice of a desktop editor project file this command reads/writes. */
-interface EditorProjectFile {
+export interface EditorProjectFile {
 	version?: unknown;
 	editor?: unknown;
 	timelineClips?: TimelineClip[];
@@ -149,7 +149,7 @@ export async function writeFreshEditorProject(
 	await writeFile(outPath, JSON.stringify(project, null, 2), "utf8");
 }
 
-async function loadEditorProject(path: string): Promise<EditorProjectFile> {
+export async function loadEditorProject(path: string): Promise<EditorProjectFile> {
 	const data = JSON.parse(await readFile(path, "utf8")) as EditorProjectFile;
 	if (!data || typeof data !== "object") throw new Error(`${path}: not a JSON object`);
 	if (typeof data.editor !== "object" && !Array.isArray(data.timelineClips)) {
@@ -161,7 +161,7 @@ async function loadEditorProject(path: string): Promise<EditorProjectFile> {
 	return data;
 }
 
-function timelineStateOf(data: EditorProjectFile): TimelineState {
+export function timelineStateOf(data: EditorProjectFile): TimelineState {
 	const clips = data.timelineClips ?? [];
 	return {
 		clips,
@@ -1306,4 +1306,11 @@ Media bin (separate from the ops batch — these are their own subcommands, not 
   foxscreen edit probe <mediaPath> [--peaks N] [--json]   # read source metadata, write nothing
   foxscreen edit remove-media <project.foxscreen> <assetId> [--out p]
 add-media dedups by sourcePath (re-adding the same path updates name/duration in place) and returns
-the new/updated asset's id — reference it as a clip's "assetId" (or just pass sourcePath to addClip).`;
+the new/updated asset's id — reference it as a clip's "assetId" (or just pass sourcePath to addClip).
+
+Snapshots (project-level named checkpoints of the timeline; alternate-cut memory across sessions):
+  foxscreen edit snapshot save <p> <name> [--note "…"] [--force]   # deep-copies clips/tracks/transitions
+  foxscreen edit snapshot list <p> [--json]
+  foxscreen edit snapshot restore <p> <name|id> [--keep-as "wip"]  # --keep-as checkpoints current first
+  foxscreen edit snapshot diff <p> <name|id> [<name|id>] [--json]  # one ref = live vs snapshot
+  foxscreen edit snapshot delete <p> <name|id>                     # removes a snapshot record only`;

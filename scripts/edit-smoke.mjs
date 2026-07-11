@@ -280,6 +280,78 @@ assert(
 	"folded caption ids must leave the clips array",
 );
 
+// snapshots: named checkpoints of the timeline state (alternate-cut memory).
+const snapBase = join(dir, "snap-base.foxscreen");
+writeFileSync(snapBase, readFileSync(fixture));
+const snapped = join(dir, "snapped.foxscreen");
+run("edit", "snapshot", "save", snapBase, "intro-v1", "--note", "first cut", "--out", snapped);
+const snappedData = JSON.parse(readFileSync(snapped, "utf8"));
+assert(snappedData.snapshots?.length === 1, "snapshot save must create exactly one snapshot");
+assert(
+	JSON.stringify(snappedData.snapshots[0].timeline.timelineClips) ===
+		JSON.stringify(snappedData.timelineClips),
+	"snapshot must deep-copy the live timeline clips",
+);
+const snapBaseData = JSON.parse(readFileSync(snapBase, "utf8"));
+assert(
+	JSON.stringify(snappedData.editor) === JSON.stringify(snapBaseData.editor) &&
+		JSON.stringify(snappedData.mediaLibrary) === JSON.stringify(snapBaseData.mediaLibrary),
+	"snapshot save must leave editor + mediaLibrary untouched",
+);
+
+const snapTrim = join(dir, "snap-trim.json");
+writeFileSync(snapTrim, JSON.stringify({ ops: [{ op: "trimClip", clipId: "c1", edge: "end", toSec: 6 }] }));
+const snapMutated = join(dir, "snap-mutated.foxscreen");
+run("edit", "apply", snapped, snapTrim, "--out", snapMutated);
+const snapDiff = JSON.parse(run("edit", "snapshot", "diff", snapMutated, "intro-v1", "--json"));
+assert(
+	snapDiff.clips.changed.some((c) => c.id === "c1"),
+	"snapshot diff (live vs checkpoint) must report the trimmed clip",
+);
+
+const snapRestored = join(dir, "snap-restored.foxscreen");
+run("edit", "snapshot", "restore", snapMutated, "intro-v1", "--out", snapRestored);
+const snapRestoredData = JSON.parse(readFileSync(snapRestored, "utf8"));
+assert(
+	JSON.stringify(snapRestoredData.timelineClips) ===
+		JSON.stringify(snappedData.snapshots[0].timeline.timelineClips),
+	"restore must replace the live timeline with the snapshot copy",
+);
+assert(snapRestoredData.snapshots.length === 1, "restore must keep the snapshots array intact");
+
+const collide = spawnSync(
+	"bun",
+	[...CLI, "edit", "snapshot", "save", snapped, "intro-v1", "--out", join(dir, "collide.foxscreen")],
+	{ encoding: "utf8" },
+);
+assert(
+	collide.status !== 0 && /already exists/.test(collide.stderr),
+	"a duplicate snapshot name must error without --force",
+);
+
+const snapKept = join(dir, "snap-kept.foxscreen");
+run("edit", "snapshot", "restore", snapMutated, "intro-v1", "--keep-as", "wip", "--out", snapKept);
+const snapKeptData = JSON.parse(readFileSync(snapKept, "utf8"));
+const wip = snapKeptData.snapshots.find((s) => s.name === "wip");
+const snapMutatedData = JSON.parse(readFileSync(snapMutated, "utf8"));
+assert(
+	wip && JSON.stringify(wip.timeline.timelineClips) === JSON.stringify(snapMutatedData.timelineClips),
+	"restore --keep-as must checkpoint the pre-restore timeline",
+);
+
+const snapDeleted = join(dir, "snap-deleted.foxscreen");
+run("edit", "snapshot", "delete", snapKept, "intro-v1", "--out", snapDeleted);
+const snapDeletedData = JSON.parse(readFileSync(snapDeleted, "utf8"));
+assert(
+	snapDeletedData.snapshots.length === snapKeptData.snapshots.length - 1 &&
+		!snapDeletedData.snapshots.some((s) => s.name === "intro-v1"),
+	"delete must drop exactly the named snapshot",
+);
+assert(
+	JSON.stringify(snapDeletedData.timelineClips) === JSON.stringify(snapKeptData.timelineClips),
+	"delete must not touch the live timeline",
+);
+
 // remove-silence needs ffmpeg + real audio; run it only when ffmpeg is present
 // (generated tone with a silent middle) so the gate stays green without it.
 let hasFfmpeg = true;
@@ -439,7 +511,7 @@ if (hasFfmpeg) {
 }
 
 console.log(
-	"cli edit smoke: inspect/apply/apply-json-delta/inspect-scope/fold-captions/add-media/remove-media/atomicity/firstcut-timeline/remove-words" +
+	"cli edit smoke: inspect/apply/apply-json-delta/inspect-scope/fold-captions/snapshots/add-media/remove-media/atomicity/firstcut-timeline/remove-words" +
 		(hasFfmpeg ? "/render/fcpxml" : "") +
 		(hasFfmpeg ? "/remove-silence/probe" : "") +
 		" all OK",

@@ -67,6 +67,13 @@ import {
 	EDIT_OPS_HELP,
 	writeFreshEditorProject,
 } from "./edit";
+import {
+	cmdEditSnapshotDelete,
+	cmdEditSnapshotDiff,
+	cmdEditSnapshotList,
+	cmdEditSnapshotRestore,
+	cmdEditSnapshotSave,
+} from "./snapshot";
 import { cmdTranscribe, parseCaptions } from "./transcribe";
 
 const fmt = (n: number): string => n.toFixed(3);
@@ -236,6 +243,11 @@ Usage:
       # --probe(默认)用 ffprobe 填时长/分辨率/帧率/编码 + N 桶音频包络;离线降级只留 size
   foxscreen edit probe        <mediaPath> [--peaks N] [--json]   # 只读源信息,不写项目
   foxscreen edit media-status <project.foxscreen>      # 生成式素材新鲜度报告(stale=需外部重渲)
+  foxscreen edit snapshot save    <project.foxscreen> <name> [--note "…"] [--force] [--out p]
+  foxscreen edit snapshot list    <project.foxscreen> [--json]
+  foxscreen edit snapshot restore <project.foxscreen> <name|id> [--keep-as "wip"] [--out p]
+  foxscreen edit snapshot diff    <project.foxscreen> <name|id> [<name|id>] [--json]  # 一参=对比 live
+  foxscreen edit snapshot delete  <project.foxscreen> <name|id> [--out p]
   foxscreen edit remove-media <project.foxscreen> <assetId> [--out <project.foxscreen>]
 
   foxscreen edit remove-words   <project.foxscreen> <transcript.json>
@@ -371,6 +383,36 @@ async function main(): Promise<void> {
 					flag(args, "--out", args[0]),
 					args.includes("--json"),
 				);
+			}
+			if (sub === "snapshot" && args[0]) {
+				const action = args[0];
+				const sargs = args.slice(1);
+				if (action === "save" && sargs[0] && sargs[1]) {
+					return cmdEditSnapshotSave(sargs[0], sargs[1], {
+						note: flagOpt(sargs, "--note"),
+						force: sargs.includes("--force"),
+						outPath: flag(sargs, "--out", sargs[0]),
+					});
+				}
+				if (action === "list" && sargs[0]) {
+					return cmdEditSnapshotList(sargs[0], sargs.includes("--json"));
+				}
+				if (action === "restore" && sargs[0] && sargs[1]) {
+					return cmdEditSnapshotRestore(sargs[0], sargs[1], {
+						keepAs: flagOpt(sargs, "--keep-as"),
+						outPath: flag(sargs, "--out", sargs[0]),
+					});
+				}
+				if (action === "diff" && sargs[0] && sargs[1]) {
+					const refB = sargs[2] && !sargs[2].startsWith("--") ? sargs[2] : undefined;
+					return cmdEditSnapshotDiff(sargs[0], sargs[1], refB, sargs.includes("--json"));
+				}
+				if (action === "delete" && sargs[0] && sargs[1]) {
+					return cmdEditSnapshotDelete(sargs[0], sargs[1], flag(sargs, "--out", sargs[0]));
+				}
+				usage();
+				process.exitCode = 1;
+				return;
 			}
 			if (sub === "add-media" && args[0] && args[1]) {
 				const durationStr = flagOpt(args, "--duration");
