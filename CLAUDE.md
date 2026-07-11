@@ -61,6 +61,20 @@ keep/cut 初剪(启发式去口头禅 / 自带 key LLM)→ 标准 NLE 多轨时�
    **AI-friendly 约定**:TIMELINE 秒(绝对输出时间)vs SOURCE 秒(clip 媒体内,`source = inSec+(t−startSec)×speed`),
    区间一律半开 `[start,end)`;`edit ops` 开头就写坐标系;`inspect --json` 省略默认值字段 + 每轨列 `gaps`;
    `apply` 每 op 打一行 delta + 时长前后。
+   **pro NLE wave-1(全部纯 core ops.ts + 单测,零渲染耦合除转场导出)**:
+   ① **audio-ducking** `edit duck --music-track`(voice 轨 silencedetect 反相 → 每 music clip 写 volume keyframe
+   包络,GUI 导出混音生效、CLI 代理顶轨打 warning)+ `edit inspect-audio`(ebur128/volumedetect 读 LUFS/峰值 + 归一化建议,
+   inspect-color 的音频孪生);clip volume 上限放宽到 [0,4]（+12dB headroom)。
+   ② **gap/track 管理** `closeGaps`(单轨或全未锁轨,fromSec/toSec 开窗,幂等)/`insertGap`(单轨插空隙,骑跨 clip 不动)/
+   `reorderTracks {order}`(排列轨道,clip trackIndex 自动 remap,flags+customName 随轨)/`renameTrack`(customName 覆盖,过 reindex 不丢)。
+   ③ **markers** 第四类项目键 `markers[]`(点/区间,TIMELINE 秒,kind comment|chapter|todo|beat)= 跨会话持久记忆 +
+   章节源;`addMarker/setMarker/removeMarker` + `edit add-markers`;**只随全局时间编辑移动**(全局 rippleDeleteRanges 移/丢、
+   all-tracks insertClip 右移;轨级 ripple 与 move/trim/split 不动);`edit export-chapters --format youtube|ffmpeg`。
+   ④ **trim-suite** `trimClip {ripple:true}`(顺移下游,两端都迁右缘)+ `slipClip {clipId,bySec}`(滑源窗,槽位/时长不变)+
+   `inspect --json` 的 `handles {headSec,tailSec}`(源余量,规划 extend/slip);roll/slide 是文档化的原子 batch 配方(不加 op)。
+   ⑤ **transition-types** `Transition.kind`(crossfade/dip-to-black/wipe-left|right/slide-left|right)+ 可选 `durationSec`
+   (锚在 overlap 中心裁窄,过宽 clamp+warn)+ `setTransition`;导出 `sequenceExporter` 按 kind 混合(wipe 硬边/slide 位移/dip 黑场),
+   预览仍 export-only(时间线只标区间)。默认值(crossfade/未设 durationSec)存储与 inspect 皆省略,老项目 byte 不变。
    **文本/字幕 clip**:`kind:"text"` 的 clip 是画在画面之上的 overlay(不参与视频排序/音频,无需跨轨
    合成)——`addText` op 放置、`setClip {text,textStyle}` 改写;`textStyle` 有 fontSize(1080p 基准随
    canvas 缩放)/color/背景 pill/anchorV(top|center|bottom 带)/bold/italic,位置用 posX/posY 相对带偏移。
@@ -245,6 +259,15 @@ bun run packages/cli/src/cli.ts edit add-media <project.foxscreen> <src.mp4> --n
 # Descript 式精修(先紧静音、再删口头禅;transcript 为源时间,映射自动)
 bun run packages/cli/src/cli.ts edit remove-silence <project.foxscreen> --out tight.foxscreen
 bun run packages/cli/src/cli.ts edit remove-words tight.foxscreen /tmp/t.json --match "um,uh" --pad balanced --out final.foxscreen
+
+# wave-1 pro NLE(全部 = core ops.ts 纯执行器 + 单测,GUI/CLI 同源)
+bun run packages/cli/src/cli.ts edit close-gaps <project.foxscreen> --out tight.foxscreen        # 合拢空隙(默认全轨;insert-gap/reorder-tracks/rename-track 同族)
+bun run packages/cli/src/cli.ts edit duck <project.foxscreen> --music-track 2 --amount -12dB --out ducked.foxscreen   # 音乐自动闪避人声(volume keyframe 包络)
+bun run packages/cli/src/cli.ts edit inspect-audio <project.foxscreen> --at 3          # 量化读响度(LUFS/峰值 + 归一化音量建议)
+bun run packages/cli/src/cli.ts edit add-markers <project.foxscreen> markers.json --out marked.foxscreen   # 标记(点/区间,addMarker/setMarker/removeMarker)
+bun run packages/cli/src/cli.ts edit export-chapters marked.foxscreen --format youtube   # kind:"chapter" 标记 → YouTube/ffmpeg 章节
+# trimClip {ripple:true} 顺移 / slipClip {clipId,bySec} 滑源窗 / inspect --json 的 handles;
+# addTransition {kind,durationSec} 六种转场 + setTransition —— 见 `edit ops`
 
 # 出片(headless):代理渲染真 mp4(顶轨剪切+变速+音量;transform/字幕/多层要 GUI 导出)+ Resolve/FCP 互通
 bun run packages/cli/src/cli.ts edit render final.foxscreen --out final.mp4

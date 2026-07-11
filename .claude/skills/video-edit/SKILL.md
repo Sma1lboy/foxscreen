@@ -3,10 +3,11 @@ name: video-edit
 description: >-
   Headless video-editing agent for foxscreen projects. Use when asked to edit,
   cut, arrange, grade, or mix a video project without the GUI — transcript-driven
-  keep/cut (口播初剪/AI 剪), NLE clip-timeline edits (split/trim/move/tracks/
-  crossfades/transform/color/audio), or inspecting a .foxscreen project file.
-  Triggers: "剪辑这个项目", "帮我剪", "split/trim/arrange clips", "加转场",
-  "调色/调音量", "edit this .foxscreen".
+  keep/cut (口播初剪/AI 剪), NLE clip-timeline edits (split/trim/ripple/slip/move/
+  tracks/transitions/transform/color/audio/markers), or inspecting a .foxscreen
+  project file. Triggers: "剪辑这个项目", "帮我剪", "split/trim/arrange clips",
+  "加转场/擦除/滑入", "调色/调音量/闪避音乐", "加标记/章节", "close gaps",
+  "chapters", "edit this .foxscreen".
 ---
 
 # video-edit — the foxscreen editing agent
@@ -102,8 +103,16 @@ $CLI edit apply <project.foxscreen> <ops.json> [--out <edited.foxscreen>]
   clip's media file (`source = inSec + (timelineSec − startSec) × speed`).
   Ranges are half-open `[start, end)`. `edit ops` restates all of this.
 - Track lanes: 0/1 = video (0 wins on overlap), 2 = audio by convention. A
-  crossfade (`addTransition`) requires the two clips to actually overlap on
-  the same track — `moveClip` one first.
+  transition (`addTransition`) requires the two clips to actually overlap on
+  the same track — `moveClip` one first. `kind` ∈ crossfade|dip-to-black|
+  wipe-left|wipe-right|slide-left|slide-right (default crossfade); optional
+  `durationSec` narrows the blend inside the overlap. `setTransition` changes
+  kind/duration in place. Blends render in EXPORT only (preview marks the region).
+- Track & gap management: `closeGaps` pulls clips left over empty spans (one
+  lane, or every unlocked lane; window with fromSec/toSec); `insertGap` opens a
+  gap on one lane; `reorderTracks { order }` permutes lanes (clip trackIndexes
+  remap); `renameTrack` labels a lane. CLI shortcuts: `edit close-gaps` /
+  `insert-gap` / `reorder-tracks` / `rename-track`.
 - `setClip { speed }` (0.25–4) keeps the source window and rescales the clip's
   timeline length. `rippleDeleteRanges` cuts arbitrary timeline windows and
   closes the gaps — prefer the remove-words/remove-silence commands above,
@@ -134,6 +143,21 @@ $CLI edit apply <project.foxscreen> <ops.json> [--out <edited.foxscreen>]
 - Colour by numbers: `$CLI edit inspect-color <project> --at <sec>` returns
   luma/RGB/saturation/warm-cool stats + the clip's current grade + hints —
   judge and fix exposure/balance with setClip without needing to see frames.
+- Audio by numbers: `$CLI edit inspect-audio <project> (--clip id | --track N |
+  --at sec)` reports LUFS / true-peak / mean-max volume + a suggested
+  unity-normalize volume. `$CLI edit duck <project> --music-track N
+  [--voice-track 0] [--amount -12dB] [--attack] [--release] [--hold]` auto-ducks
+  a music lane under detected speech — it writes a volume keyframe envelope per
+  music clip (heard in GUI export, not the top-track-only CLI proxy render).
+- Markers & chapters: `addMarker { timeSec, durationSec?, name?, kind?, color? }`
+  pins a point/range in TIMELINE seconds (kind comment|chapter|todo|beat) — the
+  durable cross-session memory ("retake here", "beat @ 42.1") and chapter source.
+  `setMarker`/`removeMarker` edit them; `$CLI edit add-markers <project>
+  <markers.json>` batches. Markers ride only GLOBAL time edits (a global
+  rippleDeleteRanges shifts/drops them, an all-tracks insertClip shifts them);
+  lane-scoped ripples and plain move/trim/split leave them put. `$CLI edit
+  export-chapters <project> --format youtube|ffmpeg` emits chapters from
+  kind:"chapter" markers.
 - Keyframes: `setKeyframes` animates volume/opacity/scale/rotationDeg/posX/
   posY (clip-relative seconds, linear|hold|smooth). Export applies them per
   frame; setClip on a property clears its animation.
