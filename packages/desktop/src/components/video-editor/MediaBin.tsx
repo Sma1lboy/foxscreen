@@ -32,6 +32,15 @@ export interface MediaAsset {
 	thumbnail?: string | null;
 	/** Audio peak samples (0..1), when available — drives the waveform motif. */
 	peaks?: number[];
+	/** ffprobe-derived source metadata (CLI `add-media --probe` / `edit probe`). */
+	probe?: {
+		width?: number;
+		height?: number;
+		fps?: number;
+		vCodec?: string;
+		aCodec?: string;
+		hasAudio?: boolean;
+	};
 }
 
 /** Classify a filename/path by extension; defaults to video for unknown types. */
@@ -385,6 +394,11 @@ export function MediaBin({
 														{formatDuration(asset.duration)}
 													</span>
 												)}
+												{asset.probe?.height ? (
+													<span className="absolute left-1.5 bottom-1.5 rounded bg-background/55 px-1 py-px font-mono text-[9px] text-foreground/90">
+														{asset.probe.height}p
+													</span>
+												) : null}
 												<button
 													type="button"
 													onClick={(e) => {

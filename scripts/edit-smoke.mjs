@@ -65,7 +65,7 @@ assert(afterOps.mediaLibrary.length === 1, "mediaLibrary must round-trip untouch
 const media = join(dir, "media.mp4");
 writeFileSync(media, "fixture bytes");
 const withMedia = join(dir, "with-media.foxscreen");
-run("edit", "add-media", edited, media, "--name", "Smoke asset", "--out", withMedia);
+run("edit", "add-media", edited, media, "--name", "Smoke asset", "--no-probe", "--out", withMedia);
 
 const afterAdd = JSON.parse(readFileSync(withMedia, "utf8"));
 assert(
@@ -80,7 +80,7 @@ assert(
 );
 
 // Re-adding the same path must UPDATE, not duplicate.
-run("edit", "add-media", withMedia, media, "--name", "Renamed", "--out", withMedia);
+run("edit", "add-media", withMedia, media, "--name", "Renamed", "--no-probe", "--out", withMedia);
 const afterRename = JSON.parse(readFileSync(withMedia, "utf8"));
 assert(
 	afterRename.mediaLibrary.length === 2,
@@ -98,7 +98,7 @@ writeFileSync(comp, "<html>v1</html>");
 const gen = join(dir, "generated.mp4");
 writeFileSync(gen, "rendered bytes");
 const withGen = join(dir, "with-gen.foxscreen");
-run("edit", "add-media", withMedia, gen, "--origin", `hyperframes:${comp}`, "--out", withGen);
+run("edit", "add-media", withMedia, gen, "--origin", `hyperframes:${comp}`, "--no-probe", "--out", withGen);
 const freshOut = run("edit", "media-status", withGen);
 assert(freshOut.includes('"status": "fresh"'), "just-registered generated asset must be fresh");
 const later = new Date(Date.now() + 2000);
@@ -270,11 +270,90 @@ if (hasFfmpeg) {
 		silenceDuration < 2.1 && silenceDuration > 1.5,
 		`expected ~1.7-2.0s after cutting the silent middle, got ${silenceDuration}`,
 	);
+
+	// media-metadata: add-media --probe fills ffprobe duration/codec + a waveform
+	// envelope; edit probe reads source metadata without touching a project.
+	const findWav = (p) => JSON.parse(readFileSync(p, "utf8")).mediaLibrary.find((m) => m.path === wav);
+
+	const probedProj = join(dir, "probed.foxscreen");
+	run("edit", "add-media", silenceProject, wav, "--peaks", "400", "--out", probedProj);
+	const probedEntry = findWav(probedProj);
+	assert(
+		Math.abs(probedEntry.duration - 2.4) < 0.15,
+		`probe should fill duration ~2.4s, got ${probedEntry.duration}`,
+	);
+	assert(probedEntry.probe?.hasAudio === true, "probe.hasAudio must be true for the wav");
+	assert(typeof probedEntry.probe?.aCodec === "string", "probe.aCodec must be populated");
+	assert(
+		Array.isArray(probedEntry.peaks) && probedEntry.peaks.length === 400,
+		`peaks must have 400 buckets, got ${probedEntry.peaks?.length}`,
+	);
+	assert(
+		probedEntry.peaks.every((p) => p >= 0 && p <= 1),
+		"every peak must fall within [0,1]",
+	);
+	// round-trip: enriching the media bin must not touch the timeline keys.
+	assert(
+		JSON.stringify(JSON.parse(readFileSync(silenceProject, "utf8")).timelineClips) ===
+			JSON.stringify(JSON.parse(readFileSync(probedProj, "utf8")).timelineClips),
+		"add-media --probe must leave timelineClips byte-identical",
+	);
+
+	const overProj = join(dir, "override.foxscreen");
+	run("edit", "add-media", silenceProject, wav, "--duration", "5", "--out", overProj);
+	assert(findWav(overProj).duration === 5, "explicit --duration must win over the probed duration");
+
+	const noProbeProj = join(dir, "noprobe.foxscreen");
+	run("edit", "add-media", silenceProject, wav, "--no-probe", "--out", noProbeProj);
+	const noProbeEntry = findWav(noProbeProj);
+	assert(
+		noProbeEntry.size > 0 && noProbeEntry.duration === undefined && noProbeEntry.probe === undefined,
+		"--no-probe must write size only (no duration/probe)",
+	);
+
+	const noPeaksProj = join(dir, "nopeaks.foxscreen");
+	run("edit", "add-media", silenceProject, wav, "--peaks", "0", "--out", noPeaksProj);
+	const noPeaksEntry = findWav(noPeaksProj);
+	assert(
+		noPeaksEntry.peaks === undefined && typeof noPeaksEntry.duration === "number",
+		"--peaks 0 must skip peaks but keep the probed duration",
+	);
+
+	const probeJson = JSON.parse(run("edit", "probe", wav, "--json"));
+	assert(
+		typeof probeJson.duration === "number" &&
+			probeJson.hasAudio === true &&
+			typeof probeJson.aCodec === "string",
+		"probe --json must report duration/hasAudio/aCodec for the wav",
+	);
+	assert(probeJson.peaks === undefined, "probe --json must omit peaks without --peaks");
+	const probeJson64 = JSON.parse(run("edit", "probe", wav, "--peaks", "64", "--json"));
+	assert(
+		Array.isArray(probeJson64.peaks) && probeJson64.peaks.length === 64,
+		"probe --peaks 64 must return 64 buckets",
+	);
+
+	// video probe: a 1s testsrc mp4 reports resolution/fps/vCodec and no audio.
+	const testMp4 = join(dir, "testsrc.mp4");
+	execSync(
+		`ffmpeg -v error -f lavfi -i "testsrc=size=320x240:rate=15:duration=1" -pix_fmt yuv420p ${JSON.stringify(testMp4)}`,
+		{ stdio: "ignore" },
+	);
+	const vProbe = JSON.parse(run("edit", "probe", testMp4, "--json"));
+	assert(
+		vProbe.width === 320 && vProbe.height === 240,
+		`video probe must report resolution, got ${vProbe.width}x${vProbe.height}`,
+	);
+	assert(
+		typeof vProbe.fps === "number" && typeof vProbe.vCodec === "string",
+		"video probe must report fps + vCodec",
+	);
+	assert(vProbe.hasAudio === false, "testsrc mp4 must report hasAudio:false");
 }
 
 console.log(
 	"cli edit smoke: inspect/apply/add-media/remove-media/atomicity/firstcut-timeline/remove-words" +
 		(hasFfmpeg ? "/render/fcpxml" : "") +
-		(hasFfmpeg ? "/remove-silence" : "") +
+		(hasFfmpeg ? "/remove-silence/probe" : "") +
 		" all OK",
 );

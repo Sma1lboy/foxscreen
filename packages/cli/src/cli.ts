@@ -58,6 +58,7 @@ import {
 	cmdEditInspect,
 	cmdEditInspectColor,
 	cmdEditMediaStatus,
+	cmdEditProbe,
 	cmdEditRemoveMedia,
 	cmdEditRemoveSilence,
 	cmdEditRemoveWords,
@@ -229,7 +230,9 @@ Usage:
   foxscreen edit apply        <project.foxscreen> <ops.json> [--out <project.foxscreen>]
   foxscreen edit ops
   foxscreen edit add-media    <project.foxscreen> <sourcePath> [--name x] [--duration secs]
-      [--origin <kind>:<composition path>] [--out p]   # 生成式素材:记原文件索引+指纹
+      [--origin <kind>:<composition path>] [--no-probe] [--peaks N] [--out p]
+      # --probe(默认)用 ffprobe 填时长/分辨率/帧率/编码 + N 桶音频包络;离线降级只留 size
+  foxscreen edit probe        <mediaPath> [--peaks N] [--json]   # 只读源信息,不写项目
   foxscreen edit media-status <project.foxscreen>      # 生成式素材新鲜度报告(stale=需外部重渲)
   foxscreen edit remove-media <project.foxscreen> <assetId> [--out <project.foxscreen>]
 
@@ -321,12 +324,27 @@ async function main(): Promise<void> {
 				if (duration !== undefined && !Number.isFinite(duration)) {
 					throw new Error(`--duration must be a number, got ${JSON.stringify(durationStr)}`);
 				}
+				const peaksStr = flagOpt(args, "--peaks");
+				const peaks = peaksStr !== undefined ? Number(peaksStr) : 400;
+				if (!Number.isFinite(peaks) || peaks < 0) {
+					throw new Error(`--peaks must be a non-negative number, got ${JSON.stringify(peaksStr)}`);
+				}
 				return cmdEditAddMedia(args[0], args[1], {
 					name: flagOpt(args, "--name"),
 					duration,
 					origin: flagOpt(args, "--origin"),
+					probe: !args.includes("--no-probe"),
+					peaks,
 					outPath: flag(args, "--out", args[0]),
 				});
+			}
+			if (sub === "probe" && args[0]) {
+				const peaksStr = flagOpt(args, "--peaks");
+				const peaks = peaksStr !== undefined ? Number(peaksStr) : 0;
+				if (!Number.isFinite(peaks) || peaks < 0) {
+					throw new Error(`--peaks must be a non-negative number, got ${JSON.stringify(peaksStr)}`);
+				}
+				return cmdEditProbe(args[0], { peaks, json: args.includes("--json") });
 			}
 			if (sub === "media-status" && args[0]) {
 				return cmdEditMediaStatus(args[0]);

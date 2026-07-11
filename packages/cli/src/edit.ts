@@ -32,11 +32,22 @@ import {
 	timelineToFcpxml,
 	trackGaps,
 } from "@foxscreen/cutti-core/timeline";
+import { extractPeaks, probeMedia } from "./probe";
 import { probeColorStats, renderProxy } from "./render";
 import { computeAudioOffset } from "./sync";
 import { parseCaptions } from "./transcribe";
 
 const fmt = (n: number): string => n.toFixed(3);
+
+/** ffprobe-derived source metadata; whole object omitted when probing failed. */
+interface MediaProbe {
+	width?: number;
+	height?: number;
+	fps?: number;
+	vCodec?: string;
+	aCodec?: string;
+	hasAudio?: boolean;
+}
 
 /** One entry in a desktop project's media bin (mirrors `MediaBin.tsx`'s `MediaAsset`). */
 interface MediaAssetEntry {
@@ -48,6 +59,8 @@ interface MediaAssetEntry {
 	size?: number;
 	thumbnail?: string | null;
 	peaks?: number[];
+	/** ffprobe results the GUI card can't all show but agents want; presence = "was probed". */
+	probe?: MediaProbe;
 	/**
 	 * For GENERATED media (a Remotion/HyperFrames/etc. render): where it came
 	 * from. foxscreen never renders these itself — the origin is an index back
@@ -880,6 +893,10 @@ export async function cmdEditAddMedia(
 		duration?: number;
 		/** "kind:/abs/path" — index back to the generating composition. */
 		origin?: string;
+		/** ffprobe the source for duration/resolution/fps/codec (default on). */
+		probe: boolean;
+		/** audio-envelope buckets for the waveform card (0 disables). */
+		peaks: number;
 		outPath: string;
 	},
 ): Promise<void> {
@@ -889,6 +906,33 @@ export async function cmdEditAddMedia(
 		(s) => s.size,
 		() => undefined,
 	);
+
+	// Best-effort source metadata — degrades to size-only offline / without ffmpeg.
+	const notes: string[] = [];
+	let probedDuration: number | undefined;
+	let probeObj: MediaProbe | undefined;
+	let peaks: number[] | undefined;
+	if (opts.probe) {
+		const p = await probeMedia(sourcePath);
+		if (Object.keys(p).length === 0) {
+			notes.push("ffprobe unavailable — source metadata skipped (size only)");
+		} else {
+			probedDuration = p.duration;
+			probeObj = {
+				...(p.width !== undefined ? { width: p.width } : {}),
+				...(p.height !== undefined ? { height: p.height } : {}),
+				...(p.fps !== undefined ? { fps: p.fps } : {}),
+				...(p.vCodec !== undefined ? { vCodec: p.vCodec } : {}),
+				...(p.aCodec !== undefined ? { aCodec: p.aCodec } : {}),
+				...(p.hasAudio !== undefined ? { hasAudio: p.hasAudio } : {}),
+			};
+			if (opts.peaks > 0 && p.hasAudio) {
+				peaks = await extractPeaks(sourcePath, opts.peaks);
+				if (peaks === undefined) notes.push("audio peak extraction failed — waveform skipped");
+			}
+		}
+	}
+	const duration = opts.duration ?? probedDuration;
 
 	let origin: MediaAssetEntry["origin"];
 	if (opts.origin) {
@@ -908,6 +952,13 @@ export async function cmdEditAddMedia(
 		}
 	}
 
+	const enrich = {
+		...(duration !== undefined ? { duration } : {}),
+		...(size !== undefined ? { size } : {}),
+		...(origin !== undefined ? { origin } : {}),
+		...(probeObj !== undefined ? { probe: probeObj } : {}),
+		...(peaks !== undefined ? { peaks } : {}),
+	};
 	const existing = library.find((m) => m.path === sourcePath);
 	let entry: MediaAssetEntry;
 	let verb: string;
@@ -915,9 +966,7 @@ export async function cmdEditAddMedia(
 		entry = {
 			...existing,
 			...(opts.name !== undefined ? { name: opts.name } : {}),
-			...(opts.duration !== undefined ? { duration: opts.duration } : {}),
-			...(size !== undefined ? { size } : {}),
-			...(origin !== undefined ? { origin } : {}),
+			...enrich,
 		};
 		verb = "updated";
 	} else {
@@ -926,9 +975,7 @@ export async function cmdEditAddMedia(
 			path: sourcePath,
 			name: opts.name ?? baseName(sourcePath),
 			type: classifyAsset(opts.name ?? sourcePath),
-			...(opts.duration !== undefined ? { duration: opts.duration } : {}),
-			...(size !== undefined ? { size } : {}),
-			...(origin !== undefined ? { origin } : {}),
+			...enrich,
 		};
 		verb = "added";
 	}
@@ -939,11 +986,78 @@ export async function cmdEditAddMedia(
 	const next: EditorProjectFile = { ...data, mediaLibrary: nextLibrary };
 	await writeFile(opts.outPath, JSON.stringify(next, null, 2), "utf8");
 
-	console.log(
-		`  ✓ ${verb} ${entry.id} (${entry.name}, ${entry.type}${size !== undefined ? `, ${size}B` : ""})`,
-	);
+	const detail = [
+		entry.type,
+		size !== undefined ? `${size}B` : undefined,
+		duration !== undefined ? `${fmt(duration)}s` : undefined,
+		probeObj?.width && probeObj?.height ? `${probeObj.width}×${probeObj.height}` : undefined,
+		probeObj?.vCodec,
+		peaks !== undefined ? `${peaks.length} peaks` : undefined,
+	]
+		.filter(Boolean)
+		.join(", ");
+	console.log(`  ✓ ${verb} ${entry.id} (${entry.name}, ${detail})`);
+	for (const n of notes) console.log(`  ⚠ ${n}`);
 	console.log(`media library: ${library.length} → ${nextLibrary.length} assets`);
 	console.log(`saved: ${opts.outPath}`);
+}
+
+/**
+ * `edit probe <media>` — read-only source inspection (duration/resolution/fps/
+ * codec + optional waveform), writing no project file (mirrors inspect-color).
+ * Degraded success offline: prints a `hint` and exits 0 so agents branch on the
+ * presence of `duration` rather than on an error.
+ */
+export async function cmdEditProbe(
+	mediaPath: string,
+	opts: { peaks: number; json: boolean },
+): Promise<void> {
+	const size = await stat(mediaPath).then(
+		(s) => s.size,
+		() => undefined,
+	);
+	const p = await probeMedia(mediaPath);
+	const probed = Object.keys(p).length > 0;
+	let peaks: number[] | undefined;
+	if (probed && opts.peaks > 0 && p.hasAudio) {
+		peaks = await extractPeaks(mediaPath, opts.peaks);
+	}
+
+	if (opts.json) {
+		const out: Record<string, unknown> = {
+			timing: "duration & source metadata; seconds are source-file seconds",
+			path: mediaPath,
+		};
+		if (size !== undefined) out.size = size;
+		if (!probed) {
+			out.hint = "ffprobe not on PATH — install ffmpeg for duration/resolution/fps/codec";
+		} else {
+			if (p.duration !== undefined) out.duration = p.duration;
+			if (p.width !== undefined) out.width = p.width;
+			if (p.height !== undefined) out.height = p.height;
+			if (p.fps !== undefined) out.fps = p.fps;
+			if (p.vCodec !== undefined) out.vCodec = p.vCodec;
+			if (p.aCodec !== undefined) out.aCodec = p.aCodec;
+			if (p.hasAudio !== undefined) out.hasAudio = p.hasAudio;
+			if (peaks !== undefined) out.peaks = peaks;
+		}
+		console.log(JSON.stringify(out, null, 2));
+		return;
+	}
+
+	console.log(`probe: ${mediaPath}`);
+	if (size !== undefined) console.log(`  size: ${size}B`);
+	if (!probed) {
+		console.log("  ⚠ ffprobe not on PATH — install ffmpeg for duration/resolution/fps/codec");
+		return;
+	}
+	if (p.duration !== undefined) console.log(`  duration: ${fmt(p.duration)}s`);
+	if (p.width && p.height) {
+		console.log(`  resolution: ${p.width}×${p.height}${p.fps ? ` @ ${p.fps}fps` : ""}`);
+	}
+	if (p.vCodec) console.log(`  video codec: ${p.vCodec}`);
+	console.log(`  audio: ${p.hasAudio ? (p.aCodec ?? "yes") : "none"}`);
+	if (peaks !== undefined) console.log(`  peaks: ${peaks.length} buckets`);
 }
 
 /**
@@ -1061,7 +1175,10 @@ Semantic commands built on these ops (prefer them over hand-computing ranges):
   foxscreen edit add-captions   <project> <transcript.json> [--max-words 5] [--track 1]
 
 Media bin (separate from the ops batch — these are their own subcommands, not TimelineOps):
-  foxscreen edit add-media <project.foxscreen> <sourcePath> [--name X] [--duration secs] [--out p]
+  foxscreen edit add-media <project.foxscreen> <sourcePath> [--name X] [--duration secs]
+      [--no-probe] [--peaks N] [--out p]   # --probe (default) fills duration/resolution/fps/codec
+      # via ffprobe + an N-bucket (default 400) audio envelope; degrades to size-only offline.
+  foxscreen edit probe <mediaPath> [--peaks N] [--json]   # read source metadata, write nothing
   foxscreen edit remove-media <project.foxscreen> <assetId> [--out p]
 add-media dedups by sourcePath (re-adding the same path updates name/duration in place) and returns
 the new/updated asset's id — reference it as a clip's "assetId" (or just pass sourcePath to addClip).`;
