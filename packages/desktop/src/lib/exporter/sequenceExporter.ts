@@ -52,8 +52,9 @@ import type { TimelineTrack } from "@/components/video-editor/timeline/trackMode
 import {
 	type ActiveTransition,
 	activeTransitions,
-	crossfadeAlpha,
 	type Transition,
+	transitionDraw,
+	transitionKind,
 } from "@/components/video-editor/timeline/transitionModel";
 import type { TrimRegion } from "@/components/video-editor/types";
 import { getPlatform } from "@/utils/platformUtils";
@@ -260,6 +261,8 @@ function drawContainBitmap(
 	outWidth: number,
 	outHeight: number,
 	alpha: number,
+	/** Horizontal offset in output pixels (for slide transitions). Defaults to 0. */
+	offsetX = 0,
 ) {
 	const srcW = bitmap.width;
 	const srcH = bitmap.height;
@@ -267,7 +270,7 @@ function drawContainBitmap(
 	const scale = Math.min(outWidth / srcW, outHeight / srcH);
 	const drawW = srcW * scale;
 	const drawH = srcH * scale;
-	const dx = (outWidth - drawW) / 2;
+	const dx = (outWidth - drawW) / 2 + offsetX;
 	const dy = (outHeight - drawH) / 2;
 	const prevAlpha = ctx.globalAlpha;
 	ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
@@ -911,18 +914,45 @@ export class SequenceVideoExporter {
 
 		let emitted = 0;
 		try {
+			const kind = transitionKind(transition.transition);
+			const span = window.endSec - window.startSec;
+			const { width: w, height: h } = this.config;
 			for (let i = 0; i < expected && !this.cancelled; i++) {
 				if (this.fatalEncoderError) throw this.fatalEncoderError;
 				clearToBlack(ctx);
 				const timelineSec = (segment.startFrame + i) / this.config.frameRate;
-				const { outgoing, incoming } = crossfadeAlpha(window, timelineSec);
+				const progress = span > 0 ? (timelineSec - window.startSec) / span : 1;
+				const draw = transitionDraw(kind, progress);
 				const ob = outBitmaps.length > 0 ? outBitmaps[Math.min(i, outBitmaps.length - 1)] : null;
 				const ib = inBitmaps.length > 0 ? inBitmaps[Math.min(i, inBitmaps.length - 1)] : null;
-				if (ob && outgoing > 0) {
-					drawContainBitmap(ctx, ob, this.config.width, this.config.height, outgoing);
+				const outDx = draw.slide ? draw.slide.outgoingDx * w : 0;
+				const inDx = draw.slide ? draw.slide.incomingDx * w : 0;
+				if (ob && draw.outgoingAlpha > 0) {
+					drawContainBitmap(ctx, ob, w, h, draw.outgoingAlpha, outDx);
 				}
-				if (ib && incoming > 0) {
-					drawContainBitmap(ctx, ib, this.config.width, this.config.height, incoming);
+				if (ib && draw.incomingAlpha > 0) {
+					if (draw.wipe) {
+						// Reveal the incoming layer only on the grown side of the sweeping edge.
+						// wipe-left (edgeX=p): incoming grows from the LEFT → reveal x ≤ edge.
+						// wipe-right (edgeX=1-p): incoming grows from the RIGHT → reveal x ≥ edge.
+						const edge = draw.wipe.edgeX * w;
+						ctx.save();
+						ctx.beginPath();
+						if (draw.wipe.dir === "left") ctx.rect(0, 0, edge, h);
+						else ctx.rect(edge, 0, w - edge, h);
+						ctx.clip();
+						drawContainBitmap(ctx, ib, w, h, draw.incomingAlpha);
+						ctx.restore();
+					} else {
+						drawContainBitmap(ctx, ib, w, h, draw.incomingAlpha, inDx);
+					}
+				}
+				if (draw.blackAlpha && draw.blackAlpha > 0) {
+					const prev = ctx.globalAlpha;
+					ctx.globalAlpha = Math.max(0, Math.min(1, draw.blackAlpha));
+					ctx.fillStyle = "black";
+					ctx.fillRect(0, 0, w, h);
+					ctx.globalAlpha = prev;
 				}
 				drawTextOverlays(
 					ctx,

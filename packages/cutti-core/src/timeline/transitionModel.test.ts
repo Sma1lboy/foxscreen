@@ -4,11 +4,14 @@ import {
 	activeTransitions,
 	clipsOverlap,
 	crossfadeAlpha,
+	effectiveWindow,
 	findOverlappingPairs,
 	genTransitionId,
 	overlapWindow,
 	type Transition,
 	transitionAt,
+	transitionDraw,
+	transitionKind,
 } from "./transitionModel";
 
 function clip(over: Partial<TimelineClip> = {}): TimelineClip {
@@ -190,5 +193,102 @@ describe("transitionAt", () => {
 	});
 	it("null on a different track", () => {
 		expect(transitionAt([transition], [a, b], 1, 4)).toBeNull();
+	});
+});
+
+describe("transitionKind", () => {
+	it("defaults to crossfade when kind is omitted", () => {
+		expect(transitionKind({ id: "t", fromClipId: "a", toClipId: "b" })).toBe("crossfade");
+	});
+	it("returns the set kind otherwise", () => {
+		expect(transitionKind({ id: "t", fromClipId: "a", toClipId: "b", kind: "wipe-left" })).toBe(
+			"wipe-left",
+		);
+	});
+});
+
+describe("effectiveWindow", () => {
+	// overlap centered at t=5, width 1.0: a=[4,5.5], b=[4.5,6] → [4.5,5.5]
+	const a = clip({ id: "a", startSec: 4, inSec: 0, outSec: 1.5 });
+	const b = clip({ id: "b", startSec: 4.5, inSec: 0, outSec: 1.5 });
+	it("with no durationSec equals overlapWindow (identity fallback)", () => {
+		const t: Transition = { id: "t", fromClipId: "a", toClipId: "b" };
+		expect(effectiveWindow(t, a, b)).toEqual(overlapWindow(a, b));
+	});
+	it("with durationSec=0.4 on a 1.0s overlap centered at 5 → [4.8,5.2]", () => {
+		const t: Transition = { id: "t", fromClipId: "a", toClipId: "b", durationSec: 0.4 };
+		expect(effectiveWindow(t, a, b)).toEqual({ startSec: 4.8, endSec: 5.2 });
+	});
+	it("with durationSec far wider than the overlap clamps to the full overlap", () => {
+		// 0.8s overlap: c=[0,4], d=[3.2,7.2] → overlap [3.2,4]
+		const c = clip({ id: "c", startSec: 0, inSec: 0, outSec: 4 });
+		const d = clip({ id: "d", startSec: 3.2, inSec: 0, outSec: 4 });
+		const t: Transition = { id: "t", fromClipId: "c", toClipId: "d", durationSec: 10 };
+		expect(effectiveWindow(t, c, d)).toEqual(overlapWindow(c, d));
+	});
+	it("returns null when clips no longer overlap (self-heal preserved)", () => {
+		const far = clip({ id: "b", startSec: 20, inSec: 0, outSec: 1.5 });
+		const t: Transition = { id: "t", fromClipId: "a", toClipId: "b", durationSec: 0.4 };
+		expect(effectiveWindow(t, a, far)).toBeNull();
+	});
+});
+
+describe("activeTransitions with durationSec", () => {
+	it("returns the effective (narrowed) window for a durationSec transition", () => {
+		const a = clip({ id: "a", startSec: 4, inSec: 0, outSec: 1.5 }); // [4,5.5]
+		const b = clip({ id: "b", startSec: 4.5, inSec: 0, outSec: 1.5 }); // [4.5,6] → overlap [4.5,5.5], center 5
+		const t: Transition = { id: "t", fromClipId: "a", toClipId: "b", durationSec: 0.4 };
+		const active = activeTransitions([t], [a, b]);
+		expect(active).toHaveLength(1);
+		expect(active[0].window).toEqual({ startSec: 4.8, endSec: 5.2 });
+	});
+});
+
+describe("transitionDraw", () => {
+	it("crossfade matches crossfadeAlpha at p=0/0.5/1", () => {
+		const w = { startSec: 0, endSec: 1 };
+		for (const [p, t] of [
+			[0, 0],
+			[0.5, 0.5],
+			[1, 1],
+		] as const) {
+			const d = transitionDraw("crossfade", p);
+			const cf = crossfadeAlpha(w, t);
+			expect({ o: d.outgoingAlpha, i: d.incomingAlpha }).toEqual({
+				o: cf.outgoing,
+				i: cf.incoming,
+			});
+		}
+	});
+	it("dip-to-black fades to black at the midpoint and back", () => {
+		expect(transitionDraw("dip-to-black", 0.25)).toEqual({
+			outgoingAlpha: 1,
+			incomingAlpha: 0,
+			blackAlpha: 0.5,
+		});
+		expect(transitionDraw("dip-to-black", 0.75)).toEqual({
+			outgoingAlpha: 0,
+			incomingAlpha: 1,
+			blackAlpha: 0.5,
+		});
+		expect(transitionDraw("dip-to-black", 0.5).blackAlpha).toBe(1);
+	});
+	it("wipe-left/right set a hard reveal edge with both layers opaque", () => {
+		const l = transitionDraw("wipe-left", 0.3);
+		expect(l.wipe).toEqual({ edgeX: 0.3, dir: "left" });
+		expect([l.outgoingAlpha, l.incomingAlpha]).toEqual([1, 1]);
+		expect(transitionDraw("wipe-right", 0.3).wipe).toEqual({ edgeX: 0.7, dir: "right" });
+	});
+	it("slide-left starts with incoming off-screen right and swaps at p=1", () => {
+		const start = transitionDraw("slide-left", 0);
+		expect(start.slide?.outgoingDx).toBeCloseTo(0);
+		expect(start.slide?.incomingDx).toBeCloseTo(1);
+		const end = transitionDraw("slide-left", 1);
+		expect(end.slide?.outgoingDx).toBeCloseTo(-1);
+		expect(end.slide?.incomingDx).toBeCloseTo(0);
+	});
+	it("clamps p<0 and p>1 to endpoints", () => {
+		expect(transitionDraw("crossfade", -5)).toEqual({ outgoingAlpha: 1, incomingAlpha: 0 });
+		expect(transitionDraw("crossfade", 5)).toEqual({ outgoingAlpha: 0, incomingAlpha: 1 });
 	});
 });

@@ -406,8 +406,10 @@ export async function cmdEditInspect(
 	}
 	console.log(`transitions: ${live.length} live / ${state.transitions.length} stored`);
 	for (const t of live) {
+		const kind = t.transition.kind ?? "crossfade";
+		const dur = t.transition.durationSec !== undefined ? ` ${fmt(t.transition.durationSec)}s` : "";
 		console.log(
-			`  ${t.transition.id}  ${t.from.id} ⇢ ${t.to.id}  [${fmt(t.window.startSec)}→${fmt(t.window.endSec)}]s`,
+			`  ${t.transition.id}  ${t.from.id} ⇢ ${t.to.id}  [${fmt(t.window.startSec)}→${fmt(t.window.endSec)}]s  ${kind}${dur}`,
 		);
 	}
 	console.log(`markers: ${state.markers.length}`);
@@ -1884,7 +1886,10 @@ Coordinate systems — the one thing to get right:
   { "op": "insertGap",        "trackIndex": 0, "atSec": 5, "durationSec": 2 }        // shift at/after clips right; straddling clip stays
   { "op": "reorderTracks",    "order": [2,0,1] }                                     // order[k]=old index → new index k; clips remap
   { "op": "renameTrack",      "trackIndex": 0, "name": "A-roll" }                    // name:null/"" restores "Track N"; cosmetic
-  { "op": "addTransition",    "fromClipId": "…", "toClipId": "…" }                   // clips must overlap (same track)
+  { "op": "addTransition",    "fromClipId": "…", "toClipId": "…", "kind"?: "crossfade", "durationSec"?: 0.5 }
+      // clips must overlap (same track). kind ∈ {crossfade,dip-to-black,wipe-left,wipe-right,slide-left,slide-right} (default crossfade)
+      // durationSec (TIMELINE sec, >0): transition length centered on + clamped to the overlap. Omit = full overlap.
+  { "op": "setTransition",    "id": "…", "kind"?: "wipe-left", "durationSec"?: 0.75 }  // durationSec:null clears (back to full overlap)
   { "op": "removeTransition", "id": "…" }
   { "op": "addMarker",        "timeSec": 42.1, "durationSec"?: 0, "name"?: "beat drop",
                               "note"?, "color"?: "blue", "kind"?: "comment", "id"? }

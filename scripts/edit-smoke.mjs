@@ -98,7 +98,17 @@ writeFileSync(comp, "<html>v1</html>");
 const gen = join(dir, "generated.mp4");
 writeFileSync(gen, "rendered bytes");
 const withGen = join(dir, "with-gen.foxscreen");
-run("edit", "add-media", withMedia, gen, "--origin", `hyperframes:${comp}`, "--no-probe", "--out", withGen);
+run(
+	"edit",
+	"add-media",
+	withMedia,
+	gen,
+	"--origin",
+	`hyperframes:${comp}`,
+	"--no-probe",
+	"--out",
+	withGen,
+);
 const freshOut = run("edit", "media-status", withGen);
 assert(freshOut.includes('"status": "fresh"'), "just-registered generated asset must be fresh");
 const later = new Date(Date.now() + 2000);
@@ -204,8 +214,26 @@ writeFileSync(
 		editor: { zoomRegions: [], trimRegions: [] },
 		mediaLibrary: [{ id: "w1", name: "a.mp4", path: "/tmp/a.mp4", type: "video" }],
 		timelineClips: [
-			{ id: "A", assetId: "w1", name: "a", sourcePath: "/tmp/a.mp4", trackIndex: 0, startSec: 0, inSec: 0, outSec: 2 },
-			{ id: "B", assetId: "w1", name: "a", sourcePath: "/tmp/a.mp4", trackIndex: 0, startSec: 5, inSec: 0, outSec: 2 },
+			{
+				id: "A",
+				assetId: "w1",
+				name: "a",
+				sourcePath: "/tmp/a.mp4",
+				trackIndex: 0,
+				startSec: 0,
+				inSec: 0,
+				outSec: 2,
+			},
+			{
+				id: "B",
+				assetId: "w1",
+				name: "a",
+				sourcePath: "/tmp/a.mp4",
+				trackIndex: 0,
+				startSec: 5,
+				inSec: 0,
+				outSec: 2,
+			},
 		],
 		tracks: [
 			{ index: 0, name: "Track 1", kind: "video", muted: false, locked: false, solo: false },
@@ -222,9 +250,13 @@ const afterTracks = JSON.parse(readFileSync(closed, "utf8"));
 assert(afterTracks.tracks[0].name === "A-roll", "rename-track must persist the custom lane name");
 assert(afterTracks.tracks[0].customName === "A-roll", "rename-track must set customName");
 const clipB = afterTracks.timelineClips.find((c) => c.id === "B");
-assert(Math.abs(clipB.startSec - 2) < 1e-6, `close-gaps must pull B left to 2s, got ${clipB.startSec}`);
 assert(
-	JSON.stringify(afterTracks.mediaLibrary) === JSON.stringify(JSON.parse(readFileSync(trackProject, "utf8")).mediaLibrary),
+	Math.abs(clipB.startSec - 2) < 1e-6,
+	`close-gaps must pull B left to 2s, got ${clipB.startSec}`,
+);
+assert(
+	JSON.stringify(afterTracks.mediaLibrary) ===
+		JSON.stringify(JSON.parse(readFileSync(trackProject, "utf8")).mediaLibrary),
 	"track ops must round-trip mediaLibrary untouched",
 );
 // insert-gap shifts a lone clip right; reorder-tracks remaps clip trackIndexes.
@@ -479,7 +511,10 @@ assert(
 );
 
 const snapTrim = join(dir, "snap-trim.json");
-writeFileSync(snapTrim, JSON.stringify({ ops: [{ op: "trimClip", clipId: "c1", edge: "end", toSec: 6 }] }));
+writeFileSync(
+	snapTrim,
+	JSON.stringify({ ops: [{ op: "trimClip", clipId: "c1", edge: "end", toSec: 6 }] }),
+);
 const snapMutated = join(dir, "snap-mutated.foxscreen");
 run("edit", "apply", snapped, snapTrim, "--out", snapMutated);
 const snapDiff = JSON.parse(run("edit", "snapshot", "diff", snapMutated, "intro-v1", "--json"));
@@ -500,7 +535,16 @@ assert(snapRestoredData.snapshots.length === 1, "restore must keep the snapshots
 
 const collide = spawnSync(
 	"bun",
-	[...CLI, "edit", "snapshot", "save", snapped, "intro-v1", "--out", join(dir, "collide.foxscreen")],
+	[
+		...CLI,
+		"edit",
+		"snapshot",
+		"save",
+		snapped,
+		"intro-v1",
+		"--out",
+		join(dir, "collide.foxscreen"),
+	],
 	{ encoding: "utf8" },
 );
 assert(
@@ -514,7 +558,8 @@ const snapKeptData = JSON.parse(readFileSync(snapKept, "utf8"));
 const wip = snapKeptData.snapshots.find((s) => s.name === "wip");
 const snapMutatedData = JSON.parse(readFileSync(snapMutated, "utf8"));
 assert(
-	wip && JSON.stringify(wip.timeline.timelineClips) === JSON.stringify(snapMutatedData.timelineClips),
+	wip &&
+		JSON.stringify(wip.timeline.timelineClips) === JSON.stringify(snapMutatedData.timelineClips),
 	"restore --keep-as must checkpoint the pre-restore timeline",
 );
 
@@ -628,31 +673,77 @@ if (hasFfmpeg) {
 				{ id: "m1", name: "music.wav", path: music, type: "audio" },
 			],
 			timelineClips: [
-				{ id: "voice", assetId: "v1", name: "tone-gap.wav", sourcePath: wav, trackIndex: 0, startSec: 0, inSec: 0, outSec: 2.4 },
-				{ id: "song", assetId: "m1", name: "music.wav", sourcePath: music, trackIndex: 2, startSec: 0, inSec: 0, outSec: 2.4 },
+				{
+					id: "voice",
+					assetId: "v1",
+					name: "tone-gap.wav",
+					sourcePath: wav,
+					trackIndex: 0,
+					startSec: 0,
+					inSec: 0,
+					outSec: 2.4,
+				},
+				{
+					id: "song",
+					assetId: "m1",
+					name: "music.wav",
+					sourcePath: music,
+					trackIndex: 2,
+					startSec: 0,
+					inSec: 0,
+					outSec: 2.4,
+				},
 			],
 		}),
 	);
 	const ducked = join(dir, "ducked.foxscreen");
-	run("edit", "duck", duckProject, "--music-track", "2", "--hold", "0.3", "--amount", "-12dB", "--out", ducked);
+	run(
+		"edit",
+		"duck",
+		duckProject,
+		"--music-track",
+		"2",
+		"--hold",
+		"0.3",
+		"--amount",
+		"-12dB",
+		"--out",
+		ducked,
+	);
 	const afterDuck = JSON.parse(readFileSync(ducked, "utf8"));
 	const song = afterDuck.timelineClips.find((c) => c.id === "song");
 	const voice = afterDuck.timelineClips.find((c) => c.id === "voice");
 	const vol = song.keyframes?.volume;
-	assert(Array.isArray(vol) && vol.length >= 4, `duck must write a volume envelope on the music clip, got ${JSON.stringify(song.keyframes)}`);
+	assert(
+		Array.isArray(vol) && vol.length >= 4,
+		`duck must write a volume envelope on the music clip, got ${JSON.stringify(song.keyframes)}`,
+	);
 	const vs = vol.map((k) => k.v);
-	assert(Math.min(...vs) < 0.35, `envelope must dip under speech (< 0.35), got min ${Math.min(...vs)}`);
-	assert(Math.max(...vs) > 0.95, `envelope must rest near unity (> 0.95), got max ${Math.max(...vs)}`);
+	assert(
+		Math.min(...vs) < 0.35,
+		`envelope must dip under speech (< 0.35), got min ${Math.min(...vs)}`,
+	);
+	assert(
+		Math.max(...vs) > 0.95,
+		`envelope must rest near unity (> 0.95), got max ${Math.max(...vs)}`,
+	);
 	assert(!voice.keyframes?.volume, "duck must leave the voice clip untouched");
 
 	// inspect-audio: quantitative loudness readout of a clip's source window.
 	const ia = JSON.parse(run("edit", "inspect-audio", duckProject, "--clip", "song"));
-	assert(typeof ia.stats.integratedLufs === "number", `inspect-audio must report a numeric integratedLufs, got ${JSON.stringify(ia.stats)}`);
-	assert(typeof ia.hint === "string" && ia.hint.length > 0, "inspect-audio must print a level hint");
+	assert(
+		typeof ia.stats.integratedLufs === "number",
+		`inspect-audio must report a numeric integratedLufs, got ${JSON.stringify(ia.stats)}`,
+	);
+	assert(
+		typeof ia.hint === "string" && ia.hint.length > 0,
+		"inspect-audio must print a level hint",
+	);
 
 	// media-metadata: add-media --probe fills ffprobe duration/codec + a waveform
 	// envelope; edit probe reads source metadata without touching a project.
-	const findWav = (p) => JSON.parse(readFileSync(p, "utf8")).mediaLibrary.find((m) => m.path === wav);
+	const findWav = (p) =>
+		JSON.parse(readFileSync(p, "utf8")).mediaLibrary.find((m) => m.path === wav);
 
 	const probedProj = join(dir, "probed.foxscreen");
 	run("edit", "add-media", silenceProject, wav, "--peaks", "400", "--out", probedProj);
@@ -686,7 +777,9 @@ if (hasFfmpeg) {
 	run("edit", "add-media", silenceProject, wav, "--no-probe", "--out", noProbeProj);
 	const noProbeEntry = findWav(noProbeProj);
 	assert(
-		noProbeEntry.size > 0 && noProbeEntry.duration === undefined && noProbeEntry.probe === undefined,
+		noProbeEntry.size > 0 &&
+			noProbeEntry.duration === undefined &&
+			noProbeEntry.probe === undefined,
 		"--no-probe must write size only (no duration/probe)",
 	);
 
@@ -763,9 +856,12 @@ if (hasFfmpeg) {
 		).trim();
 	const ffprobeDur = (path) =>
 		Number(
-			execSync(`ffprobe -v error -show_entries format=duration -of csv=p=0 ${JSON.stringify(path)}`, {
-				encoding: "utf8",
-			}).trim(),
+			execSync(
+				`ffprobe -v error -show_entries format=duration -of csv=p=0 ${JSON.stringify(path)}`,
+				{
+					encoding: "utf8",
+				},
+			).trim(),
 		);
 
 	const presetOut = join(dir, "preset.mp4");
@@ -775,11 +871,17 @@ if (hasFfmpeg) {
 
 	const rangeOut = join(dir, "range.mp4");
 	run("edit", "render", vidProject, "--from", "0.5", "--to", "1.5", "--out", rangeOut);
-	assert(Math.abs(ffprobeDur(rangeOut) - 1.0) < 0.4, `--from/--to render must be ~1s, got ${ffprobeDur(rangeOut)}`);
+	assert(
+		Math.abs(ffprobeDur(rangeOut) - 1.0) < 0.4,
+		`--from/--to render must be ~1s, got ${ffprobeDur(rangeOut)}`,
+	);
 
 	const audioOut = join(dir, "mix.wav");
 	run("edit", "render", vidProject, "--audio-only", "--out", audioOut);
-	assert(/pcm_s16le/.test(ffprobeVal(audioOut, "codec_name", "a")), "audio-only wav must be pcm_s16le");
+	assert(
+		/pcm_s16le/.test(ffprobeVal(audioOut, "codec_name", "a")),
+		"audio-only wav must be pcm_s16le",
+	);
 	assert(ffprobeVal(audioOut, "codec_name", "v") === "", "audio-only must have no video stream");
 
 	const dryOut = join(dir, "dry.mp4");
@@ -797,7 +899,18 @@ if (hasFfmpeg) {
 	// mutually-exclusive validation (no ffmpeg spawn needed, but grouped here).
 	const badFlags = spawnSync(
 		"bun",
-		[...CLI, "edit", "render", vidProject, "--crf", "20", "--bitrate", "8M", "--out", join(dir, "z.mp4")],
+		[
+			...CLI,
+			"edit",
+			"render",
+			vidProject,
+			"--crf",
+			"20",
+			"--bitrate",
+			"8M",
+			"--out",
+			join(dir, "z.mp4"),
+		],
 		{ encoding: "utf8" },
 	);
 	assert(
@@ -820,7 +933,20 @@ if (hasFfmpeg) {
 
 	// edit frame: the agent-sight PNG. --no-label avoids a freetype dependency.
 	const stillPng = join(dir, "still.png");
-	run("edit", "frame", vidProject, "--at", "1.0", "--out", stillPng, "--width", "320", "--height", "240", "--no-label");
+	run(
+		"edit",
+		"frame",
+		vidProject,
+		"--at",
+		"1.0",
+		"--out",
+		stillPng,
+		"--width",
+		"320",
+		"--height",
+		"240",
+		"--no-label",
+	);
 	assert(existsSync(stillPng), "edit frame must produce a PNG");
 	assert(/png/.test(ffprobeVal(stillPng, "codec_name")), "edit frame output must be a png");
 	assert(ffprobeVal(stillPng, "width") === "320", "edit frame must honour --width");
@@ -835,19 +961,131 @@ if (hasFfmpeg) {
 	);
 	let hasDrawtext = false;
 	try {
-		hasDrawtext = execSync("ffmpeg -hide_banner -filters", { encoding: "utf8" }).includes("drawtext");
+		hasDrawtext = execSync("ffmpeg -hide_banner -filters", { encoding: "utf8" }).includes(
+			"drawtext",
+		);
 	} catch {}
 	if (hasDrawtext) {
 		const labeled = join(dir, "labeled.png");
-		run("edit", "frame", vidProject, "--at", "1.0", "--out", labeled, "--width", "320", "--height", "240");
+		run(
+			"edit",
+			"frame",
+			vidProject,
+			"--at",
+			"1.0",
+			"--out",
+			labeled,
+			"--width",
+			"320",
+			"--height",
+			"240",
+		);
 		assert(existsSync(labeled), "labelled frame must render when drawtext is available");
 	} else {
 		console.log("  (drawtext filter not found — labelled frame smoke skipped)");
 	}
 }
 
+// transition-types: kind + explicit durationSec on an overlapping pair. addTransition
+// with a narrowed durationSec must serialize kind/durationSec and emit an effective
+// window narrower than the raw overlap; setTransition must update the kind in place.
+const xfProject = join(dir, "xfade.foxscreen");
+writeFileSync(
+	xfProject,
+	JSON.stringify({
+		version: 2,
+		editor: { zoomRegions: [], trimRegions: [] },
+		mediaLibrary: [{ id: "w1", name: "a.mp4", path: "/tmp/a.mp4", type: "video" }],
+		timelineClips: [
+			// overlap [3,5] (width 2.0) so a 0.5s transition narrows to [3.75,4.25].
+			{
+				id: "A",
+				assetId: "w1",
+				name: "a",
+				sourcePath: "/tmp/a.mp4",
+				trackIndex: 0,
+				startSec: 0,
+				inSec: 0,
+				outSec: 5,
+			},
+			{
+				id: "B",
+				assetId: "w1",
+				name: "a",
+				sourcePath: "/tmp/a.mp4",
+				trackIndex: 0,
+				startSec: 3,
+				inSec: 0,
+				outSec: 5,
+			},
+		],
+		tracks: [
+			{ index: 0, name: "Track 1", kind: "video", muted: false, locked: false, solo: false },
+		],
+	}),
+);
+const xfOps = join(dir, "xfade-ops.json");
+writeFileSync(
+	xfOps,
+	JSON.stringify({
+		ops: [
+			{
+				op: "addTransition",
+				fromClipId: "A",
+				toClipId: "B",
+				kind: "dip-to-black",
+				durationSec: 0.5,
+				id: "xf1",
+			},
+		],
+	}),
+);
+const xfEdited = join(dir, "xfade-edited.foxscreen");
+run("edit", "apply", xfProject, xfOps, "--out", xfEdited);
+const xfInspect = JSON.parse(run("edit", "inspect", xfEdited, "--json"));
+const xf = xfInspect.transitions.find((t) => t.id === "xf1");
+assert(
+	xf && xf.kind === "dip-to-black",
+	`addTransition must serialize kind, got ${JSON.stringify(xf)}`,
+);
+assert(xf.durationSec === 0.5, `addTransition must serialize durationSec, got ${xf?.durationSec}`);
+assert(
+	xf.window.endSec - xf.window.startSec < 2 - 1e-9,
+	`durationSec must narrow the window under the 2.0s overlap, got ${JSON.stringify(xf.window)}`,
+);
+// a crossfade transition must NOT serialize the default kind.
+const xfCrossOps = join(dir, "xfade-cross-ops.json");
+writeFileSync(
+	xfCrossOps,
+	JSON.stringify({ ops: [{ op: "addTransition", fromClipId: "A", toClipId: "B", id: "xf2" }] }),
+);
+const xfCross = join(dir, "xfade-cross.foxscreen");
+run("edit", "apply", xfProject, xfCrossOps, "--out", xfCross);
+const xfCrossT = JSON.parse(run("edit", "inspect", xfCross, "--json")).transitions.find(
+	(t) => t.id === "xf2",
+);
+assert(
+	xfCrossT && xfCrossT.kind === undefined,
+	"a crossfade transition must omit the default kind",
+);
+// setTransition changes the kind in place.
+const xfSetOps = join(dir, "xfade-set-ops.json");
+writeFileSync(
+	xfSetOps,
+	JSON.stringify({ ops: [{ op: "setTransition", id: "xf1", kind: "wipe-left" }] }),
+);
+const xfSet = join(dir, "xfade-set.foxscreen");
+run("edit", "apply", xfEdited, xfSetOps, "--out", xfSet);
+const xfSetT = JSON.parse(run("edit", "inspect", xfSet, "--json")).transitions.find(
+	(t) => t.id === "xf1",
+);
+assert(
+	xfSetT && xfSetT.kind === "wipe-left",
+	`setTransition must update the kind, got ${xfSetT?.kind}`,
+);
+
 console.log(
-	"cli edit smoke: inspect/apply/apply-json-delta/inspect-scope/fold-captions/snapshots/add-media/remove-media/atomicity/firstcut-timeline/remove-words/track-ops/markers/chapters/trim-suite" +
+	"cli edit smoke: inspect/apply/apply-json-delta/inspect-scope/fold-captions/snapshots/add-media/remove-media/atomicity/firstcut-timeline/remove-words/track-ops/markers/chapters/trim-suite/transition-types" +
 		(hasFfmpeg ? "/render/fcpxml" : "") +
 		(hasFfmpeg ? "/remove-silence/duck/inspect-audio/probe/render-presets/frame" : "") +
 		" all OK",

@@ -74,7 +74,14 @@ import {
 	trackAtIndex,
 	trackDisplayName,
 } from "./trackModel";
-import { clipsOverlap, genTransitionId, type Transition } from "./transitionModel";
+import {
+	clipsOverlap,
+	genTransitionId,
+	overlapWindow,
+	TRANSITION_KINDS,
+	type Transition,
+	type TransitionKind,
+} from "./transitionModel";
 
 /** The full editable timeline: clips + lanes + crossfades + markers. */
 export interface TimelineState {
@@ -343,7 +350,23 @@ export type TimelineOp =
 			trackIndex: number;
 			name: string | null;
 	  }
-	| { op: "addTransition"; fromClipId: string; toClipId: string; id?: string }
+	| {
+			op: "addTransition";
+			fromClipId: string;
+			toClipId: string;
+			/** Blend style; default "crossfade" (omitted). */
+			kind?: TransitionKind;
+			/** Explicit length in TIMELINE sec, centered on + clamped to the overlap. Must be > 0. */
+			durationSec?: number;
+			id?: string;
+	  }
+	| {
+			/** Change an existing transition in place. `durationSec: null` clears the override. */
+			op: "setTransition";
+			id: string;
+			kind?: TransitionKind;
+			durationSec?: number | null;
+	  }
 	| { op: "removeTransition"; id: string }
 	| {
 			/**
@@ -414,6 +437,16 @@ function findMarker(state: TimelineState, opIndex: number, id: string): Timeline
 		throw new TimelineOpError(opIndex, `no marker "${id}" — existing marker ids: ${ids}`);
 	}
 	return marker;
+}
+
+/** Reject an unknown transition kind with the enum-listing message. */
+function assertTransitionKind(opIndex: number, kind: string): asserts kind is TransitionKind {
+	if (!TRANSITION_KINDS.includes(kind as TransitionKind)) {
+		throw new TimelineOpError(
+			opIndex,
+			`unknown transition kind "${kind}" — valid: ${TRANSITION_KINDS.join(", ")}`,
+		);
+	}
 }
 
 function assertUnlocked(state: TimelineState, opIndex: number, clip: TimelineClip): void {
@@ -1272,14 +1305,79 @@ function applyOne(
 					`a transition between "${from.id}" and "${to.id}" already exists`,
 				);
 			}
+			if (op.kind !== undefined) assertTransitionKind(i, op.kind);
+			if (op.durationSec !== undefined && !(op.durationSec > 0)) {
+				throw new TimelineOpError(i, `durationSec must be > 0 (got ${op.durationSec})`);
+			}
 			const transition: Transition = {
 				id: op.id ?? genTransitionId(),
 				fromClipId: from.id,
 				toClipId: to.id,
 			};
+			// Defaults omitted: never store kind:"crossfade" nor an absent durationSec.
+			if (op.kind !== undefined && op.kind !== "crossfade") transition.kind = op.kind;
+			if (op.durationSec !== undefined) transition.durationSec = op.durationSec;
+			let note = `addTransition ${transition.id} (${from.id} ⇢ ${to.id})`;
+			if (transition.kind !== undefined) note += ` kind=${transition.kind}`;
+			if (op.durationSec !== undefined) {
+				note += ` dur=${op.durationSec.toFixed(2)}s`;
+				// Over-wide durationSec clamps silently via effectiveWindow — warn, don't abort.
+				const overlap = overlapWindow(from, to);
+				const width = overlap ? overlap.endSec - overlap.startSec : 0;
+				if (op.durationSec > width) {
+					note = `⚠ ${note} (durationSec ${op.durationSec.toFixed(2)}s clamped to overlap ${width.toFixed(2)}s)`;
+				}
+			}
 			return {
 				state: { ...state, transitions: [...state.transitions, transition] },
-				note: `addTransition ${transition.id} (${from.id} ⇢ ${to.id})`,
+				note,
+			};
+		}
+		case "setTransition": {
+			const t = state.transitions.find((x) => x.id === op.id);
+			if (!t) {
+				const ids = state.transitions.map((x) => x.id).join(", ") || "(none)";
+				throw new TimelineOpError(i, `no transition "${op.id}" — existing: ${ids}`);
+			}
+			if (op.kind === undefined && op.durationSec === undefined) {
+				throw new TimelineOpError(
+					i,
+					`setTransition ${op.id}: nothing to change (pass kind and/or durationSec)`,
+				);
+			}
+			if (op.kind !== undefined) assertTransitionKind(i, op.kind);
+			if (typeof op.durationSec === "number" && !(op.durationSec > 0)) {
+				throw new TimelineOpError(i, `durationSec must be > 0 (got ${op.durationSec})`);
+			}
+			const next: Transition = { ...t };
+			const changes: string[] = [];
+			if (op.kind !== undefined) {
+				// crossfade written back to undefined keeps the "default omitted" invariant.
+				if (op.kind === "crossfade") delete next.kind;
+				else next.kind = op.kind;
+				changes.push(`kind=${op.kind}`);
+			}
+			let clampNote = "";
+			if (op.durationSec === null) {
+				delete next.durationSec;
+				changes.push("durationSec cleared");
+			} else if (op.durationSec !== undefined) {
+				next.durationSec = op.durationSec;
+				changes.push(`dur=${op.durationSec.toFixed(2)}s`);
+				const from = state.clips.find((c) => c.id === t.fromClipId);
+				const to = state.clips.find((c) => c.id === t.toClipId);
+				const overlap = from && to ? overlapWindow(from, to) : null;
+				const width = overlap ? overlap.endSec - overlap.startSec : 0;
+				if (op.durationSec > width) {
+					clampNote = ` ⚠ durationSec ${op.durationSec.toFixed(2)}s clamped to overlap ${width.toFixed(2)}s`;
+				}
+			}
+			return {
+				state: {
+					...state,
+					transitions: state.transitions.map((x) => (x.id === op.id ? next : x)),
+				},
+				note: `setTransition ${op.id} ${changes.join(" ")}${clampNote}`,
 			};
 		}
 		case "removeTransition": {

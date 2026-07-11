@@ -596,6 +596,110 @@ describe("applyTimelineOps — tracks & transitions", () => {
 			/already exists/,
 		);
 	});
+
+	// overlap [3,4] (width 1.0): a=[0,4], b=[3,7]
+	const overlapState = () =>
+		state({
+			clips: [clip({ id: "a", startSec: 0, outSec: 4 }), clip({ id: "b", startSec: 3, outSec: 4 })],
+		});
+
+	it("addTransition stores a non-default kind and omits crossfade", () => {
+		const wipe = apply(overlapState(), {
+			op: "addTransition",
+			fromClipId: "a",
+			toClipId: "b",
+			kind: "wipe-left",
+		}).state;
+		expect(wipe.transitions[0].kind).toBe("wipe-left");
+		const xfade = apply(overlapState(), {
+			op: "addTransition",
+			fromClipId: "a",
+			toClipId: "b",
+			kind: "crossfade",
+		}).state;
+		expect(xfade.transitions[0].kind).toBeUndefined();
+	});
+
+	it("addTransition rejects an unknown kind and leaves state untouched (atomic)", () => {
+		const s = overlapState();
+		expect(() =>
+			apply(s, { op: "addTransition", fromClipId: "a", toClipId: "b", kind: "zoom" as never }),
+		).toThrow(/unknown transition kind "zoom" — valid: crossfade, dip-to-black/);
+		expect(s.transitions).toHaveLength(0);
+	});
+
+	it("addTransition rejects durationSec ≤ 0", () => {
+		expect(() =>
+			apply(overlapState(), {
+				op: "addTransition",
+				fromClipId: "a",
+				toClipId: "b",
+				durationSec: 0,
+			}),
+		).toThrow(/durationSec must be > 0 \(got 0\)/);
+		expect(() =>
+			apply(overlapState(), {
+				op: "addTransition",
+				fromClipId: "a",
+				toClipId: "b",
+				durationSec: -1,
+			}),
+		).toThrow(/durationSec must be > 0 \(got -1\)/);
+	});
+
+	it("addTransition with durationSec wider than the overlap clamps with a warning note", () => {
+		const { state: next, applied } = apply(overlapState(), {
+			op: "addTransition",
+			fromClipId: "a",
+			toClipId: "b",
+			durationSec: 5,
+		});
+		expect(next.transitions[0].durationSec).toBe(5);
+		expect(applied[0]).toMatch(/clamped to overlap 1\.00s/);
+	});
+
+	it("setTransition changes kind in place and clears durationSec with null", () => {
+		const withDur = apply(overlapState(), {
+			op: "addTransition",
+			fromClipId: "a",
+			toClipId: "b",
+			kind: "wipe-left",
+			durationSec: 0.5,
+		}).state;
+		const id = withDur.transitions[0].id;
+		const cleared = apply(withDur, {
+			op: "setTransition",
+			id,
+			kind: "crossfade",
+			durationSec: null,
+		}).state;
+		// round-trips to lean crossfade JSON: no kind, no durationSec.
+		expect(cleared.transitions[0]).toEqual({ id, fromClipId: "a", toClipId: "b" });
+	});
+
+	it("setTransition on a missing id lists existing ids; empty change aborts", () => {
+		const withT = apply(overlapState(), {
+			op: "addTransition",
+			fromClipId: "a",
+			toClipId: "b",
+			id: "t1",
+		}).state;
+		expect(() => apply(withT, { op: "setTransition", id: "ghost", kind: "wipe-left" })).toThrow(
+			/no transition "ghost" — existing: t1/,
+		);
+		expect(() => apply(withT, { op: "setTransition", id: "t1" })).toThrow(/nothing to change/);
+	});
+
+	it("removeTransition still drops the transition (regression)", () => {
+		const withT = apply(overlapState(), {
+			op: "addTransition",
+			fromClipId: "a",
+			toClipId: "b",
+			id: "t1",
+		}).state;
+		const gone = apply(withT, { op: "removeTransition", id: "t1" }).state;
+		expect(gone.transitions).toHaveLength(0);
+	});
 });
 
 describe("applyTimelineOps — batch semantics", () => {

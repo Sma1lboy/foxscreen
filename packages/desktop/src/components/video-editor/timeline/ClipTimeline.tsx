@@ -44,6 +44,7 @@ import { getThumbnail, getWaveformPeaks } from "./mediaPreview";
 import { defaultTracksForClips, isTrackLocked, type TimelineTrack } from "./trackModel";
 import {
 	activeTransitions,
+	effectiveWindow,
 	findOverlappingPairs,
 	overlapWindow,
 	type Transition,
@@ -791,9 +792,15 @@ export const ClipTimeline = forwardRef<ClipTimelineHandle, ClipTimelineProps>(fu
 			transition: Transition | null;
 		}> = [];
 		for (const pair of findOverlappingPairs(clips)) {
-			const window = overlapWindow(pair.from, pair.to);
-			if (!window) continue;
 			const key = pairKey(pair.from.id, pair.to.id);
+			const transition = txByPair.get(key) ?? null;
+			// An active transition draws its EFFECTIVE (durationSec-narrowed) window so
+			// the on-screen region matches what export actually blends; a bare overlap
+			// shows the full overlap as the "click to add" affordance.
+			const window = transition
+				? effectiveWindow(transition, pair.from, pair.to)
+				: overlapWindow(pair.from, pair.to);
+			if (!window) continue;
 			regions.push({
 				key,
 				trackIndex: pair.from.trackIndex,
@@ -801,7 +808,7 @@ export const ClipTimeline = forwardRef<ClipTimelineHandle, ClipTimelineProps>(fu
 				endSec: window.endSec,
 				fromId: pair.from.id,
 				toId: pair.to.id,
-				transition: txByPair.get(key) ?? null,
+				transition,
 			});
 		}
 		return regions;
