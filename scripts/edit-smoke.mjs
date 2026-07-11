@@ -508,11 +508,127 @@ if (hasFfmpeg) {
 		"video probe must report fps + vCodec",
 	);
 	assert(vProbe.hasAudio === false, "testsrc mp4 must report hasAudio:false");
+
+	// render-presets: preset/codec/range/audio-only/dry-run/json + the `edit frame` sight primitive.
+	const vsrc = join(dir, "vid.mp4");
+	execSync(
+		`ffmpeg -v error -f lavfi -i "testsrc=size=320x240:rate=15:duration=2" -pix_fmt yuv420p ${JSON.stringify(vsrc)}`,
+		{ stdio: "ignore" },
+	);
+	const vidProject = join(dir, "vid.foxscreen");
+	writeFileSync(
+		vidProject,
+		JSON.stringify({
+			version: 2,
+			editor: { zoomRegions: [], trimRegions: [] },
+			mediaLibrary: [{ id: "v1", name: "vid.mp4", path: vsrc, type: "video" }],
+			timelineClips: [
+				{
+					id: "c1",
+					assetId: "v1",
+					name: "vid.mp4",
+					sourcePath: vsrc,
+					trackIndex: 0,
+					startSec: 0,
+					inSec: 0,
+					outSec: 2,
+				},
+			],
+		}),
+	);
+	const ffprobeVal = (path, entry, stream = "v") =>
+		execSync(
+			`ffprobe -v error -select_streams ${stream} -show_entries stream=${entry} -of csv=p=0 ${JSON.stringify(path)}`,
+			{ encoding: "utf8" },
+		).trim();
+	const ffprobeDur = (path) =>
+		Number(
+			execSync(`ffprobe -v error -show_entries format=duration -of csv=p=0 ${JSON.stringify(path)}`, {
+				encoding: "utf8",
+			}).trim(),
+		);
+
+	const presetOut = join(dir, "preset.mp4");
+	run("edit", "render", vidProject, "--preset", "preview-proxy", "--out", presetOut);
+	assert(/h264/.test(ffprobeVal(presetOut, "codec_name")), "preset render must encode h264");
+	assert(Math.abs(ffprobeDur(presetOut) - 2.0) < 0.4, "preset render duration must be ~2s");
+
+	const rangeOut = join(dir, "range.mp4");
+	run("edit", "render", vidProject, "--from", "0.5", "--to", "1.5", "--out", rangeOut);
+	assert(Math.abs(ffprobeDur(rangeOut) - 1.0) < 0.4, `--from/--to render must be ~1s, got ${ffprobeDur(rangeOut)}`);
+
+	const audioOut = join(dir, "mix.wav");
+	run("edit", "render", vidProject, "--audio-only", "--out", audioOut);
+	assert(/pcm_s16le/.test(ffprobeVal(audioOut, "codec_name", "a")), "audio-only wav must be pcm_s16le");
+	assert(ffprobeVal(audioOut, "codec_name", "v") === "", "audio-only must have no video stream");
+
+	const dryOut = join(dir, "dry.mp4");
+	const dry = run("edit", "render", vidProject, "--dry-run", "--out", dryOut);
+	assert(/plan:/.test(dry) && !existsSync(dryOut), "--dry-run must print a plan and write no file");
+
+	const jsonOut = join(dir, "rj.mp4");
+	const rjson = JSON.parse(run("edit", "render", vidProject, "--json", "--out", jsonOut));
+	assert(
+		rjson.path === jsonOut && typeof rjson.durationSec === "number" && rjson.codec === "h264",
+		"render --json must report path/durationSec/codec",
+	);
+	assert(Array.isArray(rjson.warnings), "render --json must carry a warnings array");
+
+	// mutually-exclusive validation (no ffmpeg spawn needed, but grouped here).
+	const badFlags = spawnSync(
+		"bun",
+		[...CLI, "edit", "render", vidProject, "--crf", "20", "--bitrate", "8M", "--out", join(dir, "z.mp4")],
+		{ encoding: "utf8" },
+	);
+	assert(
+		badFlags.status !== 0 && /mutually exclusive/.test(badFlags.stderr),
+		"--crf + --bitrate together must error",
+	);
+
+	// hevc only if the encoder is present in this ffmpeg build.
+	let hasHevc = false;
+	try {
+		hasHevc = execSync("ffmpeg -hide_banner -encoders", { encoding: "utf8" }).includes("libx265");
+	} catch {}
+	if (hasHevc) {
+		const hevcOut = join(dir, "hevc.mp4");
+		run("edit", "render", vidProject, "--codec", "hevc", "--out", hevcOut);
+		assert(/hevc|h265/.test(ffprobeVal(hevcOut, "codec_name")), "hevc render must encode hevc");
+	} else {
+		console.log("  (libx265 not found — hevc render smoke skipped)");
+	}
+
+	// edit frame: the agent-sight PNG. --no-label avoids a freetype dependency.
+	const stillPng = join(dir, "still.png");
+	run("edit", "frame", vidProject, "--at", "1.0", "--out", stillPng, "--width", "320", "--height", "240", "--no-label");
+	assert(existsSync(stillPng), "edit frame must produce a PNG");
+	assert(/png/.test(ffprobeVal(stillPng, "codec_name")), "edit frame output must be a png");
+	assert(ffprobeVal(stillPng, "width") === "320", "edit frame must honour --width");
+	const frameBad = spawnSync(
+		"bun",
+		[...CLI, "edit", "frame", vidProject, "--at", "999", "--out", join(dir, "x.png")],
+		{ encoding: "utf8" },
+	);
+	assert(
+		frameBad.status !== 0 && /no video clip at/.test(frameBad.stderr),
+		"edit frame past the end must error",
+	);
+	let hasDrawtext = false;
+	try {
+		hasDrawtext = execSync("ffmpeg -hide_banner -filters", { encoding: "utf8" }).includes("drawtext");
+	} catch {}
+	if (hasDrawtext) {
+		const labeled = join(dir, "labeled.png");
+		run("edit", "frame", vidProject, "--at", "1.0", "--out", labeled, "--width", "320", "--height", "240");
+		assert(existsSync(labeled), "labelled frame must render when drawtext is available");
+	} else {
+		console.log("  (drawtext filter not found — labelled frame smoke skipped)");
+	}
 }
 
 console.log(
 	"cli edit smoke: inspect/apply/apply-json-delta/inspect-scope/fold-captions/snapshots/add-media/remove-media/atomicity/firstcut-timeline/remove-words" +
 		(hasFfmpeg ? "/render/fcpxml" : "") +
-		(hasFfmpeg ? "/remove-silence/probe" : "") +
+		(hasFfmpeg ? "/remove-silence/probe/render-presets/frame" : "") +
 		" all OK",
 );

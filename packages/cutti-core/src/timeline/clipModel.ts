@@ -462,6 +462,34 @@ export function clipSourceTimeAt(clip: TimelineClip, timelineSec: number): numbe
 }
 
 /**
+ * The clips overlapping the TIMELINE window `[fromSec, toSec)`, each trimmed to
+ * the window and rebased so `fromSec` becomes timeline 0 — the render-range
+ * primitive (`edit render --from/--to`). Speed-aware: a clip straddling an edge
+ * keeps its `speed`, and its source in/out points move to match the trimmed
+ * span (`clipSourceTimeAt` at each overlap edge). Clips fully outside the
+ * window are dropped. Pure — order preserved.
+ */
+export function clipsInTimeWindow(
+	clips: TimelineClip[],
+	fromSec: number,
+	toSec: number,
+): TimelineClip[] {
+	const out: TimelineClip[] = [];
+	for (const c of clips) {
+		const overlapStart = Math.max(c.startSec, fromSec);
+		const overlapEnd = Math.min(clipEndSec(c), toSec);
+		if (overlapEnd - overlapStart <= 1e-6) continue;
+		out.push({
+			...c,
+			startSec: overlapStart - fromSec,
+			inSec: clipSourceTimeAt(c, overlapStart),
+			outSec: clipSourceTimeAt(c, overlapEnd),
+		});
+	}
+	return out;
+}
+
+/**
  * Playback gain (0–1) for a clip at an absolute timeline time. Returns `0`
  * outside the clip span or when muted; otherwise the clip's `volume`
  * (default 1) shaped by a linear fade envelope — ramping 0→1 across the

@@ -55,6 +55,7 @@ import {
 	cmdEditAddMedia,
 	cmdEditApply,
 	cmdEditExportFcpxml,
+	cmdEditFrame,
 	cmdEditInspect,
 	cmdEditInspectColor,
 	cmdEditMediaStatus,
@@ -67,6 +68,7 @@ import {
 	EDIT_OPS_HELP,
 	writeFreshEditorProject,
 } from "./edit";
+import { resolvePreset } from "./render";
 import {
 	cmdEditSnapshotDelete,
 	cmdEditSnapshotDiff,
@@ -258,6 +260,13 @@ Usage:
   foxscreen edit add-captions   <project.foxscreen> <transcript.json>
       [--max-words 5] [--track 1] [--font-size 48] [--color "#FFF"] [--source <path>] [--out p]
   foxscreen edit render         <project.foxscreen> [--out render.mp4] [--width 1280] [--height 720] [--fps 30]
+      [--preset h264-web|youtube-1080p|yt-shorts|preview-proxy|hevc-4k|master-prores|./p.json]
+      [--codec h264|hevc|prores] [--crf 0-51 | --bitrate 12M] [--prores-profile hq]
+      [--audio-codec aac|pcm_s16le|mp3] [--audio-bitrate 256k]
+      [--from <timelineSec>] [--to <timelineSec>]   # half-open [from,to); TIMELINE seconds
+      [--audio-only] [--dry-run] [--json]           # audio-only needs a .wav/.m4a/.mp3 out
+  foxscreen edit frame          <project.foxscreen> --at <timelineSec> [--out frame.png]
+      [--width 1280] [--height 720] [--no-label]    # one PNG of the top clip (agent sight)
   foxscreen edit inspect-color  <project.foxscreen> --at <timelineSec>   # 量化读色(luma/RGB/饱和/冷暖)
   foxscreen edit sync           <project.foxscreen> <refClipId> <targetClipId>
       [--window 30] [--min-confidence 0.35] [--apply] [--out p]   # 多机位音频对齐
@@ -279,6 +288,15 @@ function flag(rest: string[], name: string, fallback: string): string {
 function flagOpt(rest: string[], name: string): string | undefined {
 	const i = rest.indexOf(name);
 	return i >= 0 && rest[i + 1] ? rest[i + 1] : undefined;
+}
+
+/** Numeric flag: undefined when absent, throws (naming the flag) when non-finite. */
+function flagNum(rest: string[], name: string): number | undefined {
+	const v = flagOpt(rest, name);
+	if (v === undefined) return undefined;
+	const n = Number(v);
+	if (!Number.isFinite(n)) throw new Error(`${name} must be a number, got ${JSON.stringify(v)}`);
+	return n;
 }
 
 async function main(): Promise<void> {
@@ -490,11 +508,56 @@ async function main(): Promise<void> {
 				return cmdEditInspectColor(args[0], at);
 			}
 			if (sub === "render" && args[0]) {
+				const audioOnly = args.includes("--audio-only");
+				const out = flag(args, "--out", "render.mp4");
+				const ext = out.slice(out.lastIndexOf(".") + 1).toLowerCase();
+				if (audioOnly && !["wav", "m4a", "mp3", "aac", "flac", "oga", "ogg"].includes(ext)) {
+					throw new Error(
+						`--audio-only needs an audio out path (.wav/.m4a/.mp3), got ${JSON.stringify(out)}`,
+					);
+				}
+				// Audio-only output should match its container: .wav → pcm, .mp3 → mp3, else aac.
+				let audioCodec = flagOpt(args, "--audio-codec");
+				if (audioOnly && audioCodec === undefined) {
+					audioCodec = ext === "wav" ? "pcm_s16le" : ext === "mp3" ? "mp3" : "aac";
+				}
+				const presetName = flagOpt(args, "--preset");
+				let presetJson: unknown;
+				if (presetName !== undefined && presetName.endsWith(".json")) {
+					presetJson = JSON.parse(await readFile(presetName, "utf8"));
+				}
+				const preset = resolvePreset({
+					presetName,
+					presetJson,
+					codec: flagOpt(args, "--codec"),
+					crf: flagNum(args, "--crf"),
+					bitrate: flagOpt(args, "--bitrate"),
+					proresProfile: flagOpt(args, "--prores-profile"),
+					audioCodec,
+					audioBitrate: flagOpt(args, "--audio-bitrate"),
+				});
 				return cmdEditRender(args[0], {
-					outPath: flag(args, "--out", "render.mp4"),
-					width: Number(flag(args, "--width", "1280")),
-					height: Number(flag(args, "--height", "720")),
-					fps: Number(flag(args, "--fps", "30")),
+					outPath: out,
+					width: flagNum(args, "--width") ?? 1280,
+					height: flagNum(args, "--height") ?? 720,
+					fps: flagNum(args, "--fps") ?? 30,
+					preset,
+					from: flagNum(args, "--from"),
+					to: flagNum(args, "--to"),
+					audioOnly,
+					dryRun: args.includes("--dry-run"),
+					json: args.includes("--json"),
+				});
+			}
+			if (sub === "frame" && args[0]) {
+				const at = flagNum(args, "--at");
+				if (at === undefined || at < 0) throw new Error("--at must be a timeline second >= 0");
+				return cmdEditFrame(args[0], {
+					atSec: at,
+					outPath: flag(args, "--out", "frame.png"),
+					width: flagNum(args, "--width") ?? 1280,
+					height: flagNum(args, "--height") ?? 720,
+					label: !args.includes("--no-label"),
 				});
 			}
 			if (sub === "sync" && args[0] && args[1] && args[2]) {

@@ -36,7 +36,7 @@ import {
 	trackGaps,
 } from "@foxscreen/cutti-core/timeline";
 import { extractPeaks, probeMedia } from "./probe";
-import { probeColorStats, renderProxy } from "./render";
+import { probeColorStats, type RenderOptions, renderFrame, renderProxy } from "./render";
 import { computeAudioOffset } from "./sync";
 import { parseCaptions } from "./transcribe";
 
@@ -605,15 +605,100 @@ export async function cmdEditExportFcpxml(
  */
 export async function cmdEditRender(
 	projectPath: string,
-	opts: { outPath: string; width: number; height: number; fps: number },
+	opts: RenderOptions & { json: boolean },
 ): Promise<void> {
 	const data = await loadEditorProject(projectPath);
 	const state = timelineStateOf(data);
-	console.log(
-		`rendering proxy: ${state.clips.length} clips, ${fmt(clipsTotalDuration(state.clips))}s → ${opts.width}×${opts.height}@${opts.fps}`,
+	if (!opts.json && !opts.dryRun) {
+		console.log(
+			`rendering proxy: ${state.clips.length} clips, ${fmt(clipsTotalDuration(state.clips))}s → ${opts.width}×${opts.height}@${opts.fps}`,
+		);
+	}
+	const result = await renderProxy(state.clips, opts);
+
+	if (opts.dryRun) {
+		if (opts.json) {
+			console.log(
+				JSON.stringify(
+					{
+						dryRun: true,
+						plan: result.plan,
+						durationSec: round3(result.durationSec),
+						codec: result.codec,
+						container: result.container,
+						audioOnly: result.audioOnly,
+						range: result.range,
+						warnings: result.warnings,
+					},
+					null,
+					2,
+				),
+			);
+		} else {
+			console.log(`plan: ${result.plan}`);
+			for (const w of result.warnings) console.log(`  ⚠ ${w}`);
+		}
+		return;
+	}
+
+	const sizeBytes = await stat(opts.outPath).then(
+		(s) => s.size,
+		() => undefined,
 	);
-	const warnings = await renderProxy(state.clips, opts);
-	for (const w of warnings) console.log(`  ⚠ ${w}`);
+	if (opts.json) {
+		console.log(
+			JSON.stringify(
+				{
+					path: opts.outPath,
+					durationSec: round3(result.durationSec),
+					width: opts.width,
+					height: opts.height,
+					fps: opts.fps,
+					codec: result.codec,
+					container: result.container,
+					audioOnly: result.audioOnly,
+					range: result.range,
+					...(sizeBytes !== undefined ? { sizeBytes } : {}),
+					warnings: result.warnings,
+				},
+				null,
+				2,
+			),
+		);
+		return;
+	}
+	for (const w of result.warnings) console.log(`  ⚠ ${w}`);
+	console.log(`saved: ${opts.outPath}`);
+}
+
+/**
+ * `edit frame` — render one PNG of the top clip at a TIMELINE moment (the agent's
+ * SIGHT primitive). Resolves the top clip (like inspect-color), maps to SOURCE
+ * time (speed/trim-aware), and burns a `t=…s` label unless `--no-label`.
+ */
+export async function cmdEditFrame(
+	projectPath: string,
+	opts: { atSec: number; outPath: string; width: number; height: number; label: boolean },
+): Promise<void> {
+	const data = await loadEditorProject(projectPath);
+	const state = timelineStateOf(data);
+	const clip = clipAtTime(state.clips, opts.atSec);
+	if (!clip) {
+		throw new Error(
+			`no video clip at ${fmt(opts.atSec)}s — timeline is [0, ${fmt(clipsTotalDuration(state.clips))})`,
+		);
+	}
+	const sourceSec = clipSourceTimeAt(clip, opts.atSec);
+	await renderFrame(clip.sourcePath, sourceSec, {
+		outPath: opts.outPath,
+		width: opts.width,
+		height: opts.height,
+		label: opts.label ? `t=${fmt(opts.atSec)}s` : undefined,
+	});
+	console.log(
+		`  ✓ frame at ${fmt(opts.atSec)}s (clip ${clip.id}, source ${fmt(sourceSec)}s) → ${opts.width}×${opts.height}`,
+	);
+	console.log("  ⚠ proxy frame: top clip only — no text/transform/grade/lower lanes");
 	console.log(`saved: ${opts.outPath}`);
 }
 

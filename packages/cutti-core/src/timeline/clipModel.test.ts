@@ -16,6 +16,7 @@ import {
 	clipSourceTimeAt,
 	clipSpeed,
 	clipsInMarquee,
+	clipsInTimeWindow,
 	clipsTotalDuration,
 	clipTransform,
 	duplicateClip,
@@ -731,5 +732,42 @@ describe("clipTransform", () => {
 		expect(t.ty).toBe(-12);
 		expect(t.scale).toBe(MAX_CLIP_SCALE);
 		expect(t.rotateRad).toBeCloseTo(Math.PI / 2, 6);
+	});
+});
+
+describe("clipsInTimeWindow (render --from/--to)", () => {
+	// Two back-to-back 5s clips: c1 [0,5), c2 [5,10).
+	const two = [
+		clip({ id: "c1", startSec: 0, inSec: 0, outSec: 5 }),
+		clip({ id: "c2", startSec: 5, inSec: 0, outSec: 5 }),
+	];
+	it("drops clips fully outside the window", () => {
+		const w = clipsInTimeWindow(two, 5, 10);
+		expect(w.map((c) => c.id)).toEqual(["c2"]);
+	});
+	it("rebases a fully-inside clip so `from` becomes timeline 0", () => {
+		const w = clipsInTimeWindow(two, 5, 10);
+		expect(w[0]).toMatchObject({ id: "c2", startSec: 0, inSec: 0, outSec: 5 });
+	});
+	it("trims a clip straddling `from` and moves its source in-point", () => {
+		const w = clipsInTimeWindow(two, 2, 4); // inside c1 only
+		expect(w).toHaveLength(1);
+		expect(w[0]).toMatchObject({ id: "c1", startSec: 0, inSec: 2, outSec: 4 });
+	});
+	it("trims a clip straddling `to`", () => {
+		const w = clipsInTimeWindow(two, 4, 7); // tail of c1 + head of c2
+		expect(w.map((c) => [c.id, c.startSec, c.inSec, c.outSec])).toEqual([
+			["c1", 0, 4, 5],
+			["c2", 1, 0, 2],
+		]);
+	});
+	it("is speed-aware: a 2x clip's source window scales with the trim", () => {
+		// c [0,4) timeline from source [0,8) at 2x. Window [1,3) → source [2,6).
+		const w = clipsInTimeWindow(
+			[clip({ id: "s", startSec: 0, inSec: 0, outSec: 8, speed: 2 })],
+			1,
+			3,
+		);
+		expect(w[0]).toMatchObject({ id: "s", startSec: 0, inSec: 2, outSec: 6, speed: 2 });
 	});
 });
