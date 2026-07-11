@@ -940,3 +940,58 @@ export function splitClipAt(
 	};
 	return [left, right];
 }
+
+/**
+ * Slip a clip's SOURCE window by `bySec` SOURCE seconds (+ = show later
+ * content). `startSec`, timeline duration, and speed are untouched by
+ * construction — same slot, different content underneath. Returns `null` when
+ * the clip has no source timeline (kind text/image) or when `inSec` would go
+ * below 0. `bySec` is SOURCE time (speed does not scale it). Keyframes are
+ * intentionally left in place (clip-relative animation over fixed content).
+ */
+export function slipClipSource(clip: TimelineClip, bySec: number): TimelineClip | null {
+	if (clip.kind === "text" || clip.kind === "image") return null;
+	const inSec = clip.inSec + bySec;
+	if (inSec < 0) return null;
+	return { ...clip, inSec, outSec: clip.outSec + bySec };
+}
+
+/**
+ * Shift every clip whose `startSec >= editPointSec` by `deltaSec` (left edge
+ * clamped at 0), on every track in `trackIndexes`. Half-open convention: a clip
+ * starting exactly at the edit point shifts. `excludeClipId` (the clip being
+ * trimmed) is never moved. Pure — the ripple engine behind
+ * `trimClip{ripple:true}`; same `startSec >= E` predicate family as
+ * {@link rippleDeleteClip}.
+ */
+export function shiftClipsAfter(
+	clips: TimelineClip[],
+	editPointSec: number,
+	deltaSec: number,
+	trackIndexes: Set<number>,
+	excludeClipId?: string,
+): TimelineClip[] {
+	return clips.map((c) =>
+		c.id !== excludeClipId && trackIndexes.has(c.trackIndex) && c.startSec >= editPointSec
+			? { ...c, startSec: Math.max(0, c.startSec + deltaSec) }
+			: c,
+	);
+}
+
+/**
+ * Source media unused beyond the clip's window: `headSec = inSec` (always
+ * knowable), `tailSec = sourceDurationSec − outSec` (undefined when the media
+ * duration is unknown). A negative `tailSec` means the window already over-runs
+ * the media (report it, don't hide it — it freezes/blacks at export). Both are
+ * SOURCE seconds. Returns `null` for clips with no source timeline (text/image).
+ */
+export function clipHandles(
+	clip: TimelineClip,
+	sourceDurationSec?: number,
+): { headSec: number; tailSec?: number } | null {
+	if (clip.kind === "text" || clip.kind === "image") return null;
+	return {
+		headSec: clip.inSec,
+		...(sourceDurationSec !== undefined ? { tailSec: sourceDurationSec - clip.outSec } : {}),
+	};
+}

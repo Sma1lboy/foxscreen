@@ -30,6 +30,8 @@ import {
 	normalizeTimeRanges,
 	rippleDeleteClip,
 	rippleDeleteRanges,
+	shiftClipsAfter,
+	slipClipSource,
 	splitClipAt,
 	type TimelineClip,
 	trackEndSec,
@@ -202,7 +204,45 @@ export type TimelineOp =
 			id?: string;
 	  }
 	| { op: "splitClip"; clipId: string; atSec: number }
-	| { op: "trimClip"; clipId: string; edge: "start" | "end"; toSec: number }
+	| {
+			/**
+			 * Move one edge of a clip to an absolute TIMELINE second. The source
+			 * window follows at source rate (delta × speed). Without `ripple`, only
+			 * this clip changes (a shorter end-trim leaves a gap). With
+			 * `ripple: true`, later material closes up / pushes out: every clip on
+			 * every unlocked track whose `startSec >= the clip's OLD right edge (E)`
+			 * shifts by (newDuration − oldDuration) — for BOTH edges, because a
+			 * ripple start-trim holds the clip's LEFT edge in place (content is
+			 * consumed from the head; `startSec` does not move) so it is always the
+			 * right edge that migrates, and E = the old right edge for both edges. A
+			 * clip on another lane that merely STRADDLES E does not shift (the
+			 * `startSec >= E` predicate, same family as rippleDeleteClip). Extending
+			 * an edge needs source handle room: head room (inSec >= 0) is enforced;
+			 * tail room can't be validated here (media duration is unknown to the
+			 * core) — the CLI warns post-apply. Check `handles` in inspect --json
+			 * before extending.
+			 */
+			op: "trimClip";
+			clipId: string;
+			edge: "start" | "end";
+			toSec: number;
+			ripple?: boolean;
+	  }
+	| {
+			/**
+			 * Slide a clip's SOURCE window by `bySec` SOURCE seconds (+ = show later
+			 * content, − = earlier) while `startSec`, timeline duration, and speed
+			 * stay fixed — same slot, different content. `bySec` is SOURCE time
+			 * (speed does not scale it). Keyframes are clip-relative and
+			 * intentionally do NOT move: slip changes the content under a fixed
+			 * layout/animation. Bounded by handles: inSec >= 0 is enforced; the tail
+			 * bound is the CLI's post-apply warning (media duration unknown here).
+			 * Rejected for text/image clips (no source timeline).
+			 */
+			op: "slipClip";
+			clipId: string;
+			bySec: number;
+	  }
 	| { op: "moveClip"; clipId: string; startSec?: number; trackIndex?: number }
 	| { op: "deleteClip"; clipId: string }
 	| { op: "rippleDeleteClip"; clipId: string }
@@ -605,10 +645,15 @@ function applyOne(
 			const clip = findClip(state, i, op.clipId);
 			assertUnlocked(state, i, clip);
 			assertFinite(i, "toSec", op.toSec);
+			// The edit point E (old right edge) anchors the ripple for BOTH edges.
+			const oldEnd = clipEndSec(clip);
+			const oldDuration = clipDuration(clip);
 			let next: TimelineClip;
 			if (op.edge === "start") {
-				// Move the left edge: startSec shifts, and inSec follows at source
-				// rate (timeline delta × speed) so the right edge stays put.
+				// Move the left edge: inSec follows at source rate (timeline delta ×
+				// speed). Non-ripple physically moves startSec to op.toSec; ripple
+				// HOLDS the left edge (startSec stays) and consumes source from the
+				// head, so only the right edge migrates.
 				const inSec = clipSourceTimeAt(clip, op.toSec);
 				if (inSec < 0) {
 					throw new TimelineOpError(
@@ -617,7 +662,7 @@ function applyOne(
 					);
 				}
 				if (op.toSec < 0) throw new TimelineOpError(i, `left edge must be >= 0, got ${op.toSec}`);
-				next = { ...clip, startSec: op.toSec, inSec };
+				next = op.ripple ? { ...clip, inSec } : { ...clip, startSec: op.toSec, inSec };
 				if (clipDuration(next) < MIN_CLIP_LENGTH) {
 					throw new TimelineOpError(
 						i,
@@ -636,9 +681,70 @@ function applyOne(
 			} else {
 				throw new TimelineOpError(i, `trimClip edge must be "start" or "end"`);
 			}
+			if (!op.ripple) {
+				return {
+					state: { ...state, clips: replaceClip(state.clips, next) },
+					note: `trimClip ${clip.id} ${op.edge} → ${op.toSec}s`,
+				};
+			}
+			// Ripple: later material on every unlocked lane closes up / pushes out
+			// by the clip's duration delta, measured from E (the old right edge).
+			const delta = clipEndSec(next) - oldEnd;
+			const lanes = new Set<number>();
+			for (const t of state.tracks) if (!isTrackLocked(state.tracks, t.index)) lanes.add(t.index);
+			if (delta !== 0) {
+				// Refuse rather than silently skip a clip on a locked lane that would
+				// have to move — silent skips desync A/V (mirrors insertClip).
+				for (const existing of state.clips) {
+					if (existing.id === clip.id) continue;
+					if (!isTrackLocked(state.tracks, existing.trackIndex)) continue;
+					if (existing.startSec >= oldEnd) {
+						throw new TimelineOpError(
+							i,
+							`ripple trim would shift clip "${existing.id}" on locked track ${existing.trackIndex} — unlock it first (setTrack) or drop ripple`,
+						);
+					}
+				}
+			}
+			const shifted = shiftClipsAfter(state.clips, oldEnd, delta, lanes, clip.id);
+			// A zero delta (edge landed where it already was) moves nothing, so the
+			// note must not claim clips "shifted +0.000s".
+			const shiftedCount =
+				delta === 0
+					? 0
+					: state.clips.filter(
+							(c) => c.id !== clip.id && lanes.has(c.trackIndex) && c.startSec >= oldEnd,
+						).length;
+			return {
+				state: { ...state, clips: replaceClip(shifted, next) },
+				note: `trimClip ${clip.id} ${op.edge} → ${op.toSec}s (ripple: ${shiftedCount} clip${
+					shiftedCount === 1 ? "" : "s"
+				} shifted ${delta >= 0 ? "+" : ""}${delta.toFixed(3)}s, ${oldDuration.toFixed(
+					3,
+				)}s→${clipDuration(next).toFixed(3)}s)`,
+			};
+		}
+		case "slipClip": {
+			const clip = findClip(state, i, op.clipId);
+			assertUnlocked(state, i, clip);
+			assertFinite(i, "bySec", op.bySec);
+			if (op.bySec === 0) throw new TimelineOpError(i, "slipClip bySec must be non-zero");
+			if (clip.kind === "text" || clip.kind === "image") {
+				throw new TimelineOpError(
+					i,
+					`clip "${clip.id}" is a ${clip.kind} clip — slip needs a source timeline (video clips only)`,
+				);
+			}
+			const next = slipClipSource(clip, op.bySec);
+			if (!next) {
+				throw new TimelineOpError(
+					i,
+					`slip by ${op.bySec}s would need source before 0 (inSec ${(clip.inSec + op.bySec).toFixed(3)}) — head handle is ${clip.inSec}s`,
+				);
+			}
 			return {
 				state: { ...state, clips: replaceClip(state.clips, next) },
-				note: `trimClip ${clip.id} ${op.edge} → ${op.toSec}s`,
+				note: `slipClip ${clip.id} by ${op.bySec >= 0 ? "+" : ""}${op.bySec.toFixed(3)}s: src[${clip.inSec.toFixed(1)}→${clip.outSec.toFixed(1)}] → src[${next.inSec.toFixed(1)}→${next.outSec.toFixed(1)}]`,
 			};
 		}
 		case "moveClip": {

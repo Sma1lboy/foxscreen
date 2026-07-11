@@ -808,3 +808,257 @@ describe("applyTimelineOps — marker ops", () => {
 		expect(next.markers).toEqual(s.markers);
 	});
 });
+
+describe("applyTimelineOps — trimClip ripple + slipClip", () => {
+	// Three back-to-back clips on track 0 (each 5s), plus an overlay on track 1.
+	function rippleState(): TimelineState {
+		return state({
+			clips: [
+				clip({ id: "a", startSec: 0, inSec: 0, outSec: 5 }),
+				clip({ id: "b", startSec: 5, inSec: 0, outSec: 5 }),
+				clip({ id: "c", startSec: 10, inSec: 0, outSec: 5 }),
+				clip({ id: "ov", trackIndex: 1, startSec: 5, inSec: 0, outSec: 5 }),
+			],
+		});
+	}
+
+	it("trimClip end with ripple shortens the clip and shifts later clips on all tracks left by the delta", () => {
+		// a end 5 → 3 (delta -2). Everything with startSec >= 5 (old right edge) shifts -2.
+		const { state: next } = apply(rippleState(), {
+			op: "trimClip",
+			clipId: "a",
+			edge: "end",
+			toSec: 3,
+			ripple: true,
+		});
+		const by = (id: string) => next.clips.find((c) => c.id === id);
+		expect(by("a")?.outSec).toBe(3);
+		expect(by("b")?.startSec).toBe(3);
+		expect(by("c")?.startSec).toBe(8);
+		expect(by("ov")?.startSec).toBe(3); // overlay lane shifts too (whole-timeline)
+	});
+
+	it("trimClip end with ripple extends the clip and pushes later clips right", () => {
+		// a end 5 → 7 (delta +2). Later material pushed right.
+		const { state: next } = apply(rippleState(), {
+			op: "trimClip",
+			clipId: "a",
+			edge: "end",
+			toSec: 7,
+			ripple: true,
+		});
+		const by = (id: string) => next.clips.find((c) => c.id === id);
+		expect(by("a")?.outSec).toBe(7);
+		expect(by("b")?.startSec).toBe(7);
+		expect(by("c")?.startSec).toBe(12);
+	});
+
+	it("trimClip start with ripple holds startSec, consumes head source, and pulls later clips left", () => {
+		// b start-trim to 7 with ripple: startSec stays 5, inSec = 2, new end 5+(5-2)=8.
+		// oldEnd was 10 → delta = 8 - 10 = -2. c (startSec 10 >= oldEnd) shifts -2.
+		const { state: next } = apply(rippleState(), {
+			op: "trimClip",
+			clipId: "b",
+			edge: "start",
+			toSec: 7,
+			ripple: true,
+		});
+		const by = (id: string) => next.clips.find((c) => c.id === id);
+		expect(by("b")?.startSec).toBe(5); // left edge HELD
+		expect(by("b")?.inSec).toBe(2); // head source consumed
+		expect(clipEndSec(by("b") as TimelineClip)).toBe(8);
+		expect(by("c")?.startSec).toBe(8); // 10 - 2
+		expect(by("a")?.startSec).toBe(0); // before the edit point: untouched
+	});
+
+	it("trimClip start with ripple on a 2x-speed clip consumes source at 2x per timeline second", () => {
+		const s = state({
+			clips: [clip({ id: "x", startSec: 0, inSec: 0, outSec: 10, speed: 2 })], // [0,5) timeline
+		});
+		const { state: next } = apply(s, {
+			op: "trimClip",
+			clipId: "x",
+			edge: "start",
+			toSec: 1,
+			ripple: true,
+		});
+		// 1 timeline second at 2x → 2 source seconds consumed from the head.
+		expect(next.clips[0].inSec).toBe(2);
+		expect(next.clips[0].startSec).toBe(0); // held
+	});
+
+	it("trimClip ripple refuses when a clip on a locked track would shift, naming the clip and track", () => {
+		const s = rippleState();
+		const locked = {
+			...s,
+			tracks: s.tracks.map((t) => (t.index === 1 ? { ...t, locked: true } : t)),
+		};
+		expect(() =>
+			apply(locked, { op: "trimClip", clipId: "a", edge: "end", toSec: 3, ripple: true }),
+		).toThrow(/ripple trim would shift clip "ov" on locked track 1/);
+	});
+
+	it("trimClip ripple leaves a straddling clip on another track unshifted", () => {
+		// Overlay STRADDLES the edit point (starts before oldEnd=5) → startSec < E → no shift.
+		const s = state({
+			clips: [
+				clip({ id: "a", startSec: 0, inSec: 0, outSec: 5 }),
+				clip({ id: "straddle", trackIndex: 1, startSec: 3, inSec: 0, outSec: 5 }), // [3,8)
+			],
+		});
+		const { state: next } = apply(s, {
+			op: "trimClip",
+			clipId: "a",
+			edge: "end",
+			toSec: 3,
+			ripple: true,
+		});
+		expect(next.clips.find((c) => c.id === "straddle")?.startSec).toBe(3);
+	});
+
+	it("trimClip without ripple leaves a gap and touches nothing else", () => {
+		const { state: next } = apply(rippleState(), {
+			op: "trimClip",
+			clipId: "a",
+			edge: "end",
+			toSec: 3,
+		});
+		expect(next.clips.find((c) => c.id === "a")?.outSec).toBe(3);
+		expect(next.clips.find((c) => c.id === "b")?.startSec).toBe(5); // unchanged → gap
+		expect(next.clips.find((c) => c.id === "c")?.startSec).toBe(10);
+	});
+
+	it("trimClip ripple note reports how many clips shifted and by how much", () => {
+		const { applied } = apply(rippleState(), {
+			op: "trimClip",
+			clipId: "a",
+			edge: "end",
+			toSec: 3,
+			ripple: true,
+		});
+		expect(applied[0]).toMatch(/ripple: 3 clips shifted -2\.000s/);
+	});
+
+	it("slipClip shifts the source window and nothing else", () => {
+		const s = state({ clips: [clip({ id: "c1", startSec: 4, inSec: 3, outSec: 8 })] });
+		const { state: next, applied } = apply(s, { op: "slipClip", clipId: "c1", bySec: 2 });
+		expect(next.clips[0]).toMatchObject({ startSec: 4, inSec: 5, outSec: 10 });
+		expect(applied[0]).toMatch(/slipClip c1 by \+2\.000s/);
+	});
+
+	it("slipClip fails past source 0 naming the head handle", () => {
+		const s = state({ clips: [clip({ id: "c1", inSec: 1, outSec: 5 })] });
+		expect(() => apply(s, { op: "slipClip", clipId: "c1", bySec: -2 })).toThrow(
+			/head handle is 1s/,
+		);
+	});
+
+	it("slipClip rejects a zero shift", () => {
+		expect(() => apply(state(), { op: "slipClip", clipId: "c1", bySec: 0 })).toThrow(
+			/bySec must be non-zero/,
+		);
+	});
+
+	it("slipClip rejects text and image clips", () => {
+		const s = state({ clips: [clip({ id: "t", kind: "text", inSec: 0, outSec: 5 })] });
+		expect(() => apply(s, { op: "slipClip", clipId: "t", bySec: 1 })).toThrow(
+			/is a text clip — slip needs a source timeline/,
+		);
+		const si = state({ clips: [clip({ id: "im", kind: "image", inSec: 0, outSec: 5 })] });
+		expect(() => apply(si, { op: "slipClip", clipId: "im", bySec: 1 })).toThrow(/is a image clip/);
+	});
+
+	it("slipClip on a locked track is rejected", () => {
+		const s = state();
+		const locked = {
+			...s,
+			tracks: s.tracks.map((t) => (t.index === 0 ? { ...t, locked: true } : t)),
+		};
+		expect(() => apply(locked, { op: "slipClip", clipId: "c1", bySec: 1 })).toThrow(
+			/locked track 0/,
+		);
+	});
+
+	it("slipClip does not move keyframes (clip-relative animation stays put)", () => {
+		const s = state({
+			clips: [
+				clip({
+					id: "c1",
+					inSec: 0,
+					outSec: 5,
+					keyframes: {
+						opacity: [
+							{ t: 0, v: 1 },
+							{ t: 2, v: 0 },
+						],
+					},
+				}),
+			],
+		});
+		const { state: next } = apply(s, { op: "slipClip", clipId: "c1", bySec: 1 });
+		expect(next.clips[0].keyframes).toEqual({
+			opacity: [
+				{ t: 0, v: 1 },
+				{ t: 2, v: 0 },
+			],
+		});
+	});
+
+	it("roll recipe: [trim A end, trim B start] moves the boundary and keeps program duration", () => {
+		const s = state({
+			clips: [
+				clip({ id: "a", startSec: 0, inSec: 0, outSec: 5 }), // [0,5)
+				clip({ id: "b", startSec: 5, inSec: 0, outSec: 5 }), // [5,10)
+			],
+		});
+		const before = 10;
+		const { state: next } = apply(
+			s,
+			{ op: "trimClip", clipId: "a", edge: "end", toSec: 6 },
+			{ op: "trimClip", clipId: "b", edge: "start", toSec: 6 },
+		);
+		const a = next.clips.find((c) => c.id === "a") as TimelineClip;
+		const b = next.clips.find((c) => c.id === "b") as TimelineClip;
+		expect(clipEndSec(a)).toBe(6);
+		expect(b.startSec).toBe(6);
+		expect(clipEndSec(b)).toBe(before); // program duration unchanged
+	});
+
+	it("slide recipe: [trim A end, move B, trim C start] keeps program duration", () => {
+		const s = state({
+			clips: [
+				clip({ id: "a", startSec: 0, inSec: 0, outSec: 4 }), // [0,4)
+				clip({ id: "b", startSec: 4, inSec: 0, outSec: 3 }), // [4,7)
+				clip({ id: "c", startSec: 7, inSec: 0, outSec: 4 }), // [7,11)
+			],
+		});
+		// Slide B one second later: A grows to 5, B → [5,8), C starts at 8.
+		const { state: next } = apply(
+			s,
+			{ op: "trimClip", clipId: "a", edge: "end", toSec: 5 },
+			{ op: "moveClip", clipId: "b", startSec: 5 },
+			{ op: "trimClip", clipId: "c", edge: "start", toSec: 8 },
+		);
+		const c = next.clips.find((x) => x.id === "c") as TimelineClip;
+		expect(next.clips.find((x) => x.id === "b")?.startSec).toBe(5);
+		expect(c.startSec).toBe(8);
+		expect(clipEndSec(c)).toBe(11); // program end unchanged
+	});
+
+	it("atomicity: roll recipe where B's trim underflows MIN_CLIP_LENGTH leaves state unchanged", () => {
+		const s = state({
+			clips: [
+				clip({ id: "a", startSec: 0, inSec: 0, outSec: 5 }),
+				clip({ id: "b", startSec: 5, inSec: 0, outSec: 5 }),
+			],
+		});
+		// A end → 6 succeeds, but B start → 9.95 leaves B < 0.1s: whole batch aborts.
+		expect(() =>
+			apply(
+				s,
+				{ op: "trimClip", clipId: "a", edge: "end", toSec: 6 },
+				{ op: "trimClip", clipId: "b", edge: "start", toSec: 9.95 },
+			),
+		).toThrow(TimelineOpError);
+	});
+});

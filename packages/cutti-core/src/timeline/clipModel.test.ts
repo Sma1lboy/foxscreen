@@ -9,6 +9,7 @@ import {
 	clipCrop,
 	clipDuration,
 	clipEndSec,
+	clipHandles,
 	clipOpacity,
 	clipRotationDeg,
 	clipScale,
@@ -36,6 +37,8 @@ import {
 	pasteClipsAt,
 	rippleDeleteClip,
 	rippleDeleteRanges,
+	shiftClipsAfter,
+	slipClipSource,
 	splitClipAt,
 	type TimelineClip,
 	trackEndSec,
@@ -777,5 +780,74 @@ describe("clipsInTimeWindow (render --from/--to)", () => {
 			3,
 		);
 		expect(w[0]).toMatchObject({ id: "s", startSec: 0, inSec: 2, outSec: 6, speed: 2 });
+	});
+});
+
+describe("slipClipSource", () => {
+	it("shifts in/out together and keeps startSec, duration, speed", () => {
+		const c = clip({ startSec: 4, inSec: 3, outSec: 8, speed: 2 });
+		const s = slipClipSource(c, 2);
+		expect(s).not.toBeNull();
+		expect(s).toMatchObject({ startSec: 4, inSec: 5, outSec: 10, speed: 2 });
+		// timeline duration is (outSec - inSec) / speed = unchanged.
+		expect(clipDuration(s as TimelineClip)).toBe(clipDuration(c));
+	});
+
+	it("returns null when inSec would go below 0", () => {
+		expect(slipClipSource(clip({ inSec: 1, outSec: 5 }), -2)).toBeNull();
+	});
+
+	it("returns null for text and image clips", () => {
+		expect(slipClipSource(clip({ kind: "text" }), 1)).toBeNull();
+		expect(slipClipSource(clip({ kind: "image" }), 1)).toBeNull();
+	});
+
+	it("does not scale bySec by speed (source-domain by definition)", () => {
+		const s = slipClipSource(clip({ inSec: 0, outSec: 4, speed: 4 }), 1);
+		expect(s?.inSec).toBe(1);
+		expect(s?.outSec).toBe(5);
+	});
+});
+
+describe("clipHandles", () => {
+	it("reports headSec=inSec and tailSec from a known media duration", () => {
+		const h = clipHandles(clip({ inSec: 3.2, outSec: 9.2 }), 10);
+		expect(h?.headSec).toBe(3.2);
+		expect(h?.tailSec).toBeCloseTo(0.8, 10);
+	});
+
+	it("omits tailSec when duration unknown and reports negative overrun", () => {
+		expect(clipHandles(clip({ inSec: 2, outSec: 8 }))).toEqual({ headSec: 2 });
+		// window over-runs the media (outSec 8 > duration 6) → negative, not hidden.
+		expect(clipHandles(clip({ inSec: 2, outSec: 8 }), 6)).toEqual({ headSec: 2, tailSec: -2 });
+	});
+
+	it("is null for text/image clips", () => {
+		expect(clipHandles(clip({ kind: "text" }), 10)).toBeNull();
+		expect(clipHandles(clip({ kind: "image" }), 10)).toBeNull();
+	});
+});
+
+describe("shiftClipsAfter", () => {
+	it("moves clips with startSec >= editPoint on selected lanes only, clamps at 0, half-open at the edit point", () => {
+		const clips = [
+			clip({ id: "before", startSec: 1 }),
+			clip({ id: "at", startSec: 5 }), // exactly the edit point → shifts (half-open)
+			clip({ id: "after", startSec: 8 }),
+			clip({ id: "other-lane", trackIndex: 1, startSec: 9 }),
+			clip({ id: "excluded", startSec: 6 }),
+		];
+		const out = shiftClipsAfter(clips, 5, -2, new Set([0]), "excluded");
+		const by = (id: string) => out.find((c) => c.id === id)?.startSec;
+		expect(by("before")).toBe(1); // before E: untouched
+		expect(by("at")).toBe(3); // 5 + (-2)
+		expect(by("after")).toBe(6); // 8 + (-2)
+		expect(by("other-lane")).toBe(9); // lane not selected
+		expect(by("excluded")).toBe(6); // excluded id never moves
+	});
+
+	it("clamps a shifted left edge at 0", () => {
+		const out = shiftClipsAfter([clip({ id: "a", startSec: 1 })], 0, -5, new Set([0]));
+		expect(out[0].startSec).toBe(0);
 	});
 });

@@ -311,6 +311,67 @@ const rippledJson = JSON.parse(readFileSync(rippled, "utf8"));
 const mk2After = rippledJson.markers.find((m) => m.id === "mk-2");
 assert(mk2After && Math.abs(mk2After.timeSec - 41.1) < 1e-6, "marker after the cut shifts left by 1s");
 
+// trim-suite: ripple flag on trimClip shifts downstream clips; slipClip moves
+// the source window while startSec stays byte-identical; inspect --json reports
+// source handles only when the media bin carries a probed duration.
+const rippleOps = join(dir, "ripple-ops.json");
+// trackProject: A [0,2) and B [5,7) on track 0. Ripple end-trim A to 1s (delta -1)
+// must pull B left to 4s (5 + delta).
+writeFileSync(
+	rippleOps,
+	JSON.stringify({ ops: [{ op: "trimClip", clipId: "A", edge: "end", toSec: 1, ripple: true }] }),
+);
+const rippledTrim = join(dir, "rippled.foxscreen");
+const rippleOut = run("edit", "apply", trackProject, rippleOps, "--out", rippledTrim);
+const afterRipple = JSON.parse(readFileSync(rippledTrim, "utf8"));
+assert(
+	Math.abs(afterRipple.timelineClips.find((c) => c.id === "B").startSec - 4) < 1e-6,
+	"ripple trimClip must pull downstream clip B left by the duration delta",
+);
+assert(/ripple: 1 clip shifted/.test(rippleOut), "ripple apply must print the shifted-clip delta");
+
+// slipClip: source window moves, startSec unchanged.
+const slipOps = join(dir, "slip-ops.json");
+writeFileSync(slipOps, JSON.stringify({ ops: [{ op: "slipClip", clipId: "A", bySec: 1 }] }));
+const slipped = join(dir, "slipped.foxscreen");
+run("edit", "apply", trackProject, slipOps, "--out", slipped);
+const afterSlip = JSON.parse(readFileSync(slipped, "utf8"));
+const slipA = afterSlip.timelineClips.find((c) => c.id === "A");
+const baseA = JSON.parse(readFileSync(trackProject, "utf8")).timelineClips.find((c) => c.id === "A");
+assert(
+	slipA.inSec === baseA.inSec + 1 && slipA.outSec === baseA.outSec + 1,
+	"slipClip must shift inSec/outSec by bySec",
+);
+assert(slipA.startSec === baseA.startSec, "slipClip must leave startSec byte-identical");
+
+// handles in inspect --json: present when the media bin knows the duration,
+// absent when it doesn't.
+const handlesProj = join(dir, "handles.foxscreen");
+writeFileSync(
+	handlesProj,
+	JSON.stringify({
+		version: 2,
+		editor: { zoomRegions: [], trimRegions: [] },
+		mediaLibrary: [{ id: "h1", name: "h.mp4", path: "/tmp/h.mp4", type: "video", duration: 12 }],
+		timelineClips: [
+			{ id: "hc", assetId: "h1", name: "h", sourcePath: "/tmp/h.mp4", trackIndex: 0, startSec: 0, inSec: 3, outSec: 8 },
+		],
+	}),
+);
+const handlesInspect = JSON.parse(run("edit", "inspect", handlesProj, "--json"));
+const hc = handlesInspect.clips.find((c) => c.id === "hc");
+assert(
+	hc.handles && hc.handles.headSec === 3 && Math.abs(hc.handles.tailSec - 4) < 1e-6,
+	`inspect --json must report handles {headSec:3, tailSec:4} from the media duration, got ${JSON.stringify(hc.handles)}`,
+);
+// Same clip with no probed duration → tailSec omitted (headSec still reported).
+const noDurInspect = JSON.parse(run("edit", "inspect", trackProject, "--json"));
+const bClip = noDurInspect.clips.find((c) => c.id === "B");
+assert(
+	bClip.handles === undefined,
+	"inspect --json must omit handles when headSec is 0 and the duration is unknown",
+);
+
 // inspect-v2: apply --json emits a clip-id delta so an agent re-inspects only
 // what changed; inspect gains range/clip scoping and caption folding.
 const deltaOps = join(dir, "delta-ops.json");
@@ -786,7 +847,7 @@ if (hasFfmpeg) {
 }
 
 console.log(
-	"cli edit smoke: inspect/apply/apply-json-delta/inspect-scope/fold-captions/snapshots/add-media/remove-media/atomicity/firstcut-timeline/remove-words/track-ops/markers/chapters" +
+	"cli edit smoke: inspect/apply/apply-json-delta/inspect-scope/fold-captions/snapshots/add-media/remove-media/atomicity/firstcut-timeline/remove-words/track-ops/markers/chapters/trim-suite" +
 		(hasFfmpeg ? "/render/fcpxml" : "") +
 		(hasFfmpeg ? "/remove-silence/duck/inspect-audio/probe/render-presets/frame" : "") +
 		" all OK",

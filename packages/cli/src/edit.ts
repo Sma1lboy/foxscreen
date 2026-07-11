@@ -20,6 +20,7 @@ import {
 	type CaptionGroup,
 	clipAtTime,
 	clipEndSec,
+	clipHandles,
 	clipSourceTimeAt,
 	clipsTotalDuration,
 	defaultTracksForClips,
@@ -189,7 +190,29 @@ export function timelineStateOf(data: EditorProjectFile): TimelineState {
  * zero colour grade, …); `endSec` is precomputed so the agent never has to
  * apply the speed formula itself.
  */
-function slimClip(c: TimelineClip): Record<string, unknown> {
+/**
+ * Build a clip → source-duration lookup from the media bin: matches by
+ * `sourcePath` (path) first, then `assetId` (id). Only entries with a numeric
+ * `duration` (probed) contribute; returns `undefined` for anything unknown, so
+ * {@link clipHandles} omits `tailSec`.
+ */
+function mediaDurationLookup(
+	library: MediaAssetEntry[] | undefined,
+): (c: TimelineClip) => number | undefined {
+	const byPath = new Map<string, number>();
+	const byId = new Map<string, number>();
+	for (const m of library ?? []) {
+		if (typeof m.duration !== "number") continue;
+		if (m.path) byPath.set(m.path, m.duration);
+		if (m.id) byId.set(m.id, m.duration);
+	}
+	return (c) => byPath.get(c.sourcePath) ?? byId.get(c.assetId);
+}
+
+function slimClip(
+	c: TimelineClip,
+	durationOf?: (c: TimelineClip) => number | undefined,
+): Record<string, unknown> {
 	const out: Record<string, unknown> = {
 		id: c.id,
 		trackIndex: c.trackIndex,
@@ -219,6 +242,13 @@ function slimClip(c: TimelineClip): Record<string, unknown> {
 	if (c.saturation) out.saturation = c.saturation;
 	if (c.temperature) out.temperature = c.temperature;
 	if (c.keyframes && Object.keys(c.keyframes).length > 0) out.keyframes = c.keyframes;
+	// Source handles (SOURCE seconds of unused media each side) so the agent can
+	// plan any extend/slip in one inspect→apply cycle. Omit the whole object when
+	// there's nothing to say (headSec 0 and tail unknown); omit tailSec alone when
+	// the media duration is unknown; a negative tailSec (window over-runs media)
+	// is reported as-is.
+	const handles = clipHandles(c, durationOf?.(c));
+	if (handles && (handles.headSec !== 0 || handles.tailSec !== undefined)) out.handles = handles;
 	return out;
 }
 
@@ -282,6 +312,7 @@ export async function cmdEditInspect(
 	const state = timelineStateOf(data);
 	const live = activeTransitions(state.transitions, state.clips);
 	const total = clipsTotalDuration(state.clips);
+	const durationOf = mediaDurationLookup(data.mediaLibrary);
 
 	const filtered = filterInspectClips(state.clips, opts);
 	const hasFilter = Boolean(opts.range || opts.clips || opts.tracks);
@@ -323,7 +354,7 @@ export async function cmdEditInspect(
 						}
 						return out;
 					}),
-					clips: fold.ungrouped.map(slimClip),
+					clips: fold.ungrouped.map((c) => slimClip(c, durationOf)),
 					...(opts.foldCaptions ? { captionGroups: fold.groups } : {}),
 					transitions: live.map((t) => ({ ...t.transition, window: t.window })),
 					markers: [...state.markers].sort((a, b) => a.timeSec - b.timeSec).map(slimMarker),
@@ -421,6 +452,12 @@ async function applyOpsAndSave(
 	};
 	await writeFile(outPath, JSON.stringify(next, null, 2), "utf8");
 
+	// Tail-handle blindness lives in the core (no media knowledge). When a
+	// trimClip/slipClip pushed a source window past the media's real end, warn:
+	// the extra frames freeze/black at export. Only reachable when the media bin
+	// carries a probed duration for the clip.
+	const tailWarnings = tailOverrunWarnings(data.mediaLibrary, ops, state.clips);
+
 	if (asJson) {
 		const delta = diffClips(before.clips, state.clips);
 		console.log(
@@ -434,6 +471,7 @@ async function applyOpsAndSave(
 					},
 					delta: { ...delta, note: "clip-level only; track/transition diffs not reported" },
 					applied,
+					...(tailWarnings.length > 0 ? { warnings: tailWarnings } : {}),
 					saved: outPath,
 				},
 				null,
@@ -444,10 +482,41 @@ async function applyOpsAndSave(
 	}
 
 	for (const note of applied) console.log(`  ✓ ${note}`);
+	for (const w of tailWarnings) console.log(`  ⚠ ${w}`);
 	console.log(
 		`timeline duration: ${fmt(clipsTotalDuration(before.clips))}s → ${fmt(clipsTotalDuration(state.clips))}s`,
 	);
 	console.log(`saved: ${outPath}`);
+}
+
+/**
+ * Warn when a trimClip/slipClip in the batch left a clip's SOURCE window ending
+ * past the media's real duration (media bin `duration` known). Those frames
+ * freeze/black at export — the core can't see media length, so this closes the
+ * loop. One line per offending touched clip; empty when nothing over-runs.
+ */
+function tailOverrunWarnings(
+	library: MediaAssetEntry[] | undefined,
+	ops: TimelineOp[],
+	clips: TimelineClip[],
+): string[] {
+	const touched = new Set<string>();
+	for (const op of ops) {
+		if (op.op === "trimClip" || op.op === "slipClip") touched.add(op.clipId);
+	}
+	if (touched.size === 0) return [];
+	const durationOf = mediaDurationLookup(library);
+	const warnings: string[] = [];
+	for (const c of clips) {
+		if (!touched.has(c.id)) continue;
+		const dur = durationOf(c);
+		if (dur !== undefined && c.outSec > dur + 1e-6) {
+			warnings.push(
+				`clip ${c.id} source window ends at ${fmt(c.outSec)}s but media is ${fmt(dur)}s — will freeze/black past the end`,
+			);
+		}
+	}
+	return warnings;
 }
 
 export async function cmdEditApply(
@@ -1768,7 +1837,16 @@ Coordinate systems — the one thing to get right:
       // Raise the track / add transform for an image overlay. Export renders it;
       // the live preview shows a full-frame bottom image as the backdrop.
   { "op": "splitClip",        "clipId": "…", "atSec": 12.5 }
-  { "op": "trimClip",         "clipId": "…", "edge": "start"|"end", "toSec": 3.0 }   // timeline seconds
+  { "op": "trimClip",         "clipId": "…", "edge": "start"|"end", "toSec": 3.0, "ripple"?: false }
+      // toSec = TIMELINE seconds. Default: only this clip changes (a short end-trim leaves a gap).
+      // ripple:true closes up / pushes out later material — every clip on every UNLOCKED lane whose
+      // startSec >= the clip's OLD right edge shifts by the duration delta (both edges: a ripple
+      // start-trim holds the left edge and migrates the right one). Extending needs handle room —
+      // check "handles" in inspect --json first; a clip on a locked lane that would move is refused.
+  { "op": "slipClip",         "clipId": "…", "bySec": 2.0 }
+      // slide the SOURCE window by bySec SOURCE seconds (+ later / − earlier) — same slot & duration,
+      // different content. Speed does not scale bySec; keyframes stay put. Bounded by inSec >= 0;
+      // over-running the media tail warns post-apply (video clips only, not text/image).
   { "op": "moveClip",         "clipId": "…", "startSec"?: 8, "trackIndex"?: 1 }
   { "op": "deleteClip",       "clipId": "…" }
   { "op": "rippleDeleteClip", "clipId": "…" }                                        // later clips close the gap
@@ -1820,10 +1898,22 @@ Coordinate systems — the one thing to get right:
                               "color"?, "kind"? }                                     // patch listed fields; durationSec:0 → point
   { "op": "removeMarker",     "id": "mk-1" }
 
+Trim recipes (built from the atomic ops above — no dedicated op, so batch rollback covers half-failure):
+  // ROLL — move the boundary between two adjacent clips A|B; program duration unchanged:
+  //   [{ "op":"trimClip","clipId":"<A>","edge":"end","toSec":T },
+  //    { "op":"trimClip","clipId":"<B>","edge":"start","toSec":T }]
+  // SLIDE — move clip B between neighbours A and C; A/C absorb the motion, duration unchanged:
+  //   [{ "op":"trimClip","clipId":"<A>","edge":"end","toSec":newBStart },
+  //    { "op":"moveClip","clipId":"<B>","startSec":newBStart },
+  //    { "op":"trimClip","clipId":"<C>","edge":"start","toSec":newBEnd }]
+  // Both are atomic: any bound failure (handles, 0.1s minimum) aborts the whole batch.
+  // Check "handles" in inspect --json before extending/slipping — headSec/tailSec = spare SOURCE room.
+
 Notes: blendMode ∈ normal|multiply|screen|overlay|darken|lighten|difference; color amounts ∈ [-100,100];
 scale ∈ [0.1,2]; speed ∈ [0.25,4]; edits on locked lanes are rejected. \`edit apply\` prints one line per
 applied op (the change delta) + the duration before→after — verify against \`edit inspect --json\`
-(which omits default-valued fields and lists each track's empty spans as gaps).
+(which omits default-valued fields, lists each track's empty spans as gaps, and reports per-video-clip
+"handles":{headSec,tailSec} = unused SOURCE seconds each side when the media duration is known).
 
 Token-economy read/verify loop (chain without re-dumping the whole timeline):
   foxscreen edit apply <p> <ops.json> --json    # emits { delta:{added,removed,changed clip ids},

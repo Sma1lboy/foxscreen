@@ -110,6 +110,13 @@ $CLI edit apply <project.foxscreen> <ops.json> [--out <edited.foxscreen>]
   which compute the ranges for you. `insertClip` splices at a point (later
   material shifts right; straddler splits). `setClip { crop, flipH, flipV }`
   trims source edges (0–1 fractions, in place) and mirrors.
+- Pro trims: `trimClip { …, ripple: true }` closes up / pushes out later
+  material on every unlocked lane (both edges migrate the right edge). `slipClip
+  { clipId, bySec }` slides the SOURCE window (bySec SOURCE seconds) while the
+  slot & duration stay fixed. ROLL = `[trimClip A end T, trimClip B start T]`;
+  SLIDE = `[trimClip A end, moveClip B, trimClip C start]` (atomic recipes, no
+  op). Check `handles: {headSec, tailSec}` in `inspect --json` (spare SOURCE
+  seconds each side) before extending or slipping.
 - Text/caption overlays: `addText` places a `kind:"text"` clip (draws ON TOP
   of the picture, no compositing needed); `$CLI edit add-captions <project>
   <transcript.json> [--max-words 5]` bakes the whole transcript into captions
