@@ -25,6 +25,7 @@ import {
 	isImageClip,
 	MAX_CLIP_SCALE,
 	MAX_CLIP_SPEED,
+	MAX_CLIP_VOLUME,
 	MIN_CLIP_LENGTH,
 	MIN_CLIP_SCALE,
 	MIN_CLIP_SPEED,
@@ -440,6 +441,13 @@ describe("gainAt", () => {
 		expect(gainAt(c, 12.5)).toBeCloseTo(0.5, 10); // halfway up the (clamped) 5s fade-in
 		expect(gainAt(c, 15)).toBeCloseTo(1, 10); // they meet at full gain at the midpoint
 		expect(gainAt(c, 17.5)).toBeCloseTo(0.5, 10); // halfway down the 5s fade-out
+	});
+
+	it("allows gain above unity up to MAX_CLIP_VOLUME (+12 dB headroom)", () => {
+		expect(gainAt({ ...base, volume: 4 }, 15)).toBe(4);
+		expect(gainAt({ ...base, volume: 8 }, 15)).toBe(MAX_CLIP_VOLUME); // clamped
+		// a boosted volume still rides the fade envelope down toward 0.
+		expect(gainAt({ ...base, volume: 2, fadeInSec: 4 }, 11)).toBeCloseTo(0.5, 10);
 	});
 });
 

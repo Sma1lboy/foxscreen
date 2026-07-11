@@ -632,3 +632,81 @@ export async function probeColorStats(sourcePath: string, atSec: number): Promis
 		warmCool: (r - b) / 255,
 	};
 }
+
+export interface AudioStats {
+	/** integrated loudness, LUFS (ebur128). */
+	integratedLufs: number | null;
+	/** loudness range, LU. */
+	lra: number | null;
+	/** true peak, dBFS. */
+	truePeakDb: number | null;
+	/** mean/max volume, dB (volumedetect) — a rough noise-floor/headroom read. */
+	meanVolumeDb: number | null;
+	maxVolumeDb: number | null;
+}
+
+/**
+ * `edit inspect-audio` backend — loudness/peak stats of a clip's SOURCE window
+ * so an agent can judge levels (and pick a duck/normalize amount) without ears.
+ * Runs ffmpeg ebur128 + volumedetect (their summaries print at info level, so
+ * this spawns without `-v error`). Fields are null when a measure is absent
+ * (e.g. a silent clip has no integrated loudness).
+ */
+export async function probeAudioStats(
+	sourcePath: string,
+	inSec: number,
+	outSec: number,
+): Promise<AudioStats> {
+	const dur = Math.max(0.05, outSec - inSec);
+	const args = [
+		"-hide_banner",
+		"-ss",
+		inSec.toFixed(3),
+		"-i",
+		sourcePath,
+		"-t",
+		dur.toFixed(3),
+		"-af",
+		"ebur128=peak=true,volumedetect",
+		"-f",
+		"null",
+		"-",
+	];
+	const stderr = await new Promise<string>((resolve, reject) => {
+		const proc = spawn("ffmpeg", args, { stdio: ["ignore", "ignore", "pipe"] });
+		let err = "";
+		proc.on("error", (e: NodeJS.ErrnoException) => {
+			reject(
+				e.code === "ENOENT"
+					? new Error("ffmpeg not found on PATH — install it (e.g. `brew install ffmpeg`)")
+					: e,
+			);
+		});
+		proc.stderr.on("data", (c: Buffer) => {
+			err += c.toString();
+		});
+		proc.on("close", (code) =>
+			code === 0
+				? resolve(err)
+				: reject(new Error(`ffmpeg audio stats failed (exit ${code}):\n${err.slice(-400)}`)),
+		);
+	});
+	// ebur128 prints "I:" per frame; the LAST occurrence is the Summary integrated value.
+	const lastMatch = (re: RegExp): number | null => {
+		const g = new RegExp(re, "g");
+		let last: string | null = null;
+		let m: RegExpExecArray | null = g.exec(stderr);
+		while (m !== null) {
+			last = m[1] ?? last;
+			m = g.exec(stderr);
+		}
+		return last !== null ? Number(last) : null;
+	};
+	return {
+		integratedLufs: lastMatch(/I:\s*(-?[\d.]+)\s*LUFS/),
+		lra: lastMatch(/LRA:\s*(-?[\d.]+)\s*LU/),
+		truePeakDb: lastMatch(/Peak:\s*(-?[\d.]+)\s*dBFS/),
+		meanVolumeDb: lastMatch(/mean_volume:\s*(-?[\d.]+)\s*dB/),
+		maxVolumeDb: lastMatch(/max_volume:\s*(-?[\d.]+)\s*dB/),
+	};
+}

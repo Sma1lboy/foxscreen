@@ -25,6 +25,7 @@ import {
 	defaultTracksForClips,
 	diffClips,
 	foldCaptionGroups,
+	MAX_CLIP_VOLUME,
 	padRanges,
 	sourceRangesToTimeline,
 	type TimelineClip,
@@ -36,7 +37,13 @@ import {
 	trackGaps,
 } from "@foxscreen/cutti-core/timeline";
 import { extractPeaks, probeMedia } from "./probe";
-import { probeColorStats, type RenderOptions, renderFrame, renderProxy } from "./render";
+import {
+	probeAudioStats,
+	probeColorStats,
+	type RenderOptions,
+	renderFrame,
+	renderProxy,
+} from "./render";
 import { computeAudioOffset } from "./sync";
 import { parseCaptions } from "./transcribe";
 
@@ -1077,6 +1084,228 @@ export async function cmdEditRemoveSilence(
 	await applyOpsAndSave(data, [{ op: "rippleDeleteRanges", ranges: timelineRanges }], opts.outPath);
 }
 
+/** `-12dB` → linear 0.251, or a bare linear amount (0–4). */
+export function parseDuckAmount(s: string): number {
+	const db = s.match(/^(-?[\d.]+)\s*db$/i);
+	if (db?.[1] !== undefined) return 10 ** (Number(db[1]) / 20);
+	const n = Number(s);
+	if (!Number.isFinite(n) || n < 0) {
+		throw new Error(`--amount must be like "-12dB" or a linear number, got ${JSON.stringify(s)}`);
+	}
+	return n;
+}
+
+/** Complement of `ranges` within `[lo, hi)` — the "loud"/speech spans between silences. */
+function invertRanges(
+	ranges: Array<[number, number]>,
+	lo: number,
+	hi: number,
+): Array<[number, number]> {
+	const sorted = ranges
+		.filter(([a, b]) => b > a)
+		.map(([a, b]): [number, number] => [Math.max(a, lo), Math.min(b, hi)])
+		.filter(([a, b]) => b > a)
+		.sort((x, y) => x[0] - y[0]);
+	const out: Array<[number, number]> = [];
+	let cursor = lo;
+	for (const [a, b] of sorted) {
+		if (a > cursor) out.push([cursor, a]);
+		cursor = Math.max(cursor, b);
+	}
+	if (cursor < hi) out.push([cursor, hi]);
+	return out;
+}
+
+/** Merge ranges whose gap is smaller than `gap` (so music doesn't pump between words). */
+function mergeWithinGap(ranges: Array<[number, number]>, gap: number): Array<[number, number]> {
+	const sorted = [...ranges].sort((a, b) => a[0] - b[0]);
+	const out: Array<[number, number]> = [];
+	for (const r of sorted) {
+		const last = out[out.length - 1];
+		if (last && r[0] - last[1] < gap) last[1] = Math.max(last[1], r[1]);
+		else out.push([r[0], r[1]]);
+	}
+	return out;
+}
+
+/**
+ * Clip-relative volume keyframe envelope: rest at 1, dip to `duck` across
+ * `attack` before each speech span, hold through it, ramp back to 1 across
+ * `release`. Times are clamped to `[0, clipDur]`; where control points collide
+ * the more-ducked value wins. Returns [] when no speech touches the clip.
+ */
+export function buildDuckEnvelope(
+	clipStart: number,
+	clipDur: number,
+	speechWindows: Array<[number, number]>,
+	p: { duck: number; attack: number; release: number },
+): Array<[number, number]> {
+	const clamp = (t: number) => Math.max(0, Math.min(clipDur, t));
+	const pts: Array<[number, number]> = [];
+	let touched = false;
+	for (const [s, e] of speechWindows) {
+		const cs = s - clipStart;
+		const ce = e - clipStart;
+		if (ce <= 0 || cs >= clipDur) continue;
+		touched = true;
+		pts.push([clamp(cs - p.attack), 1]);
+		pts.push([clamp(cs), p.duck]);
+		pts.push([clamp(ce), p.duck]);
+		pts.push([clamp(ce + p.release), 1]);
+	}
+	if (!touched) return [];
+	pts.push([0, 1]);
+	pts.push([clipDur, 1]);
+	pts.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+	const merged: Array<[number, number]> = [];
+	for (const [t, v] of pts) {
+		const last = merged[merged.length - 1];
+		if (last && Math.abs(last[0] - t) < 1e-4) last[1] = Math.min(last[1], v);
+		else merged.push([t, v]);
+	}
+	return merged;
+}
+
+/**
+ * `edit duck` — auto-duck a music track under speech on a voice track. Detects
+ * speech on the voice source (silencedetect, inverted), maps it to the timeline,
+ * and writes one `setKeyframes` volume envelope per overlapping music clip
+ * (rest → duck → rest). The keyframes are honored by the GUI export's
+ * multi-track mixdown; the CLI proxy render is top-track-only, so it warns.
+ */
+export async function cmdEditDuck(
+	projectPath: string,
+	opts: {
+		voiceTrack: number;
+		musicTrack: number;
+		amount: number;
+		attack: number;
+		release: number;
+		hold: number;
+		source?: string;
+		outPath: string;
+	},
+): Promise<void> {
+	const data = await loadEditorProject(projectPath);
+	const state = timelineStateOf(data);
+	const audible = (c: TimelineClip) => c.sourcePath && c.kind !== "text" && c.kind !== "image";
+	const voiceClips = state.clips.filter((c) => c.trackIndex === opts.voiceTrack && audible(c));
+	if (voiceClips.length === 0) {
+		throw new Error(`no audio clips on voice track ${opts.voiceTrack}`);
+	}
+	const voiceSource = resolveSourcePath(voiceClips, opts.source);
+
+	const silences = await detectSilence(voiceSource, -30, 0.3);
+	const speechSrc: Array<[number, number]> = [];
+	for (const vc of voiceClips) speechSrc.push(...invertRanges(silences, vc.inSec, vc.outSec));
+	const speechTimeline = mergeWithinGap(
+		sourceRangesToTimeline(state.clips, speechSrc, voiceSource),
+		opts.hold,
+	);
+	console.log(
+		`speech: ${speechTimeline.length} span(s) on the timeline (voice track ${opts.voiceTrack})`,
+	);
+
+	const musicClips = state.clips.filter((c) => c.trackIndex === opts.musicTrack && audible(c));
+	const ops: TimelineOp[] = [];
+	for (const mc of musicClips) {
+		const dur = clipEndSec(mc) - mc.startSec;
+		const overlapping = speechTimeline.filter(([s, e]) => e > mc.startSec && s < clipEndSec(mc));
+		const env = buildDuckEnvelope(mc.startSec, dur, overlapping, {
+			duck: opts.amount,
+			attack: opts.attack,
+			release: opts.release,
+		});
+		if (env.length > 0) {
+			ops.push({
+				op: "setKeyframes",
+				clipId: mc.id,
+				property: "volume",
+				keyframes: env.map(([t, v]): [number, number, string] => [t, v, "linear"]),
+			});
+		}
+	}
+	if (ops.length === 0) {
+		console.log("no music clip overlaps detected speech — nothing to duck");
+		await writeFile(opts.outPath, JSON.stringify(data, null, 2), "utf8");
+		console.log(`saved: ${opts.outPath} (unchanged copy)`);
+		return;
+	}
+	const dbAmount = 20 * Math.log10(opts.amount || 1e-6);
+	console.log(
+		`ducking ${ops.length} music clip(s) to ${opts.amount.toFixed(3)}× (${dbAmount.toFixed(1)}dB) under speech`,
+	);
+	console.log(
+		"  ⚠ edit render is top-track-only; the duck is heard in GUI export, not the CLI proxy",
+	);
+	await applyOpsAndSave(data, ops, opts.outPath);
+}
+
+/**
+ * `edit inspect-audio` — loudness/peak readout of a clip's source window (the
+ * inspect-color twin for audio). Reports integrated LUFS / LRA / true-peak /
+ * mean-max volume + a suggested unity-normalize volume, so an agent can pick a
+ * level without ears. Selector: --clip <id> | --track N | --at <sec> (default).
+ */
+export async function cmdEditInspectAudio(
+	projectPath: string,
+	opts: { clipId?: string; track?: number; atSec: number },
+): Promise<void> {
+	const data = await loadEditorProject(projectPath);
+	const state = timelineStateOf(data);
+	let clip: TimelineClip | null;
+	if (opts.clipId) {
+		clip = state.clips.find((c) => c.id === opts.clipId) ?? null;
+		if (!clip) {
+			throw new Error(
+				`no clip "${opts.clipId}" — existing clip ids: ${state.clips.map((c) => c.id).join(", ")}`,
+			);
+		}
+	} else if (opts.track !== undefined) {
+		clip =
+			state.clips
+				.filter((c) => c.trackIndex === opts.track)
+				.sort((a, b) => a.startSec - b.startSec)[0] ?? null;
+		if (!clip) throw new Error(`no clips on track ${opts.track}`);
+	} else {
+		clip = clipAtTime(state.clips, opts.atSec);
+		if (!clip) {
+			throw new Error(
+				`no video clip at ${fmt(opts.atSec)}s — timeline is [0, ${fmt(clipsTotalDuration(state.clips))})`,
+			);
+		}
+	}
+	if (clip.kind === "text" || clip.kind === "image") {
+		throw new Error(`clip "${clip.id}" carries no audio (kind ${clip.kind})`);
+	}
+
+	const stats = await probeAudioStats(clip.sourcePath, clip.inSec, clip.outSec);
+	const targetLufs = -14;
+	let hint: string;
+	if (stats.integratedLufs !== null) {
+		const suggested = Math.min(MAX_CLIP_VOLUME, 10 ** ((targetLufs - stats.integratedLufs) / 20));
+		hint =
+			`clip is ${stats.integratedLufs.toFixed(1)} LUFS vs ${targetLufs} target → volume ≈ ${suggested.toFixed(2)}×` +
+			(suggested >= MAX_CLIP_VOLUME ? " (clamped to 4.0 / +12dB)" : "");
+	} else {
+		hint = "no integrated loudness measured (silent clip or no audio stream)";
+	}
+	console.log(
+		JSON.stringify(
+			{
+				timing: "loudness of the clip's SOURCE window; LUFS/LU/dB",
+				clipId: clip.id,
+				sourceWindow: [clip.inSec, clip.outSec],
+				stats,
+				targetLufs,
+				hint,
+			},
+			null,
+			2,
+		),
+	);
+}
+
 /**
  * Register a source file into the project's media bin (`mediaLibrary`), the
  * same list `MediaBin.tsx` renders and `addClip`'s `assetId` can reference.
@@ -1382,6 +1611,10 @@ Semantic commands built on these ops (prefer them over hand-computing ranges):
   foxscreen edit remove-words   <project> <transcript.json> --match "um,uh" | --indices "3,7,12-18"
       [--pad tight|balanced|loose]        # transcript is SOURCE-time; mapping to timeline is automatic
   foxscreen edit remove-silence <project> [--noise -30] [--min-dur 0.35] [--keep 0.08]
+  foxscreen edit duck           <project> --music-track <N> [--voice-track 0] [--amount -12dB]
+      [--attack 0.3] [--release 0.8] [--hold 1.0]   # writes a volume keyframe envelope on each
+      # music clip (rest → duck under speech → rest); honored by GUI export, warns for CLI proxy.
+  foxscreen edit inspect-audio  <project> (--clip <id> | --track <N> | --at <sec>)   # LUFS/peak + level hint
   foxscreen edit add-captions   <project> <transcript.json> [--max-words 5] [--track 1]
 
 Media bin (separate from the ops batch — these are their own subcommands, not TimelineOps):

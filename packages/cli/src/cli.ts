@@ -54,9 +54,11 @@ import {
 	cmdEditAddCaptions,
 	cmdEditAddMedia,
 	cmdEditApply,
+	cmdEditDuck,
 	cmdEditExportFcpxml,
 	cmdEditFrame,
 	cmdEditInspect,
+	cmdEditInspectAudio,
 	cmdEditInspectColor,
 	cmdEditMediaStatus,
 	cmdEditProbe,
@@ -66,6 +68,7 @@ import {
 	cmdEditRender,
 	cmdEditSync,
 	EDIT_OPS_HELP,
+	parseDuckAmount,
 	writeFreshEditorProject,
 } from "./edit";
 import { resolvePreset } from "./render";
@@ -257,6 +260,9 @@ Usage:
       [--source <path>] [--out p]      # transcript is SOURCE-time (from \`transcribe\`)
   foxscreen edit remove-silence <project.foxscreen>
       [--noise -30] [--min-dur 0.35] [--keep 0.08] [--source <path>] [--out p]
+  foxscreen edit duck           <project.foxscreen> --music-track <N>   # 音乐自动闪避人声(音乐台垫底)
+      [--voice-track 0] [--amount -12dB] [--attack 0.3] [--release 0.8] [--hold 1.0] [--source <path>] [--out p]
+  foxscreen edit inspect-audio  <project.foxscreen> (--clip <id> | --track <N> | --at <timelineSec>)   # 量化读响度(LUFS/峰值)
   foxscreen edit add-captions   <project.foxscreen> <transcript.json>
       [--max-words 5] [--track 1] [--font-size 48] [--color "#FFF"] [--source <path>] [--out p]
   foxscreen edit render         <project.foxscreen> [--out render.mp4] [--width 1280] [--height 720] [--fps 30]
@@ -585,6 +591,28 @@ async function main(): Promise<void> {
 					minDurSec,
 					keepPadSec,
 					outPath: flag(args, "--out", args[0]),
+				});
+			}
+			if (sub === "duck" && args[0]) {
+				const voiceTrack = flagNum(args, "--voice-track") ?? 0;
+				const musicTrack = flagNum(args, "--music-track");
+				if (musicTrack === undefined) throw new Error("edit duck needs --music-track <N>");
+				return cmdEditDuck(args[0], {
+					voiceTrack,
+					musicTrack,
+					amount: parseDuckAmount(flag(args, "--amount", "-12dB")),
+					attack: flagNum(args, "--attack") ?? 0.3,
+					release: flagNum(args, "--release") ?? 0.8,
+					hold: flagNum(args, "--hold") ?? 1.0,
+					source: flagOpt(args, "--source"),
+					outPath: flag(args, "--out", args[0]),
+				});
+			}
+			if (sub === "inspect-audio" && args[0]) {
+				return cmdEditInspectAudio(args[0], {
+					clipId: flagOpt(args, "--clip"),
+					track: flagNum(args, "--track"),
+					atSec: flagNum(args, "--at") ?? 0,
 				});
 			}
 			usage();

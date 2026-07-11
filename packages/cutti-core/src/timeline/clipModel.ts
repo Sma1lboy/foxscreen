@@ -130,6 +130,9 @@ export const MAX_CLIP_SCALE = 2;
 /** Playback-rate clamp bounds (same range the segment engine allows). */
 export const MIN_CLIP_SPEED = 0.25;
 export const MAX_CLIP_SPEED = 4;
+/** Volume clamp bounds — 1 = unity, 4 ≈ +12 dB ceiling (headroom for ducking/normalize). */
+export const MIN_CLIP_VOLUME = 0;
+export const MAX_CLIP_VOLUME = 4;
 /** Colour-adjustment slider range (exposure/contrast/saturation/temperature). */
 export const CLIP_COLOR_MIN = -100;
 export const CLIP_COLOR_MAX = 100;
@@ -510,7 +513,7 @@ export function gainAt(clip: TimelineClip, timelineSec: number): number {
 	// Volume keyframes override the static value (clip-relative track).
 	const volume = animatedValueAt(clip, "volume", timelineSec);
 	const duration = clipDuration(clip);
-	if (duration <= 0) return Math.max(0, Math.min(1, volume));
+	if (duration <= 0) return Math.max(MIN_CLIP_VOLUME, Math.min(MAX_CLIP_VOLUME, volume));
 
 	const half = duration / 2;
 	const fadeIn = Math.max(0, Math.min(clip.fadeInSec ?? 0, half));
@@ -526,7 +529,7 @@ export function gainAt(clip: TimelineClip, timelineSec: number): number {
 		envelope = Math.min(envelope, untilEnd / fadeOut);
 	}
 
-	return Math.max(0, Math.min(1, volume * envelope));
+	return Math.max(MIN_CLIP_VOLUME, Math.min(MAX_CLIP_VOLUME, volume * envelope));
 }
 
 let clipCounter = 0;

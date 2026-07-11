@@ -430,6 +430,47 @@ if (hasFfmpeg) {
 		`expected ~1.7-2.0s after cutting the silent middle, got ${silenceDuration}`,
 	);
 
+	// audio-ducking: voice (tone-gap) on track 0 + music (continuous sine) on
+	// track 2. `edit duck` must detect the two speech spans and write a volume
+	// keyframe envelope on the music clip that dips under speech and rests at 1.
+	const music = join(dir, "music.wav");
+	execSync(
+		`ffmpeg -v error -f lavfi -i "sine=frequency=220:duration=2.4" ${JSON.stringify(music)}`,
+		{ stdio: "ignore" },
+	);
+	const duckProject = join(dir, "duck.foxscreen");
+	writeFileSync(
+		duckProject,
+		JSON.stringify({
+			version: 2,
+			editor: { zoomRegions: [], trimRegions: [] },
+			mediaLibrary: [
+				{ id: "v1", name: "tone-gap.wav", path: wav, type: "audio" },
+				{ id: "m1", name: "music.wav", path: music, type: "audio" },
+			],
+			timelineClips: [
+				{ id: "voice", assetId: "v1", name: "tone-gap.wav", sourcePath: wav, trackIndex: 0, startSec: 0, inSec: 0, outSec: 2.4 },
+				{ id: "song", assetId: "m1", name: "music.wav", sourcePath: music, trackIndex: 2, startSec: 0, inSec: 0, outSec: 2.4 },
+			],
+		}),
+	);
+	const ducked = join(dir, "ducked.foxscreen");
+	run("edit", "duck", duckProject, "--music-track", "2", "--hold", "0.3", "--amount", "-12dB", "--out", ducked);
+	const afterDuck = JSON.parse(readFileSync(ducked, "utf8"));
+	const song = afterDuck.timelineClips.find((c) => c.id === "song");
+	const voice = afterDuck.timelineClips.find((c) => c.id === "voice");
+	const vol = song.keyframes?.volume;
+	assert(Array.isArray(vol) && vol.length >= 4, `duck must write a volume envelope on the music clip, got ${JSON.stringify(song.keyframes)}`);
+	const vs = vol.map((k) => k.v);
+	assert(Math.min(...vs) < 0.35, `envelope must dip under speech (< 0.35), got min ${Math.min(...vs)}`);
+	assert(Math.max(...vs) > 0.95, `envelope must rest near unity (> 0.95), got max ${Math.max(...vs)}`);
+	assert(!voice.keyframes?.volume, "duck must leave the voice clip untouched");
+
+	// inspect-audio: quantitative loudness readout of a clip's source window.
+	const ia = JSON.parse(run("edit", "inspect-audio", duckProject, "--clip", "song"));
+	assert(typeof ia.stats.integratedLufs === "number", `inspect-audio must report a numeric integratedLufs, got ${JSON.stringify(ia.stats)}`);
+	assert(typeof ia.hint === "string" && ia.hint.length > 0, "inspect-audio must print a level hint");
+
 	// media-metadata: add-media --probe fills ffprobe duration/codec + a waveform
 	// envelope; edit probe reads source metadata without touching a project.
 	const findWav = (p) => JSON.parse(readFileSync(p, "utf8")).mediaLibrary.find((m) => m.path === wav);
@@ -629,6 +670,6 @@ if (hasFfmpeg) {
 console.log(
 	"cli edit smoke: inspect/apply/apply-json-delta/inspect-scope/fold-captions/snapshots/add-media/remove-media/atomicity/firstcut-timeline/remove-words" +
 		(hasFfmpeg ? "/render/fcpxml" : "") +
-		(hasFfmpeg ? "/remove-silence/probe/render-presets/frame" : "") +
+		(hasFfmpeg ? "/remove-silence/duck/inspect-audio/probe/render-presets/frame" : "") +
 		" all OK",
 );
