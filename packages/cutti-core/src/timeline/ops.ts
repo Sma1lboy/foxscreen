@@ -49,6 +49,15 @@ import {
 	layoutPatchForSlot,
 	type SlotRect,
 } from "./layouts";
+import {
+	MARKER_COLORS,
+	MARKER_KINDS,
+	type MarkerColor,
+	type MarkerKind,
+	shiftMarkersForDeletedRanges,
+	shiftMarkersForInsert,
+	type TimelineMarker,
+} from "./markerModel";
 import type { TextStyle } from "./textModel";
 import {
 	addTrack,
@@ -65,11 +74,13 @@ import {
 } from "./trackModel";
 import { clipsOverlap, genTransitionId, type Transition } from "./transitionModel";
 
-/** The full editable timeline: clips + lanes + crossfades. */
+/** The full editable timeline: clips + lanes + crossfades + markers. */
 export interface TimelineState {
 	clips: TimelineClip[];
 	tracks: TimelineTrack[];
 	transitions: Transition[];
+	/** Timeline-anchored pins (points/ranges); always present (default []). */
+	markers: TimelineMarker[];
 }
 
 /** Clip fields an agent may patch via `setClip` (audio + v2 visual + speed + label). */
@@ -293,7 +304,41 @@ export type TimelineOp =
 			name: string | null;
 	  }
 	| { op: "addTransition"; fromClipId: string; toClipId: string; id?: string }
-	| { op: "removeTransition"; id: string };
+	| { op: "removeTransition"; id: string }
+	| {
+			/**
+			 * Pin a marker at a TIMELINE second. Point marker by default; set
+			 * durationSec > 0 for a ranged marker spanning [timeSec, timeSec+durationSec).
+			 * kind "chapter" markers feed `edit export-chapters`. Markers are anchored
+			 * to GLOBAL timeline time: only edits that move global time move them — a
+			 * GLOBAL rippleDeleteRanges (no trackIndex) shifts markers left / drops those
+			 * inside the cut, and an ALL-TRACKS insertClip shifts them right. Lane-scoped
+			 * ripples and plain move/trim/split leave markers where they are.
+			 */
+			op: "addMarker";
+			timeSec: number;
+			durationSec?: number;
+			name?: string;
+			note?: string;
+			color?: MarkerColor;
+			kind?: MarkerKind;
+			id?: string;
+	  }
+	| {
+			/**
+			 * Patch an existing marker by id. Only listed fields change; omit the rest.
+			 * Pass durationSec: 0 to convert a range back to a point.
+			 */
+			op: "setMarker";
+			id: string;
+			timeSec?: number;
+			durationSec?: number;
+			name?: string;
+			note?: string;
+			color?: MarkerColor;
+			kind?: MarkerKind;
+	  }
+	| { op: "removeMarker"; id: string };
 
 /** Validation failure for one op in a batch; the batch is not applied. */
 export class TimelineOpError extends Error {
@@ -320,6 +365,15 @@ function findClip(state: TimelineState, opIndex: number, clipId: string): Timeli
 		throw new TimelineOpError(opIndex, `no clip "${clipId}" — existing clip ids: ${ids}`);
 	}
 	return clip;
+}
+
+function findMarker(state: TimelineState, opIndex: number, id: string): TimelineMarker {
+	const marker = state.markers.find((m) => m.id === id);
+	if (!marker) {
+		const ids = state.markers.map((m) => m.id).join(", ") || "(none)";
+		throw new TimelineOpError(opIndex, `no marker "${id}" — existing marker ids: ${ids}`);
+	}
+	return marker;
 }
 
 function assertUnlocked(state: TimelineState, opIndex: number, clip: TimelineClip): void {
@@ -434,8 +488,15 @@ function applyOne(
 				}
 			}
 			const clips = insertClipAt(state.clips, clip, op.atSec, lanes, makeId);
+			// Markers are anchored to GLOBAL timeline time. Only an all-tracks insert
+			// opens global time at atSec; a single-lane insert ripples just that lane,
+			// leaving every other lane — and thus global marker positions — in place
+			// (matches sequence-marker behavior in Premiere/Resolve).
+			const markers = op.allTracks
+				? shiftMarkersForInsert(state.markers, op.atSec, clipDuration(clip))
+				: state.markers;
 			return {
-				state: { ...state, clips },
+				state: { ...state, clips, markers },
 				note:
 					`insertClip ${clip.id} (${clip.name}) at ${op.atSec}s on track ${clip.trackIndex}, ` +
 					`later material shifted +${clipDuration(clip).toFixed(3)}s` +
@@ -665,12 +726,21 @@ function applyOne(
 					!gone.has(t.fromClipId) &&
 					!gone.has(t.toClipId),
 			);
+			// Markers are anchored to GLOBAL timeline time: a global cut (no trackIndex)
+			// compresses every lane, so markers shift left / drop inside the cut; a
+			// per-lane cut leaves the other lanes — and thus global marker positions —
+			// untouched, so markers do not move.
+			const { markers, removed } =
+				op.trackIndex === undefined
+					? shiftMarkersForDeletedRanges(state.markers, merged)
+					: { markers: state.markers, removed: [] as TimelineMarker[] };
 			return {
-				state: { ...state, clips: result.clips, transitions },
+				state: { ...state, clips: result.clips, transitions, markers },
 				note:
 					`rippleDeleteRanges removed ${result.removedSec.toFixed(3)}s across ${merged.length} range(s)` +
 					`${op.trackIndex === undefined ? " (all tracks)" : ` (track ${op.trackIndex})`}` +
-					`${result.removedClipIds.length > 0 ? `, dropped clips: ${result.removedClipIds.join(", ")}` : ""}`,
+					`${result.removedClipIds.length > 0 ? `, dropped clips: ${result.removedClipIds.join(", ")}` : ""}` +
+					`${removed.length > 0 ? `, dropped ${removed.length} marker(s): ${removed.map((m) => m.name || m.id).join(", ")}` : ""}`,
 			};
 		}
 		case "duplicateClip": {
@@ -912,7 +982,9 @@ function applyOne(
 				(t) => !removedClipIds.includes(t.fromClipId) && !removedClipIds.includes(t.toClipId),
 			);
 			return {
-				state: { clips, tracks, transitions },
+				// Forward markers explicitly: this case rebuilds state without a spread,
+				// so a missing `markers` here would silently drop every marker.
+				state: { clips, tracks, transitions, markers: state.markers },
 				note: `removeTrack ${op.trackIndex} (dropped ${removedClipIds.length} clips)`,
 			};
 		}
@@ -1115,6 +1187,113 @@ function applyOne(
 				note: `removeTransition ${op.id}`,
 			};
 		}
+		case "addMarker": {
+			assertFinite(i, "timeSec", op.timeSec);
+			if (op.timeSec < 0) throw new TimelineOpError(i, `timeSec must be >= 0, got ${op.timeSec}`);
+			if (op.durationSec !== undefined) {
+				assertFinite(i, "durationSec", op.durationSec);
+				if (op.durationSec < 0) {
+					throw new TimelineOpError(
+						i,
+						`durationSec must be >= 0 (0 = point marker), got ${op.durationSec}`,
+					);
+				}
+			}
+			if (op.color !== undefined && !(MARKER_COLORS as readonly string[]).includes(op.color)) {
+				throw new TimelineOpError(
+					i,
+					`unknown marker color "${op.color}" — one of: ${MARKER_COLORS.join(", ")}`,
+				);
+			}
+			if (op.kind !== undefined && !(MARKER_KINDS as readonly string[]).includes(op.kind)) {
+				throw new TimelineOpError(
+					i,
+					`unknown marker kind "${op.kind}" — one of: ${MARKER_KINDS.join(", ")}`,
+				);
+			}
+			const marker: TimelineMarker = {
+				id: op.id ?? makeId(),
+				timeSec: op.timeSec,
+				name: op.name ?? "",
+				...(op.durationSec !== undefined && op.durationSec > 0
+					? { durationSec: op.durationSec }
+					: {}),
+				...(op.note !== undefined ? { note: op.note } : {}),
+				...(op.color !== undefined ? { color: op.color } : {}),
+				...(op.kind !== undefined ? { kind: op.kind } : {}),
+			};
+			const rangePart =
+				marker.durationSec !== undefined ? `, ${marker.durationSec.toFixed(3)}s range` : "";
+			return {
+				state: { ...state, markers: [...state.markers, marker] },
+				note: `addMarker ${JSON.stringify(marker.name || "(unnamed)")} @ ${op.timeSec.toFixed(3)}s (${op.kind ?? "comment"}${rangePart})`,
+			};
+		}
+		case "setMarker": {
+			const marker = findMarker(state, i, op.id);
+			const changed: string[] = [];
+			const next: TimelineMarker = { ...marker };
+			if (op.timeSec !== undefined) {
+				assertFinite(i, "timeSec", op.timeSec);
+				if (op.timeSec < 0) throw new TimelineOpError(i, `timeSec must be >= 0, got ${op.timeSec}`);
+				next.timeSec = op.timeSec;
+				changed.push("timeSec");
+			}
+			if (op.durationSec !== undefined) {
+				assertFinite(i, "durationSec", op.durationSec);
+				if (op.durationSec < 0) {
+					throw new TimelineOpError(
+						i,
+						`durationSec must be >= 0 (0 = point marker), got ${op.durationSec}`,
+					);
+				}
+				if (op.durationSec > 0) next.durationSec = op.durationSec;
+				else delete next.durationSec;
+				changed.push("durationSec");
+			}
+			if (op.name !== undefined) {
+				next.name = op.name;
+				changed.push("name");
+			}
+			if (op.note !== undefined) {
+				next.note = op.note;
+				changed.push("note");
+			}
+			if (op.color !== undefined) {
+				if (!(MARKER_COLORS as readonly string[]).includes(op.color)) {
+					throw new TimelineOpError(
+						i,
+						`unknown marker color "${op.color}" — one of: ${MARKER_COLORS.join(", ")}`,
+					);
+				}
+				next.color = op.color;
+				changed.push("color");
+			}
+			if (op.kind !== undefined) {
+				if (!(MARKER_KINDS as readonly string[]).includes(op.kind)) {
+					throw new TimelineOpError(
+						i,
+						`unknown marker kind "${op.kind}" — one of: ${MARKER_KINDS.join(", ")}`,
+					);
+				}
+				next.kind = op.kind;
+				changed.push("kind");
+			}
+			if (changed.length === 0) {
+				throw new TimelineOpError(i, "setMarker requires at least one field to change");
+			}
+			return {
+				state: { ...state, markers: state.markers.map((m) => (m.id === op.id ? next : m)) },
+				note: `setMarker ${op.id} { ${changed.join(", ")} }`,
+			};
+		}
+		case "removeMarker": {
+			findMarker(state, i, op.id);
+			return {
+				state: { ...state, markers: state.markers.filter((m) => m.id !== op.id) },
+				note: `removeMarker ${op.id}`,
+			};
+		}
 		default:
 			throw new TimelineOpError(
 				i,
@@ -1140,6 +1319,7 @@ export function applyTimelineOps(
 		clips: state.clips,
 		tracks: state.tracks.length > 0 ? state.tracks : defaultTracksForClips(state.clips),
 		transitions: state.transitions,
+		markers: state.markers ?? [],
 	};
 	const applied: string[] = [];
 	ops.forEach((op, i) => {

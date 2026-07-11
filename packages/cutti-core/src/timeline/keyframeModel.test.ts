@@ -22,6 +22,7 @@ const state = (clips: TimelineClip[]): TimelineState => ({
 	clips,
 	tracks: DEFAULT_TRACKS,
 	transitions: [],
+	markers: [],
 });
 
 describe("keyframe interpolation", () => {

@@ -243,6 +243,74 @@ assert(
 	"reorder-tracks [1,0] must move track-0 clips to new index 1",
 );
 
+// markers: batch add-markers → inspect --json (defaults omitted), then
+// export-chapters in both formats with the advisory YouTube warnings.
+const markersFile = join(dir, "markers.json");
+writeFileSync(
+	markersFile,
+	JSON.stringify([
+		{ timeSec: 0, name: "Intro", kind: "chapter", id: "mk-1" },
+		{ timeSec: 42.1, name: "beat drop", color: "orange", kind: "beat", id: "mk-2" },
+		{ timeSec: 60, durationSec: 8, name: "use take 3", note: "cleanest read", id: "mk-3" },
+		{ timeSec: 90, name: "Wrap", kind: "chapter", id: "mk-4" },
+		{ timeSec: 120, name: "Outro", kind: "chapter", id: "mk-5" },
+	]),
+);
+const marked = join(dir, "marked.foxscreen");
+run("edit", "add-markers", project, markersFile, "--out", marked);
+const markedJson = JSON.parse(run("edit", "inspect", marked, "--json"));
+assert(Array.isArray(markedJson.markers) && markedJson.markers.length === 5, "inspect must list 5 markers");
+const mk2 = markedJson.markers.find((m) => m.id === "mk-2");
+assert(mk2 && mk2.color === "orange" && mk2.kind === "beat", "mk-2 keeps non-default color/kind");
+const mk1 = markedJson.markers.find((m) => m.id === "mk-1");
+assert(mk1 && mk1.durationSec === undefined && mk1.color === undefined && mk1.kind === "chapter", "defaults omitted (durationSec 0 / color blue), kind chapter kept");
+const mk3 = markedJson.markers.find((m) => m.id === "mk-3");
+assert(mk3 && mk3.durationSec === 8 && mk3.note === "cleanest read", "ranged marker keeps durationSec + note");
+
+// export-chapters youtube: 3 chapter markers at 0/90/120 → 00:00 / 01:30 / 02:00.
+const ytBlock = run("edit", "export-chapters", marked, "--format", "youtube");
+assert(/(^|\n)00:00 Intro(\n|$)/.test(ytBlock), "youtube block must start with 00:00 Intro");
+assert(/(^|\n)01:30 Wrap(\n|$)/.test(ytBlock), "youtube block must have 01:30 Wrap");
+assert(/(^|\n)02:00 Outro(\n|$)/.test(ytBlock), "youtube block must have 02:00 Outro");
+
+// missing-0:00 case → prepends 00:00 Intro + warns.
+const noZero = join(dir, "no-zero.foxscreen");
+const noZeroMarkers = join(dir, "no-zero-markers.json");
+writeFileSync(
+	noZeroMarkers,
+	JSON.stringify([
+		{ timeSec: 30, name: "One", kind: "chapter", id: "a" },
+		{ timeSec: 90, name: "Two", kind: "chapter", id: "b" },
+		{ timeSec: 150, name: "Three", kind: "chapter", id: "c" },
+	]),
+);
+run("edit", "add-markers", project, noZeroMarkers, "--out", noZero);
+const noZeroOut = run("edit", "export-chapters", noZero, "--format", "youtube");
+assert(/(^|\n)00:00 Intro(\n|$)/.test(noZeroOut), "missing 0:00 must prepend 00:00 Intro");
+assert(/no chapter at 0:00/.test(noZeroOut), "missing 0:00 must warn");
+
+// export-chapters ffmpeg: FFMETADATA1 with 3 [CHAPTER] blocks, monotonic START/END.
+const ffOut = run("edit", "export-chapters", marked, "--format", "ffmpeg");
+assert(/^;FFMETADATA1/.test(ffOut), "ffmpeg export must begin with ;FFMETADATA1");
+const chapterCount = (ffOut.match(/\[CHAPTER\]/g) || []).length;
+assert(chapterCount === 3, `ffmpeg export must have 3 [CHAPTER] blocks, got ${chapterCount}`);
+const starts = [...ffOut.matchAll(/START=(\d+)/g)].map((m) => Number(m[1]));
+const ends = [...ffOut.matchAll(/END=(\d+)/g)].map((m) => Number(m[1]));
+assert(starts.length === 3 && starts.every((v, k) => k === 0 || v > starts[k - 1]), "ffmpeg START values must be monotonic");
+assert(ends.every((e, k) => e >= starts[k]), "each ffmpeg END must be >= its START");
+
+// a marker inside a rippled cut is dropped; a later one shifts left.
+const rippleMk = join(dir, "ripple-markers.json");
+writeFileSync(
+	rippleMk,
+	JSON.stringify({ ops: [{ op: "rippleDeleteRanges", ranges: [[1, 2]] }] }),
+);
+const rippled = join(dir, "rippled-markers.foxscreen");
+run("edit", "apply", marked, rippleMk, "--out", rippled);
+const rippledJson = JSON.parse(readFileSync(rippled, "utf8"));
+const mk2After = rippledJson.markers.find((m) => m.id === "mk-2");
+assert(mk2After && Math.abs(mk2After.timeSec - 41.1) < 1e-6, "marker after the cut shifts left by 1s");
+
 // inspect-v2: apply --json emits a clip-id delta so an agent re-inspects only
 // what changed; inspect gains range/clip scoping and caption folding.
 const deltaOps = join(dir, "delta-ops.json");
@@ -718,7 +786,7 @@ if (hasFfmpeg) {
 }
 
 console.log(
-	"cli edit smoke: inspect/apply/apply-json-delta/inspect-scope/fold-captions/snapshots/add-media/remove-media/atomicity/firstcut-timeline/remove-words/track-ops" +
+	"cli edit smoke: inspect/apply/apply-json-delta/inspect-scope/fold-captions/snapshots/add-media/remove-media/atomicity/firstcut-timeline/remove-words/track-ops/markers/chapters" +
 		(hasFfmpeg ? "/render/fcpxml" : "") +
 		(hasFfmpeg ? "/remove-silence/duck/inspect-audio/probe/render-presets/frame" : "") +
 		" all OK",

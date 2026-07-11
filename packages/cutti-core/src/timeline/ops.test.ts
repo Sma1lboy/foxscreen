@@ -26,7 +26,7 @@ function clip(over: Partial<TimelineClip> = {}): TimelineClip {
 }
 
 function state(over: Partial<TimelineState> = {}): TimelineState {
-	return { clips: [clip()], tracks: DEFAULT_TRACKS, transitions: [], ...over };
+	return { clips: [clip()], tracks: DEFAULT_TRACKS, transitions: [], markers: [], ...over };
 }
 
 function apply(s: TimelineState, ...ops: TimelineOp[]) {
@@ -362,6 +362,7 @@ describe("applyTimelineOps — rippleDeleteRanges", () => {
 			],
 			tracks: DEFAULT_TRACKS,
 			transitions: [{ id: "t1", fromClipId: "a", toClipId: "b" }],
+			markers: [],
 		};
 		// Remove [1, 5): "a" keeps only [0,1); "b" keeps its tail; audio splits.
 		const { state: next, applied } = apply(s, {
@@ -421,6 +422,7 @@ describe("applyTimelineOps — rippleDeleteRanges", () => {
 			],
 			tracks: DEFAULT_TRACKS,
 			transitions: [{ id: "t1", fromClipId: "a", toClipId: "b" }],
+			markers: [],
 		};
 		const { state: next } = apply(s, { op: "rippleDeleteRanges", ranges: [[0.5, 3]] });
 		expect(next.clips.find((c) => c.id === "b")).toBeUndefined();
@@ -438,6 +440,7 @@ describe("applyTimelineOps — tracks & transitions", () => {
 			],
 			tracks: DEFAULT_TRACKS,
 			transitions: [],
+			markers: [],
 		};
 		const withXfade = apply(s, { op: "addTransition", fromClipId: "a", toClipId: "b" }).state;
 		expect(withXfade.transitions).toHaveLength(1);
@@ -624,7 +627,12 @@ describe("applyTimelineOps — batch semantics", () => {
 	});
 
 	it("derives lanes from clips when tracks are absent", () => {
-		const s: TimelineState = { clips: [clip({ trackIndex: 1 })], tracks: [], transitions: [] };
+		const s: TimelineState = {
+			clips: [clip({ trackIndex: 1 })],
+			tracks: [],
+			transitions: [],
+			markers: [],
+		};
 		const { state: next } = apply(s, { op: "setTrack", trackIndex: 1, muted: true });
 		expect(next.tracks).toHaveLength(2);
 		expect(next.tracks[1].muted).toBe(true);
@@ -638,5 +646,165 @@ describe("applyTimelineOps — batch semantics", () => {
 			expect((e as TimelineOpError).opIndex).toBe(1);
 			expect((e as Error).message).toMatch(/^op\[1\]/);
 		}
+	});
+});
+
+describe("applyTimelineOps — marker ops", () => {
+	it("addMarker places a marker with resolved defaults (id injectable → deterministic)", () => {
+		const { state: next, applied } = apply(state(), {
+			op: "addMarker",
+			timeSec: 3,
+			name: "Intro",
+			id: "mk-x",
+		});
+		expect(next.markers).toEqual([{ id: "mk-x", timeSec: 3, name: "Intro" }]);
+		expect(applied[0]).toContain('addMarker "Intro" @ 3.000s (comment)');
+	});
+
+	it("addMarker keeps durationSec for a range and omits it (0) for a point", () => {
+		const { state: r } = apply(state(), {
+			op: "addMarker",
+			timeSec: 1,
+			durationSec: 4,
+			name: "take",
+			id: "m",
+		});
+		expect(r.markers[0].durationSec).toBe(4);
+		const { state: p } = apply(state(), {
+			op: "addMarker",
+			timeSec: 1,
+			durationSec: 0,
+			name: "p",
+			id: "m",
+		});
+		expect(p.markers[0].durationSec).toBeUndefined();
+	});
+
+	it("addMarker rejects negative timeSec / negative durationSec / unknown color / unknown kind", () => {
+		expect(() => apply(state(), { op: "addMarker", timeSec: -1 } as never)).toThrow(
+			/timeSec must be >= 0, got -1/,
+		);
+		expect(() => apply(state(), { op: "addMarker", timeSec: 0, durationSec: -2 } as never)).toThrow(
+			/durationSec must be >= 0 \(0 = point marker\), got -2/,
+		);
+		expect(() => apply(state(), { op: "addMarker", timeSec: 0, color: "teal" } as never)).toThrow(
+			/unknown marker color "teal" — one of: blue, green/,
+		);
+		expect(() => apply(state(), { op: "addMarker", timeSec: 0, kind: "cue" } as never)).toThrow(
+			/unknown marker kind "cue" — one of: comment, chapter/,
+		);
+	});
+
+	it("setMarker patches only listed fields; unknown id lists ids; empty patch rejected", () => {
+		const s = state({ markers: [{ id: "mk-1", timeSec: 2, name: "a", color: "red" }] });
+		const { state: next } = apply(s, { op: "setMarker", id: "mk-1", timeSec: 9 });
+		expect(next.markers[0]).toEqual({ id: "mk-1", timeSec: 9, name: "a", color: "red" });
+		expect(() => apply(s, { op: "setMarker", id: "ghost", name: "x" })).toThrow(
+			/no marker "ghost" — existing marker ids: mk-1/,
+		);
+		expect(() => apply(s, { op: "setMarker", id: "mk-1" })).toThrow(
+			/setMarker requires at least one field to change/,
+		);
+	});
+
+	it("setMarker durationSec: 0 converts a range back to a point", () => {
+		const s = state({ markers: [{ id: "mk-1", timeSec: 2, durationSec: 5, name: "r" }] });
+		const { state: next } = apply(s, { op: "setMarker", id: "mk-1", durationSec: 0 });
+		expect(next.markers[0].durationSec).toBeUndefined();
+	});
+
+	it("removeMarker drops by id; unknown id lists ids", () => {
+		const s = state({ markers: [{ id: "mk-1", timeSec: 0, name: "a" }] });
+		const { state: next } = apply(s, { op: "removeMarker", id: "mk-1" });
+		expect(next.markers).toHaveLength(0);
+		expect(() => apply(s, { op: "removeMarker", id: "nope" })).toThrow(
+			/no marker "nope" — existing marker ids: mk-1/,
+		);
+	});
+
+	it("GLOBAL rippleDeleteRanges shifts a later marker left and drops a marker inside the range", () => {
+		const s = state({
+			clips: [clip({ id: "c1", startSec: 0, inSec: 0, outSec: 20 })],
+			markers: [
+				{ id: "keep", timeSec: 15, name: "later" },
+				{ id: "gone", timeSec: 6, name: "inside" },
+			],
+		});
+		const { state: next, applied } = apply(s, {
+			op: "rippleDeleteRanges",
+			ranges: [[5, 8]],
+		});
+		const ids = next.markers.map((m) => m.id);
+		expect(ids).toEqual(["keep"]);
+		expect(next.markers[0].timeSec).toBe(12); // 15 - 3
+		expect(applied[0]).toContain("dropped 1 marker(s): inside");
+	});
+
+	it("LANE-SCOPED rippleDeleteRanges leaves global markers put (global time is not compressed)", () => {
+		const s = state({
+			clips: [
+				clip({ id: "c1", trackIndex: 0, startSec: 0, inSec: 0, outSec: 20 }),
+				clip({ id: "c2", trackIndex: 1, startSec: 0, inSec: 0, outSec: 20 }),
+			],
+			markers: [
+				{ id: "keep", timeSec: 15, name: "later" },
+				{ id: "mid", timeSec: 6, name: "inside-cut-on-lane-0" },
+			],
+		});
+		const { state: next } = apply(s, {
+			op: "rippleDeleteRanges",
+			ranges: [[5, 8]],
+			trackIndex: 0,
+		});
+		// lane 1 clip (and everything on the global timeline past lane 0) is unmoved,
+		// so a global marker must not shift or drop.
+		expect(next.markers).toEqual(s.markers);
+	});
+
+	it("ALL-TRACKS insertClip shifts a marker after atSec right by the inserted clip's duration", () => {
+		const s = state({
+			clips: [clip({ id: "c1", startSec: 0, inSec: 0, outSec: 20 })],
+			markers: [
+				{ id: "before", timeSec: 3, name: "b" },
+				{ id: "after", timeSec: 12, name: "a" },
+			],
+		});
+		const { state: next } = apply(s, {
+			op: "insertClip",
+			atSec: 10,
+			allTracks: true,
+			clip: { sourcePath: "/b.mp4", trackIndex: 0, inSec: 0, outSec: 4 },
+		});
+		expect(next.markers.find((m) => m.id === "before")?.timeSec).toBe(3);
+		expect(next.markers.find((m) => m.id === "after")?.timeSec).toBe(16); // 12 + 4
+	});
+
+	it("single-lane insertClip (default) leaves global markers put", () => {
+		const s = state({
+			clips: [clip({ id: "c1", startSec: 0, inSec: 0, outSec: 20 })],
+			markers: [{ id: "after", timeSec: 12, name: "a" }],
+		});
+		const { state: next } = apply(s, {
+			op: "insertClip",
+			atSec: 10,
+			clip: { sourcePath: "/b.mp4", trackIndex: 0, inSec: 0, outSec: 4 },
+		});
+		expect(next.markers.find((m) => m.id === "after")?.timeSec).toBe(12); // unmoved
+	});
+
+	it("plain moveClip / trimClip leave markers untouched", () => {
+		const s = state({
+			clips: [clip({ id: "c1", startSec: 0, inSec: 0, outSec: 10 })],
+			markers: [
+				{ id: "m1", timeSec: 2, name: "one" },
+				{ id: "m2", timeSec: 8, name: "two" },
+			],
+		});
+		const { state: next } = apply(
+			s,
+			{ op: "moveClip", clipId: "c1", startSec: 30 },
+			{ op: "trimClip", clipId: "c1", edge: "end", toSec: 35 },
+		);
+		expect(next.markers).toEqual(s.markers);
 	});
 });

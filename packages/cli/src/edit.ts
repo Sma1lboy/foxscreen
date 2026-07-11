@@ -26,9 +26,12 @@ import {
 	diffClips,
 	foldCaptionGroups,
 	MAX_CLIP_VOLUME,
+	markerEndSec,
 	padRanges,
+	resolveMarker,
 	sourceRangesToTimeline,
 	type TimelineClip,
+	type TimelineMarker,
 	type TimelineOp,
 	type TimelineState,
 	type TimelineTrack,
@@ -103,6 +106,7 @@ export interface EditorProjectFile {
 	timelineClips?: TimelineClip[];
 	tracks?: TimelineTrack[];
 	transitions?: Transition[];
+	markers?: TimelineMarker[];
 	mediaLibrary?: MediaAssetEntry[];
 	[key: string]: unknown;
 }
@@ -152,6 +156,7 @@ export async function writeFreshEditorProject(
 		timelineClips: timeline.clips,
 		tracks: timeline.tracks,
 		transitions: [],
+		markers: [],
 	};
 	await writeFile(outPath, JSON.stringify(project, null, 2), "utf8");
 }
@@ -174,6 +179,7 @@ export function timelineStateOf(data: EditorProjectFile): TimelineState {
 		clips,
 		tracks: data.tracks && data.tracks.length > 0 ? data.tracks : defaultTracksForClips(clips),
 		transitions: data.transitions ?? [],
+		markers: data.markers ?? [],
 	};
 }
 
@@ -213,6 +219,16 @@ function slimClip(c: TimelineClip): Record<string, unknown> {
 	if (c.saturation) out.saturation = c.saturation;
 	if (c.temperature) out.temperature = c.temperature;
 	if (c.keyframes && Object.keys(c.keyframes).length > 0) out.keyframes = c.keyframes;
+	return out;
+}
+
+/** Token-lean marker projection: omit durationSec 0, note "", color "blue", kind "comment". */
+function slimMarker(m: TimelineMarker): Record<string, unknown> {
+	const out: Record<string, unknown> = { id: m.id, timeSec: m.timeSec, name: m.name };
+	if (m.durationSec) out.durationSec = m.durationSec;
+	if (m.note) out.note = m.note;
+	if (m.color && m.color !== "blue") out.color = m.color;
+	if (m.kind && m.kind !== "comment") out.kind = m.kind;
 	return out;
 }
 
@@ -310,6 +326,7 @@ export async function cmdEditInspect(
 					clips: fold.ungrouped.map(slimClip),
 					...(opts.foldCaptions ? { captionGroups: fold.groups } : {}),
 					transitions: live.map((t) => ({ ...t.transition, window: t.window })),
+					markers: [...state.markers].sort((a, b) => a.timeSec - b.timeSec).map(slimMarker),
 				},
 				null,
 				2,
@@ -362,6 +379,14 @@ export async function cmdEditInspect(
 			`  ${t.transition.id}  ${t.from.id} ⇢ ${t.to.id}  [${fmt(t.window.startSec)}→${fmt(t.window.endSec)}]s`,
 		);
 	}
+	console.log(`markers: ${state.markers.length}`);
+	for (const m of [...state.markers].sort((a, b) => a.timeSec - b.timeSec)) {
+		const r = resolveMarker(m);
+		const at =
+			r.durationSec > 0 ? `[${fmt(r.timeSec)}→${fmt(markerEndSec(m))}]s` : `@ ${fmt(r.timeSec)}s`;
+		const meta = r.color !== "blue" ? `${r.kind}, ${r.color}` : r.kind;
+		console.log(`  ${r.id}  ${at.padEnd(22)} ${JSON.stringify(r.name)}  (${meta})`);
+	}
 	console.log(`timeline duration: ${fmt(clipsTotalDuration(state.clips))}s`);
 }
 
@@ -392,6 +417,7 @@ async function applyOpsAndSave(
 		timelineClips: state.clips,
 		tracks: state.tracks,
 		transitions: state.transitions,
+		markers: state.markers,
 	};
 	await writeFile(outPath, JSON.stringify(next, null, 2), "utf8");
 
@@ -604,6 +630,135 @@ export async function cmdEditExportFcpxml(
 		`fcpxml: ${state.clips.length} clips, ${fmt(clipsTotalDuration(state.clips))}s @ ${opts.fps}fps`,
 	);
 	console.log(`saved: ${opts.outPath} (import into Resolve/FCP; media links to original paths)`);
+}
+
+/** Format seconds as YouTube timestamps: MM:SS, or H:MM:SS past an hour. */
+function ytTimestamp(sec: number): string {
+	const total = Math.max(0, Math.floor(sec));
+	const h = Math.floor(total / 3600);
+	const m = Math.floor((total % 3600) / 60);
+	const s = total % 60;
+	const pad = (n: number) => String(n).padStart(2, "0");
+	return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
+}
+
+/**
+ * `edit export-chapters` — turn `kind:"chapter"` markers into a chapter list,
+ * either a YouTube description block (default) or an ffmpeg FFMETADATA1 file.
+ * Pure string generation; markers are the only substrate. YouTube validation is
+ * advisory (warn, never fail) — foxscreen's warnings-over-silent-loss rule.
+ */
+export async function cmdEditExportChapters(
+	projectPath: string,
+	opts: { format: "youtube" | "ffmpeg"; outPath?: string },
+): Promise<void> {
+	const data = await loadEditorProject(projectPath);
+	const state = timelineStateOf(data);
+	const chapters = state.markers
+		.filter((m) => resolveMarker(m).kind === "chapter")
+		.map(resolveMarker)
+		.sort((a, b) => a.timeSec - b.timeSec);
+
+	if (chapters.length === 0) {
+		console.log(`⚠ no kind:"chapter" markers in ${projectPath} — nothing to export`);
+		return;
+	}
+
+	const warnings: string[] = [];
+	const emit = async (body: string, label: string) => {
+		if (opts.outPath) {
+			await writeFile(opts.outPath, `${body}\n`, "utf8");
+			console.log(`saved: ${opts.outPath} (${label})`);
+		} else {
+			console.log(body);
+		}
+		for (const w of warnings) console.log(`⚠ ${w}`);
+	};
+
+	if (opts.format === "youtube") {
+		const lines: Array<{ timeSec: number; title: string }> = chapters.map((c, idx) => ({
+			timeSec: c.timeSec,
+			title: c.name.trim() || `Chapter ${idx + 1}`,
+		}));
+		for (const [idx, c] of chapters.entries()) {
+			if (!c.name.trim()) {
+				warnings.push(
+					`chapter at ${ytTimestamp(c.timeSec)} has no name — used "Chapter ${idx + 1}"`,
+				);
+			}
+		}
+		if (lines.length === 0 || lines[0].timeSec > 0) {
+			lines.unshift({ timeSec: 0, title: "Intro" });
+			warnings.push(
+				'no chapter at 0:00; prepended "00:00 Intro" (YouTube requires the first chapter at 0:00)',
+			);
+		}
+		if (lines.length < 3) {
+			warnings.push(`YouTube needs >= 3 chapters to show a chapter list; got ${lines.length}`);
+		}
+		for (let k = 1; k < lines.length; k++) {
+			const gap = lines[k].timeSec - lines[k - 1].timeSec;
+			if (gap < 10) {
+				warnings.push(
+					`chapter "${lines[k].title}" is <10s after the previous one; YouTube may reject the list`,
+				);
+			}
+		}
+		const body = lines.map((l) => `${ytTimestamp(l.timeSec)} ${l.title}`).join("\n");
+		await emit(body, "YouTube chapters");
+		return;
+	}
+
+	// ffmpeg FFMETADATA1: one [CHAPTER] block per marker, END = next START (last = total).
+	const totalMs = Math.round(clipsTotalDuration(state.clips) * 1000);
+	const blocks: string[] = [";FFMETADATA1"];
+	for (const [idx, c] of chapters.entries()) {
+		const startMs = Math.round(c.timeSec * 1000);
+		const endMs =
+			idx + 1 < chapters.length ? Math.round(chapters[idx + 1].timeSec * 1000) : totalMs;
+		const title = c.name.trim() || `Chapter ${idx + 1}`;
+		if (!c.name.trim()) warnings.push(`chapter ${idx + 1} has no name — used "${title}"`);
+		blocks.push(
+			"[CHAPTER]",
+			"TIMEBASE=1/1000",
+			`START=${startMs}`,
+			`END=${Math.max(endMs, startMs)}`,
+			`title=${title}`,
+		);
+	}
+	await emit(blocks.join("\n"), "FFMETADATA1 chapters");
+	if (!opts.outPath) {
+		console.log(
+			"# embed:  ffmpeg -i out.mp4 -i chapters.txt -map_metadata 1 -codec copy out-chapters.mp4",
+		);
+	}
+}
+
+/**
+ * `edit add-markers` — batch-place markers from a JSON file. A thin convenience
+ * over `apply` with addMarker ops: accepts a bare array or `{ markers: [...] }`
+ * of addMarker specs so an agent can pin many at once (chapters from a transcript,
+ * beats from a beatmap). Validation is the ops executor's (fail-fast, per-index).
+ */
+export async function cmdEditAddMarkers(
+	projectPath: string,
+	markersPath: string,
+	opts: { outPath: string },
+): Promise<void> {
+	const data = await loadEditorProject(projectPath);
+	const raw = JSON.parse(await readFile(markersPath, "utf8")) as unknown;
+	const specs = Array.isArray(raw)
+		? raw
+		: raw && typeof raw === "object" && Array.isArray((raw as { markers?: unknown }).markers)
+			? (raw as { markers: unknown[] }).markers
+			: null;
+	if (!specs) {
+		throw new Error(
+			`${markersPath}: expected a JSON array of marker specs or { "markers": [...] }`,
+		);
+	}
+	const ops: TimelineOp[] = specs.map((s) => ({ op: "addMarker", ...(s as object) }) as TimelineOp);
+	await applyOpsAndSave(data, ops, opts.outPath);
 }
 
 /**
@@ -1653,6 +1808,17 @@ Coordinate systems — the one thing to get right:
   { "op": "renameTrack",      "trackIndex": 0, "name": "A-roll" }                    // name:null/"" restores "Track N"; cosmetic
   { "op": "addTransition",    "fromClipId": "…", "toClipId": "…" }                   // clips must overlap (same track)
   { "op": "removeTransition", "id": "…" }
+  { "op": "addMarker",        "timeSec": 42.1, "durationSec"?: 0, "name"?: "beat drop",
+                              "note"?, "color"?: "blue", "kind"?: "comment", "id"? }
+      // pin a marker at a TIMELINE second (point by default; durationSec > 0 = ranged,
+      // half-open [timeSec, timeSec+durationSec)). color ∈ blue|green|red|yellow|purple|
+      // cyan|orange; kind ∈ comment|chapter|todo|beat. kind:"chapter" feeds export-chapters.
+      // Markers are GLOBAL-TIMELINE-anchored: only edits that move global time move them —
+      // a global rippleDeleteRanges (no trackIndex) shifts/drops them, an all-tracks insertClip
+      // shifts them right. Lane-scoped ripples and plain move/trim/split do NOT move markers.
+  { "op": "setMarker",        "id": "mk-1", "timeSec"?, "durationSec"?, "name"?, "note"?,
+                              "color"?, "kind"? }                                     // patch listed fields; durationSec:0 → point
+  { "op": "removeMarker",     "id": "mk-1" }
 
 Notes: blendMode ∈ normal|multiply|screen|overlay|darken|lighten|difference; color amounts ∈ [-100,100];
 scale ∈ [0.1,2]; speed ∈ [0.25,4]; edits on locked lanes are rejected. \`edit apply\` prints one line per
@@ -1678,6 +1844,12 @@ Semantic commands built on these ops (prefer them over hand-computing ranges):
       # music clip (rest → duck under speech → rest); honored by GUI export, warns for CLI proxy.
   foxscreen edit inspect-audio  <project> (--clip <id> | --track <N> | --at <sec>)   # LUFS/peak + level hint
   foxscreen edit add-captions   <project> <transcript.json> [--max-words 5] [--track 1]
+  foxscreen edit add-markers    <project> <markers.json>    # batch of addMarker specs: a JSON
+      # array (or { "markers": [...] }) of { timeSec, durationSec?, name?, note?, color?, kind?, id? }
+  foxscreen edit export-chapters <project> [--format youtube|ffmpeg] [--out FILE]
+      # kind:"chapter" markers → a YouTube "MM:SS Title" block (default) or an ffmpeg
+      # FFMETADATA1 file (embed with -map_metadata 1); --out writes a file, else stdout.
+      # YouTube checks (first at 0:00, >=3 chapters, >=10s apart) are advisory warnings.
 
 Media bin (separate from the ops batch — these are their own subcommands, not TimelineOps):
   foxscreen edit add-media <project.foxscreen> <sourcePath> [--name X] [--duration secs]

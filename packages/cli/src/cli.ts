@@ -52,10 +52,12 @@ import {
 import { clipsTotalDuration, timelineFromFlat } from "@foxscreen/cutti-core/timeline";
 import {
 	cmdEditAddCaptions,
+	cmdEditAddMarkers,
 	cmdEditAddMedia,
 	cmdEditApply,
 	cmdEditCloseGaps,
 	cmdEditDuck,
+	cmdEditExportChapters,
 	cmdEditExportFcpxml,
 	cmdEditFrame,
 	cmdEditInsertGap,
@@ -285,6 +287,8 @@ Usage:
   foxscreen edit sync           <project.foxscreen> <refClipId> <targetClipId>
       [--window 30] [--min-confidence 0.35] [--apply] [--out p]   # 多机位音频对齐
   foxscreen edit export-fcpxml  <project.foxscreen> [--out p.fcpxml] [--fps 30] [--width 1920] [--height 1080]
+  foxscreen edit add-markers    <project.foxscreen> <markers.json> [--out p]   # batch addMarker specs
+  foxscreen edit export-chapters <project.foxscreen> [--format youtube|ffmpeg] [--out FILE]
 
 transcript.json: CaptionSegment[] or { segments: [...] }, each { startSec, endSec, text }.
 \`transcribe\` needs ffmpeg on PATH; first run downloads Whisper weights, then offline.
@@ -514,6 +518,19 @@ async function main(): Promise<void> {
 					width: Number(flag(args, "--width", "1920")),
 					height: Number(flag(args, "--height", "1080")),
 					outPath: flag(args, "--out", `${args[0].replace(/\.foxscreen$/, "")}.fcpxml`),
+				});
+			}
+			if (sub === "add-markers" && args[0] && args[1]) {
+				return cmdEditAddMarkers(args[0], args[1], { outPath: flag(args, "--out", args[0]) });
+			}
+			if (sub === "export-chapters" && args[0]) {
+				const format = flag(args, "--format", "youtube");
+				if (format !== "youtube" && format !== "ffmpeg") {
+					throw new Error(`--format must be youtube or ffmpeg, got ${JSON.stringify(format)}`);
+				}
+				return cmdEditExportChapters(args[0], {
+					format,
+					outPath: flagOpt(args, "--out"),
 				});
 			}
 			if (sub === "inspect-color" && args[0]) {
