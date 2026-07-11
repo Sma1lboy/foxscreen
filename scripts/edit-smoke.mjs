@@ -193,6 +193,56 @@ assert(
 	"caption spans must fall inside the timeline",
 );
 
+// gap-track-ops: close-gaps / insert-gap / reorder-tracks / rename-track on a
+// pure fixture (no ffmpeg). A mid gap must close; a rename must persist; the
+// media bin must round-trip untouched.
+const trackProject = join(dir, "tracks.foxscreen");
+writeFileSync(
+	trackProject,
+	JSON.stringify({
+		version: 2,
+		editor: { zoomRegions: [], trimRegions: [] },
+		mediaLibrary: [{ id: "w1", name: "a.mp4", path: "/tmp/a.mp4", type: "video" }],
+		timelineClips: [
+			{ id: "A", assetId: "w1", name: "a", sourcePath: "/tmp/a.mp4", trackIndex: 0, startSec: 0, inSec: 0, outSec: 2 },
+			{ id: "B", assetId: "w1", name: "a", sourcePath: "/tmp/a.mp4", trackIndex: 0, startSec: 5, inSec: 0, outSec: 2 },
+		],
+		tracks: [
+			{ index: 0, name: "Track 1", kind: "video", muted: false, locked: false, solo: false },
+			{ index: 1, name: "Track 2", kind: "video", muted: false, locked: false, solo: false },
+		],
+	}),
+);
+// rename then close the [2,5) gap via subcommands.
+const renamed = join(dir, "tracks-renamed.foxscreen");
+run("edit", "rename-track", trackProject, "--track", "0", "--name", "A-roll", "--out", renamed);
+const closed = join(dir, "tracks-closed.foxscreen");
+run("edit", "close-gaps", renamed, "--track", "0", "--out", closed);
+const afterTracks = JSON.parse(readFileSync(closed, "utf8"));
+assert(afterTracks.tracks[0].name === "A-roll", "rename-track must persist the custom lane name");
+assert(afterTracks.tracks[0].customName === "A-roll", "rename-track must set customName");
+const clipB = afterTracks.timelineClips.find((c) => c.id === "B");
+assert(Math.abs(clipB.startSec - 2) < 1e-6, `close-gaps must pull B left to 2s, got ${clipB.startSec}`);
+assert(
+	JSON.stringify(afterTracks.mediaLibrary) === JSON.stringify(JSON.parse(readFileSync(trackProject, "utf8")).mediaLibrary),
+	"track ops must round-trip mediaLibrary untouched",
+);
+// insert-gap shifts a lone clip right; reorder-tracks remaps clip trackIndexes.
+const gapped = join(dir, "tracks-gapped.foxscreen");
+run("edit", "insert-gap", trackProject, "--track", "0", "--at", "0", "--dur", "3", "--out", gapped);
+const afterGap = JSON.parse(readFileSync(gapped, "utf8"));
+assert(
+	afterGap.timelineClips.find((c) => c.id === "A").startSec === 3,
+	"insert-gap must shift the at/after clip right by --dur",
+);
+const reordered = join(dir, "tracks-reordered.foxscreen");
+run("edit", "reorder-tracks", trackProject, "--order", "1,0", "--out", reordered);
+const afterReorder = JSON.parse(readFileSync(reordered, "utf8"));
+assert(
+	afterReorder.timelineClips.every((c) => c.trackIndex === 1),
+	"reorder-tracks [1,0] must move track-0 clips to new index 1",
+);
+
 // inspect-v2: apply --json emits a clip-id delta so an agent re-inspects only
 // what changed; inspect gains range/clip scoping and caption folding.
 const deltaOps = join(dir, "delta-ops.json");
@@ -668,7 +718,7 @@ if (hasFfmpeg) {
 }
 
 console.log(
-	"cli edit smoke: inspect/apply/apply-json-delta/inspect-scope/fold-captions/snapshots/add-media/remove-media/atomicity/firstcut-timeline/remove-words" +
+	"cli edit smoke: inspect/apply/apply-json-delta/inspect-scope/fold-captions/snapshots/add-media/remove-media/atomicity/firstcut-timeline/remove-words/track-ops" +
 		(hasFfmpeg ? "/render/fcpxml" : "") +
 		(hasFfmpeg ? "/remove-silence/duck/inspect-audio/probe/render-presets/frame" : "") +
 		" all OK",

@@ -33,6 +33,7 @@ import {
 	splitClipAt,
 	type TimelineClip,
 	trackEndSec,
+	trackGaps,
 } from "./clipModel";
 import {
 	KEYFRAMABLE_PROPS,
@@ -52,11 +53,15 @@ import type { TextStyle } from "./textModel";
 import {
 	addTrack,
 	defaultTracksForClips,
+	insertGapOnTrack,
 	isTrackLocked,
 	reindexClipsForRemovedTrack,
+	remapClipTracks,
 	removeTrack,
+	reorderTracks,
 	type TimelineTrack,
 	trackAtIndex,
+	trackDisplayName,
 } from "./trackModel";
 import { clipsOverlap, genTransitionId, type Transition } from "./transitionModel";
 
@@ -238,6 +243,55 @@ export type TimelineOp =
 	| { op: "addTrack" }
 	| { op: "removeTrack"; trackIndex: number }
 	| { op: "setTrack"; trackIndex: number; muted?: boolean; locked?: boolean; solo?: boolean }
+	| {
+			/**
+			 * Remove empty spans (gaps) and pull later clips left to close them.
+			 * Omit `trackIndex` to close gaps on EVERY unlocked lane independently
+			 * (each lane ripples within itself — lanes are NOT kept in sync, unlike
+			 * rippleDeleteRanges, because a gap is per-lane). `fromSec`/`toSec` (both
+			 * optional, half-open `[fromSec, toSec)`) scope closure to a timeline
+			 * window; default = the whole track. Trailing empty space past the last
+			 * clip is never "closed" (there's nothing after it to pull). Idempotent.
+			 */
+			op: "closeGaps";
+			trackIndex?: number;
+			fromSec?: number;
+			toSec?: number;
+	  }
+	| {
+			/**
+			 * Open an empty gap of `durationSec` at timeline `atSec` on ONE track:
+			 * every clip on that track starting at/after `atSec` shifts right by
+			 * `durationSec`. A clip STRADDLING `atSec` stays put (its content isn't
+			 * torn) — split it first to open a gap mid-clip. Other lanes untouched.
+			 */
+			op: "insertGap";
+			trackIndex: number;
+			atSec: number;
+			durationSec: number;
+	  }
+	| {
+			/**
+			 * Reorder the lanes. `order` is a permutation of the CURRENT lane indices:
+			 * order[k] is the old index that moves to new index k. Clip trackIndexes
+			 * are remapped automatically, so every clip stays on its lane. Flags +
+			 * custom names travel with the lane; kind (poster vs waveform glyph)
+			 * re-derives from the new index and is cosmetic only (never changes what
+			 * renders/plays). Remember track 0 renders ON TOP.
+			 */
+			op: "reorderTracks";
+			order: number[];
+	  }
+	| {
+			/**
+			 * Set (or clear) a lane's display name. `name: null` (or "") restores the
+			 * derived default `Track ${index+1}`. Purely cosmetic — for agent memory /
+			 * legibility ("A-roll", "B-roll", "SFX"); does not affect kind/audio/render.
+			 */
+			op: "renameTrack";
+			trackIndex: number;
+			name: string | null;
+	  }
 	| { op: "addTransition"; fromClipId: string; toClipId: string; id?: string }
 	| { op: "removeTransition"; id: string };
 
@@ -877,6 +931,147 @@ function applyOne(
 					tracks: state.tracks.map((t) => (t.index === op.trackIndex ? next : t)),
 				},
 				note: `setTrack ${op.trackIndex} muted=${next.muted} locked=${next.locked} solo=${next.solo}`,
+			};
+		}
+		case "closeGaps": {
+			if (op.fromSec !== undefined) assertFinite(i, "fromSec", op.fromSec);
+			if (op.toSec !== undefined) assertFinite(i, "toSec", op.toSec);
+			if (op.fromSec !== undefined && op.toSec !== undefined && op.toSec <= op.fromSec) {
+				throw new TimelineOpError(i, `toSec must be > fromSec, got [${op.fromSec}, ${op.toSec})`);
+			}
+			const winLo = op.fromSec ?? 0;
+			const winHi = op.toSec ?? Number.POSITIVE_INFINITY;
+			let lanes: number[];
+			const skippedLocked: number[] = [];
+			if (op.trackIndex !== undefined) {
+				if (!trackAtIndex(state.tracks, op.trackIndex)) {
+					throw new TimelineOpError(
+						i,
+						`no track ${op.trackIndex} — existing lanes 0..${state.tracks.length - 1}`,
+					);
+				}
+				if (isTrackLocked(state.tracks, op.trackIndex)) {
+					throw new TimelineOpError(
+						i,
+						`track ${op.trackIndex} is locked — unlock it first (setTrack)`,
+					);
+				}
+				lanes = [op.trackIndex];
+			} else {
+				lanes = [];
+				for (const t of state.tracks) {
+					if (isTrackLocked(state.tracks, t.index)) skippedLocked.push(t.index);
+					else lanes.push(t.index);
+				}
+			}
+			let clips = state.clips;
+			let removedSec = 0;
+			let closedLanes = 0;
+			for (const lane of lanes) {
+				const gaps = trackGaps(clips, lane)
+					.map(([a, b]): [number, number] => [Math.max(a, winLo), Math.min(b, winHi)])
+					.filter(([a, b]) => b - a > 1e-6);
+				if (gaps.length === 0) continue;
+				const result = rippleDeleteRanges(clips, gaps, lane, makeId);
+				clips = result.clips;
+				removedSec += result.removedSec;
+				closedLanes++;
+			}
+			const scope = op.trackIndex !== undefined ? ` (track ${op.trackIndex})` : " (all tracks)";
+			const skipNote = skippedLocked.length ? `, skipped locked: ${skippedLocked.join(",")}` : "";
+			const note =
+				removedSec <= 1e-6
+					? `closeGaps: no gaps to close${skipNote}`
+					: `closeGaps removed ${removedSec.toFixed(3)}s of gaps across ${closedLanes} lane(s)${scope}${skipNote}`;
+			return { state: { ...state, clips }, note };
+		}
+		case "insertGap": {
+			if (!trackAtIndex(state.tracks, op.trackIndex)) {
+				throw new TimelineOpError(
+					i,
+					`no track ${op.trackIndex} — existing lanes 0..${state.tracks.length - 1} (use addTrack)`,
+				);
+			}
+			if (isTrackLocked(state.tracks, op.trackIndex)) {
+				throw new TimelineOpError(
+					i,
+					`track ${op.trackIndex} is locked — unlock it first (setTrack)`,
+				);
+			}
+			assertFinite(i, "atSec", op.atSec);
+			if (op.atSec < 0) throw new TimelineOpError(i, `atSec must be >= 0, got ${op.atSec}`);
+			assertFinite(i, "durationSec", op.durationSec);
+			if (op.durationSec <= 0) {
+				throw new TimelineOpError(i, `durationSec must be > 0, got ${op.durationSec}`);
+			}
+			const before = state.clips.filter(
+				(c) => c.trackIndex === op.trackIndex && c.startSec >= op.atSec,
+			).length;
+			const clips = insertGapOnTrack(state.clips, op.trackIndex, op.atSec, op.durationSec);
+			return {
+				state: { ...state, clips },
+				note: `insertGap ${op.durationSec}s at ${op.atSec}s on track ${op.trackIndex} (shifted ${before} clips right)`,
+			};
+		}
+		case "reorderTracks": {
+			const n = state.tracks.length;
+			if (!Array.isArray(op.order) || op.order.length !== n) {
+				throw new TimelineOpError(
+					i,
+					`order must be a permutation of all ${n} lane indices (0..${n - 1}), got ${JSON.stringify(op.order)}`,
+				);
+			}
+			const seen = new Set(op.order);
+			const isPermutation =
+				seen.size === n && op.order.every((x) => Number.isInteger(x) && x >= 0 && x < n);
+			if (!isPermutation) {
+				throw new TimelineOpError(
+					i,
+					`order must contain each lane index 0..${n - 1} exactly once — got ${JSON.stringify(op.order)}`,
+				);
+			}
+			if (op.order.every((oldIndex, newIndex) => oldIndex === newIndex)) {
+				return { state, note: "reorderTracks: no change" };
+			}
+			const { tracks, remap } = reorderTracks(state.tracks, op.order);
+			const clips = remapClipTracks(state.clips, remap);
+			const changed = clips.filter(
+				(c, idx) => c.trackIndex !== state.clips[idx]?.trackIndex,
+			).length;
+			return {
+				state: { ...state, tracks, clips },
+				note: `reorderTracks [${op.order.join(",")}] → lanes renumbered (${changed} clips remapped)`,
+			};
+		}
+		case "renameTrack": {
+			const track = trackAtIndex(state.tracks, op.trackIndex);
+			if (!track) {
+				throw new TimelineOpError(
+					i,
+					`no track ${op.trackIndex} — existing lanes 0..${state.tracks.length - 1}`,
+				);
+			}
+			if (op.name !== null && typeof op.name !== "string") {
+				throw new TimelineOpError(i, "name must be a string or null");
+			}
+			const trimmed = op.name === null ? "" : op.name.trim();
+			if (trimmed.length > 64) {
+				throw new TimelineOpError(i, `track name must be ≤ 64 chars, got ${trimmed.length}`);
+			}
+			const customName = trimmed.length > 0 ? trimmed : undefined;
+			const next: TimelineTrack = { ...track, name: trackDisplayName(op.trackIndex, customName) };
+			if (customName === undefined) delete next.customName;
+			else next.customName = customName;
+			const note =
+				customName === undefined
+					? `renameTrack ${op.trackIndex} → default "Track ${op.trackIndex + 1}"`
+					: `renameTrack ${op.trackIndex} → ${JSON.stringify(customName)}`;
+			return {
+				state: {
+					...state,
+					tracks: state.tracks.map((t) => (t.index === op.trackIndex ? next : t)),
+				},
+				note,
 			};
 		}
 		case "addTransition": {

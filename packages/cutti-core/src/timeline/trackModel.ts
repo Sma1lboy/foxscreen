@@ -19,8 +19,16 @@ import { gainAt, type TimelineClip, type TrackKind } from "./clipModel";
 export interface TimelineTrack {
 	/** 0-based lane position (matches {@link TimelineClip.trackIndex}). */
 	index: number;
-	/** Simple, derivable display name (`Track ${index + 1}`); UI may re-i18n. */
+	/**
+	 * Display name kept in sync = `customName ?? \`Track ${index + 1}\``; UI and
+	 * `inspect` read this. Recomputed whenever the lane's index moves.
+	 */
 	name: string;
+	/**
+	 * Optional user/agent override for {@link name}; survives reindex/reorder so a
+	 * rename isn't clobbered by the derived default. Absent = derived name.
+	 */
+	customName?: string;
 	/** Whether the lane carries picture or sound (drives the timeline visuals). */
 	kind: TrackKind;
 	/** Silence every clip on this lane regardless of per-clip gain. */
@@ -40,11 +48,16 @@ export function trackKindForIndex(index: number): TrackKind {
 	return index === 2 ? "audio" : "video";
 }
 
+/** Display name for a lane: the custom override, else the derived default. */
+export function trackDisplayName(index: number, customName?: string): string {
+	return customName ?? `Track ${index + 1}`;
+}
+
 /** A fresh, all-flags-false track for a lane index. */
 export function makeTrack(index: number): TimelineTrack {
 	return {
 		index,
-		name: `Track ${index + 1}`,
+		name: trackDisplayName(index),
 		kind: trackKindForIndex(index),
 		muted: false,
 		locked: false,
@@ -139,10 +152,62 @@ export function removeTrack(tracks: TimelineTrack[], index: number): TimelineTra
 		return {
 			...t,
 			index: newIndex,
-			name: `Track ${newIndex + 1}`,
+			name: trackDisplayName(newIndex, t.customName),
 			kind: trackKindForIndex(newIndex),
 		};
 	});
+}
+
+/**
+ * Reorder lanes to `order` (a permutation of the current indices) and return the
+ * new track list plus an old→new index remap. Each lane keeps its flags +
+ * `customName` but takes the NEW contiguous index at its position in `order`;
+ * `name`/`kind` re-derive from that new index. The caller remaps clips with
+ * {@link remapClipTracks}. Pure.
+ *
+ * `order[k]` = the OLD index that should land at NEW index `k`.
+ */
+export function reorderTracks(
+	tracks: TimelineTrack[],
+	order: number[],
+): { tracks: TimelineTrack[]; remap: Map<number, number> } {
+	const remap = new Map<number, number>(); // old index → new index
+	order.forEach((oldIndex, newIndex) => remap.set(oldIndex, newIndex));
+	const byOld = new Map(tracks.map((t) => [t.index, t]));
+	const next = order.map((oldIndex, newIndex) => {
+		const t = byOld.get(oldIndex) as TimelineTrack;
+		return {
+			...t,
+			index: newIndex,
+			kind: trackKindForIndex(newIndex),
+			name: trackDisplayName(newIndex, t.customName),
+		};
+	});
+	return { tracks: next, remap };
+}
+
+/** Clip-side of a reorder: rewrite each clip's `trackIndex` via the remap. Pure. */
+export function remapClipTracks(clips: TimelineClip[], remap: Map<number, number>): TimelineClip[] {
+	return clips.map((c) =>
+		remap.has(c.trackIndex) ? { ...c, trackIndex: remap.get(c.trackIndex) as number } : c,
+	);
+}
+
+/**
+ * Open a gap of `durationSec` at timeline `atSec` on one track: clips starting
+ * at/after `atSec` shift right; earlier/straddling clips are untouched. Pure.
+ */
+export function insertGapOnTrack(
+	clips: TimelineClip[],
+	trackIndex: number,
+	atSec: number,
+	durationSec: number,
+): TimelineClip[] {
+	return clips.map((c) =>
+		c.trackIndex === trackIndex && c.startSec >= atSec
+			? { ...c, startSec: c.startSec + durationSec }
+			: c,
+	);
 }
 
 /**

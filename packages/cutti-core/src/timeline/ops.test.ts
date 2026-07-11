@@ -459,6 +459,125 @@ describe("applyTimelineOps — tracks & transitions", () => {
 		expect(next.tracks[0]).toMatchObject({ muted: true, solo: true, locked: false });
 	});
 
+	it("closeGaps pulls clips left over a mid gap; trailing space is untouched; idempotent", () => {
+		// track 0: [0,2) gap [2,5) [5,7)  → after: [0,2)[2,4)
+		const s = state({
+			clips: [
+				clip({ id: "a", trackIndex: 0, startSec: 0, inSec: 0, outSec: 2 }),
+				clip({ id: "b", trackIndex: 0, startSec: 5, inSec: 0, outSec: 2 }),
+			],
+		});
+		const { state: next, applied } = apply(s, { op: "closeGaps", trackIndex: 0 });
+		expect(next.clips.find((c) => c.id === "b")?.startSec).toBeCloseTo(2, 5);
+		expect(applied[0]).toMatch(/removed 3\.000s/);
+		// idempotent: applying again finds no gaps.
+		const { applied: again } = apply(next, { op: "closeGaps", trackIndex: 0 });
+		expect(again[0]).toMatch(/no gaps to close/);
+	});
+
+	it("closeGaps refuses a locked lane, but the global form skips locked lanes", () => {
+		const locked = [{ ...makeTrack(0), locked: true }, makeTrack(1), makeTrack(2)];
+		const s = state({
+			clips: [
+				clip({ id: "a", trackIndex: 0, startSec: 5, inSec: 0, outSec: 2 }),
+				clip({ id: "b", trackIndex: 1, startSec: 5, inSec: 0, outSec: 2 }),
+			],
+			tracks: locked,
+		});
+		expect(() => apply(s, { op: "closeGaps", trackIndex: 0 })).toThrow(/locked/);
+		const { state: next, applied } = apply(s, { op: "closeGaps" });
+		expect(next.clips.find((c) => c.id === "a")?.startSec).toBe(5); // locked lane untouched
+		expect(next.clips.find((c) => c.id === "b")?.startSec).toBeCloseTo(0, 5); // lane 1 closed
+		expect(applied[0]).toMatch(/skipped locked: 0/);
+	});
+
+	it("closeGaps windows closure to [fromSec,toSec)", () => {
+		// gaps at [0,2) and [4,6); window [3,10) only closes the second.
+		const s = state({
+			clips: [
+				clip({ id: "a", trackIndex: 0, startSec: 2, inSec: 0, outSec: 2 }),
+				clip({ id: "b", trackIndex: 0, startSec: 6, inSec: 0, outSec: 2 }),
+			],
+		});
+		const { state: next } = apply(s, { op: "closeGaps", trackIndex: 0, fromSec: 3, toSec: 10 });
+		expect(next.clips.find((c) => c.id === "a")?.startSec).toBe(2); // first gap kept
+		expect(next.clips.find((c) => c.id === "b")?.startSec).toBeCloseTo(4, 5); // second closed
+	});
+
+	it("insertGap shifts at/after clips right; straddling stays; validates input", () => {
+		const s = state({
+			clips: [
+				clip({ id: "before", trackIndex: 0, startSec: 0, outSec: 2 }),
+				clip({ id: "after", trackIndex: 0, startSec: 8, outSec: 2 }),
+			],
+		});
+		const { state: next } = apply(s, {
+			op: "insertGap",
+			trackIndex: 0,
+			atSec: 5,
+			durationSec: 3,
+		});
+		expect(next.clips.find((c) => c.id === "before")?.startSec).toBe(0);
+		expect(next.clips.find((c) => c.id === "after")?.startSec).toBe(11);
+		expect(() => apply(s, { op: "insertGap", trackIndex: 0, atSec: 5, durationSec: 0 })).toThrow(
+			/durationSec must be > 0/,
+		);
+		expect(() => apply(s, { op: "insertGap", trackIndex: 9, atSec: 5, durationSec: 3 })).toThrow(
+			/no track 9/,
+		);
+	});
+
+	it("reorderTracks renumbers lanes, remaps clips, keeps transitions; validates permutation", () => {
+		const s = state({
+			clips: [
+				clip({ id: "a", trackIndex: 0, startSec: 0, outSec: 4 }),
+				clip({ id: "b", trackIndex: 0, startSec: 3, outSec: 4 }), // overlaps a for a transition
+				clip({ id: "hi", trackIndex: 2, startSec: 0, outSec: 2 }),
+			],
+		});
+		const withXfade = apply(s, { op: "addTransition", fromClipId: "a", toClipId: "b" }).state;
+		// order [2,0,1]: old lane 2 → new 0, old 0 → new 1, old 1 → new 2.
+		const { state: next } = apply(withXfade, { op: "reorderTracks", order: [2, 0, 1] });
+		expect(next.clips.find((c) => c.id === "hi")?.trackIndex).toBe(0);
+		expect(next.clips.find((c) => c.id === "a")?.trackIndex).toBe(1);
+		expect(next.transitions).toHaveLength(1); // ids stable, survives
+		expect(() => apply(withXfade, { op: "reorderTracks", order: [0, 0, 1] })).toThrow(
+			/each lane index 0\.\.2 exactly once/,
+		);
+		expect(() => apply(withXfade, { op: "reorderTracks", order: [0, 1] })).toThrow(/permutation/);
+		expect(apply(withXfade, { op: "reorderTracks", order: [0, 1, 2] }).applied[0]).toMatch(
+			/no change/,
+		);
+	});
+
+	it("renameTrack sets and clears the display name; validates", () => {
+		const set = apply(state(), { op: "renameTrack", trackIndex: 0, name: "A-roll" }).state;
+		expect(set.tracks[0].name).toBe("A-roll");
+		expect(set.tracks[0].customName).toBe("A-roll");
+		const cleared = apply(set, { op: "renameTrack", trackIndex: 0, name: null }).state;
+		expect(cleared.tracks[0].name).toBe("Track 1");
+		expect(cleared.tracks[0].customName).toBeUndefined();
+		expect(() => apply(state(), { op: "renameTrack", trackIndex: 9, name: "x" })).toThrow(
+			/no track 9/,
+		);
+		expect(() =>
+			apply(state(), { op: "renameTrack", trackIndex: 0, name: "x".repeat(65) }),
+		).toThrow(/≤ 64 chars/);
+	});
+
+	it("a custom track name survives a later reorder + removeTrack", () => {
+		const s = state({
+			clips: [clip({ id: "a", trackIndex: 1, startSec: 0, outSec: 2 })],
+			tracks: DEFAULT_TRACKS,
+		});
+		const named = apply(s, { op: "renameTrack", trackIndex: 1, name: "B-roll" }).state;
+		const reordered = apply(named, { op: "reorderTracks", order: [1, 0, 2] }).state;
+		// old lane 1 (B-roll) is now at new index 0.
+		expect(reordered.tracks[0].customName).toBe("B-roll");
+		const afterRemove = apply(reordered, { op: "removeTrack", trackIndex: 2 }).state;
+		expect(afterRemove.tracks.find((t) => t.customName === "B-roll")?.name).toBe("B-roll");
+	});
+
 	it("addTransition requires a same-track overlap and no duplicate", () => {
 		const s = state({
 			clips: [clip({ id: "a", startSec: 0, outSec: 4 }), clip({ id: "b", startSec: 6, outSec: 4 })],

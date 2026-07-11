@@ -1307,6 +1307,64 @@ export async function cmdEditInspectAudio(
 }
 
 /**
+ * `edit close-gaps` — remove empty spans and pull later clips left. One `closeGaps`
+ * op; omit `--track` to close every unlocked lane, `--from/--to` to window it.
+ */
+export async function cmdEditCloseGaps(
+	projectPath: string,
+	opts: { trackIndex?: number; fromSec?: number; toSec?: number; outPath: string },
+): Promise<void> {
+	const data = await loadEditorProject(projectPath);
+	await applyOpsAndSave(
+		data,
+		[{ op: "closeGaps", trackIndex: opts.trackIndex, fromSec: opts.fromSec, toSec: opts.toSec }],
+		opts.outPath,
+	);
+}
+
+/** `edit insert-gap` — open a `durationSec` gap at `atSec` on one track. */
+export async function cmdEditInsertGap(
+	projectPath: string,
+	opts: { trackIndex: number; atSec: number; durationSec: number; outPath: string },
+): Promise<void> {
+	const data = await loadEditorProject(projectPath);
+	await applyOpsAndSave(
+		data,
+		[
+			{
+				op: "insertGap",
+				trackIndex: opts.trackIndex,
+				atSec: opts.atSec,
+				durationSec: opts.durationSec,
+			},
+		],
+		opts.outPath,
+	);
+}
+
+/** `edit reorder-tracks` — reorder lanes by a permutation of the current indices. */
+export async function cmdEditReorderTracks(
+	projectPath: string,
+	opts: { order: number[]; outPath: string },
+): Promise<void> {
+	const data = await loadEditorProject(projectPath);
+	await applyOpsAndSave(data, [{ op: "reorderTracks", order: opts.order }], opts.outPath);
+}
+
+/** `edit rename-track` — set/clear a lane's display name (`null` restores default). */
+export async function cmdEditRenameTrack(
+	projectPath: string,
+	opts: { trackIndex: number; name: string | null; outPath: string },
+): Promise<void> {
+	const data = await loadEditorProject(projectPath);
+	await applyOpsAndSave(
+		data,
+		[{ op: "renameTrack", trackIndex: opts.trackIndex, name: opts.name }],
+		opts.outPath,
+	);
+}
+
+/**
  * Register a source file into the project's media bin (`mediaLibrary`), the
  * same list `MediaBin.tsx` renders and `addClip`'s `assetId` can reference.
  * Re-adding an existing `sourcePath` updates its `name`/`duration` in place
@@ -1589,6 +1647,10 @@ Coordinate systems — the one thing to get right:
   { "op": "addTrack" }
   { "op": "removeTrack",      "trackIndex": 3 }                                      // drops its clips, reindexes
   { "op": "setTrack",         "trackIndex": 0, "muted"?: true, "locked"?: true, "solo"?: true }
+  { "op": "closeGaps",        "trackIndex"?: 0, "fromSec"?: 0, "toSec"?: 30 }        // pull clips left over empty spans; no track = all lanes
+  { "op": "insertGap",        "trackIndex": 0, "atSec": 5, "durationSec": 2 }        // shift at/after clips right; straddling clip stays
+  { "op": "reorderTracks",    "order": [2,0,1] }                                     // order[k]=old index → new index k; clips remap
+  { "op": "renameTrack",      "trackIndex": 0, "name": "A-roll" }                    // name:null/"" restores "Track N"; cosmetic
   { "op": "addTransition",    "fromClipId": "…", "toClipId": "…" }                   // clips must overlap (same track)
   { "op": "removeTransition", "id": "…" }
 

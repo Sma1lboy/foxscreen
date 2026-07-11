@@ -4,16 +4,20 @@ import {
 	addTrack,
 	defaultTracksForClips,
 	effectiveClipGain,
+	insertGapOnTrack,
 	isTrackAudible,
 	isTrackLocked,
 	makeTrack,
 	reindexClipsForRemovedTrack,
+	remapClipTracks,
 	removeTrack,
+	reorderTracks,
 	type TimelineTrack,
 	toggleLocked,
 	toggleMuted,
 	toggleSolo,
 	trackAtIndex,
+	trackDisplayName,
 	trackKindForIndex,
 } from "./trackModel";
 
@@ -191,5 +195,76 @@ describe("toggle helpers", () => {
 
 		expect(toggleLocked(ts, 0)[0].locked).toBe(true);
 		expect(toggleSolo(ts, 0)[0].solo).toBe(true);
+	});
+});
+
+describe("trackDisplayName", () => {
+	it("derives Track N+1 with no override, uses the override when set", () => {
+		expect(trackDisplayName(0)).toBe("Track 1");
+		expect(trackDisplayName(2)).toBe("Track 3");
+		expect(trackDisplayName(0, "A-roll")).toBe("A-roll");
+	});
+});
+
+describe("reorderTracks / remapClipTracks", () => {
+	it("permutes lanes: order[k]=old index → new index k, flags + customName ride along", () => {
+		const ts = tracks({ customName: "cam-A", locked: true }, { muted: true }, { solo: true });
+		// A@0 → new 1, B@1 → new 2, C@2 → new 0.
+		const { tracks: next, remap } = reorderTracks(ts, [2, 0, 1]);
+		expect(next.map((t) => t.index)).toEqual([0, 1, 2]);
+		// new index 1 is the old lane 0 (cam-A, locked).
+		expect(next[1].customName).toBe("cam-A");
+		expect(next[1].name).toBe("cam-A");
+		expect(next[1].locked).toBe(true);
+		// kind re-derived from NEW index: old audio lane (2) now at index 0 → video.
+		expect(next[0].kind).toBe("video");
+		expect(remap.get(0)).toBe(1);
+		expect(remap.get(2)).toBe(0);
+	});
+
+	it("identity order is a pure no-op deep-equal", () => {
+		const ts = tracks({}, {}, {});
+		const { tracks: next } = reorderTracks(ts, [0, 1, 2]);
+		expect(next).toEqual(ts);
+	});
+
+	it("remapClipTracks rewrites trackIndex per the remap, leaves unlisted lanes", () => {
+		const clips = [clip(0, { id: "x" }), clip(2, { id: "y" }), clip(5, { id: "z" })];
+		const remap = new Map([
+			[0, 1],
+			[2, 0],
+		]);
+		const out = remapClipTracks(clips, remap);
+		expect(out.find((c) => c.id === "x")?.trackIndex).toBe(1);
+		expect(out.find((c) => c.id === "y")?.trackIndex).toBe(0);
+		expect(out.find((c) => c.id === "z")?.trackIndex).toBe(5); // unlisted, untouched
+		expect(clips[0].trackIndex).toBe(0); // input untouched
+	});
+});
+
+describe("insertGapOnTrack", () => {
+	it("shifts at/after clips right, leaves earlier/straddling clips and other tracks", () => {
+		const clips = [
+			clip(0, { id: "before", startSec: 0, outSec: 2 }), // [0,2) ends before at=5
+			clip(0, { id: "straddle", startSec: 4, outSec: 6 }), // [4,6) straddles at=5
+			clip(0, { id: "after", startSec: 8, outSec: 10 }), // [8,10) at/after at=5
+			clip(1, { id: "other", startSec: 8, outSec: 10 }), // other track
+		];
+		const out = insertGapOnTrack(clips, 0, 5, 3);
+		expect(out.find((c) => c.id === "before")?.startSec).toBe(0);
+		expect(out.find((c) => c.id === "straddle")?.startSec).toBe(4);
+		expect(out.find((c) => c.id === "after")?.startSec).toBe(11); // 8 + 3
+		expect(out.find((c) => c.id === "other")?.startSec).toBe(8); // untouched
+	});
+});
+
+describe("customName survives reindex", () => {
+	it("removeTrack keeps a renamed lane's customName + re-derives its name", () => {
+		const ts = tracks({}, { customName: "B-roll" }, {});
+		// remove lane 0 → old lane 1 shifts to index 0, keeps customName.
+		const next = removeTrack(ts, 0);
+		expect(next[0].customName).toBe("B-roll");
+		expect(next[0].name).toBe("B-roll");
+		expect(next[0].index).toBe(0);
 	});
 });

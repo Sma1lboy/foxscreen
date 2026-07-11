@@ -54,9 +54,11 @@ import {
 	cmdEditAddCaptions,
 	cmdEditAddMedia,
 	cmdEditApply,
+	cmdEditCloseGaps,
 	cmdEditDuck,
 	cmdEditExportFcpxml,
 	cmdEditFrame,
+	cmdEditInsertGap,
 	cmdEditInspect,
 	cmdEditInspectAudio,
 	cmdEditInspectColor,
@@ -65,7 +67,9 @@ import {
 	cmdEditRemoveMedia,
 	cmdEditRemoveSilence,
 	cmdEditRemoveWords,
+	cmdEditRenameTrack,
 	cmdEditRender,
+	cmdEditReorderTracks,
 	cmdEditSync,
 	EDIT_OPS_HELP,
 	parseDuckAmount,
@@ -263,6 +267,10 @@ Usage:
   foxscreen edit duck           <project.foxscreen> --music-track <N>   # 音乐自动闪避人声(音乐台垫底)
       [--voice-track 0] [--amount -12dB] [--attack 0.3] [--release 0.8] [--hold 1.0] [--source <path>] [--out p]
   foxscreen edit inspect-audio  <project.foxscreen> (--clip <id> | --track <N> | --at <timelineSec>)   # 量化读响度(LUFS/峰值)
+  foxscreen edit close-gaps     <project.foxscreen> [--track N] [--from S] [--to S] [--out p]   # 合拢空隙(默认全轨)
+  foxscreen edit insert-gap     <project.foxscreen> --track N --at S --dur S [--out p]   # 单轨插入空隙,右移
+  foxscreen edit reorder-tracks <project.foxscreen> --order "2,0,1" [--out p]   # 重排轨道(order[k]=旧序→新序 k)
+  foxscreen edit rename-track   <project.foxscreen> --track N (--name "A-roll" | --clear) [--out p]   # 轨道命名
   foxscreen edit add-captions   <project.foxscreen> <transcript.json>
       [--max-words 5] [--track 1] [--font-size 48] [--color "#FFF"] [--source <path>] [--out p]
   foxscreen edit render         <project.foxscreen> [--out render.mp4] [--width 1280] [--height 720] [--fps 30]
@@ -613,6 +621,50 @@ async function main(): Promise<void> {
 					clipId: flagOpt(args, "--clip"),
 					track: flagNum(args, "--track"),
 					atSec: flagNum(args, "--at") ?? 0,
+				});
+			}
+			if (sub === "close-gaps" && args[0]) {
+				return cmdEditCloseGaps(args[0], {
+					trackIndex: flagNum(args, "--track"),
+					fromSec: flagNum(args, "--from"),
+					toSec: flagNum(args, "--to"),
+					outPath: flag(args, "--out", args[0]),
+				});
+			}
+			if (sub === "insert-gap" && args[0]) {
+				const trackIndex = flagNum(args, "--track");
+				const atSec = flagNum(args, "--at");
+				const durationSec = flagNum(args, "--dur");
+				if (trackIndex === undefined) throw new Error("edit insert-gap needs --track <N>");
+				if (atSec === undefined) throw new Error("edit insert-gap needs --at <sec>");
+				if (durationSec === undefined) throw new Error("edit insert-gap needs --dur <sec>");
+				return cmdEditInsertGap(args[0], {
+					trackIndex,
+					atSec,
+					durationSec,
+					outPath: flag(args, "--out", args[0]),
+				});
+			}
+			if (sub === "reorder-tracks" && args[0]) {
+				const raw = flagOpt(args, "--order");
+				if (raw === undefined) throw new Error('edit reorder-tracks needs --order "2,0,1"');
+				const order = raw.split(",").map((s) => Number(s.trim()));
+				if (order.some((n) => !Number.isInteger(n))) {
+					throw new Error(
+						`--order must be comma-separated lane indices, got ${JSON.stringify(raw)}`,
+					);
+				}
+				return cmdEditReorderTracks(args[0], { order, outPath: flag(args, "--out", args[0]) });
+			}
+			if (sub === "rename-track" && args[0]) {
+				const trackIndex = flagNum(args, "--track");
+				if (trackIndex === undefined) throw new Error("edit rename-track needs --track <N>");
+				const clear = args.includes("--clear");
+				const name = clear ? null : (flagOpt(args, "--name") ?? null);
+				return cmdEditRenameTrack(args[0], {
+					trackIndex,
+					name,
+					outPath: flag(args, "--out", args[0]),
 				});
 			}
 			usage();
