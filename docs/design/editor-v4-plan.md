@@ -30,16 +30,17 @@ caption 样式卡 = 小 canvas 上用 core textAnimation 求值器实时渲一�
 `sourceRangesToTimeline` → 一次原子 `rippleDeleteRanges`(直连 core,一条 undo);
 「清掉全部口头禅」chip = remove-words 同款词面匹配。无 transcript 时空态引导跑转写。
 
-**S1 — agent chat dock(旗舰,最后集成;动 VideoEditor 全局布局)**
-左侧 360px 可折叠 dock,两模式:
-- **结构化 chat(主)**:输入 → spawn `claude -p --output-format stream-json`(cwd=项目目录,
-  会话续接 `-c`;**动手前必须按「前沿 Agent 规则」用 context7/官方 docs 核对当前 flags**:
-  stream-json 事件形状、--include-partial-messages、--allowedTools、skill/`--add-dir` 注入方式)。
-  事件流解析成 mockup 的三件套:气泡 / mono action bullets(工具行原样透传,CLI delta 行天生就是这格式)/
-  turn 结束后 **reload 项目文件刷新时间线**(loadProjectFileFromPath 已有;agent 改盘上 .foxscreen)。
-- **终端 tab(兜底)**:现有 ClaudeTerminal 从 SettingsPanel 迁入 dock 第二个 tab,全交互兜底。
-非 Tauri/headless:dock 用 seed 数据渲染静态会话(browserDevMock 模式),ui-gallery 可截。
-effort/模型选择器、@ 引用素材(插入媒体库路径文本)进输入框;`claude` 不在 PATH 时空态给安装指引。
+**S1 — agent 终端 dock(旗舰,最后集成;动 VideoEditor 全局布局)**
+**用户决策(2026-07-12):不做自定义 chat 层,直接用终端。** mockup 里的气泡/bullets 结构化渲染
+是未来可选层,本波不建。
+- 左侧 360px 可折叠 dock,内容 = 现有 **ClaudeTerminal**(pty.rs + xterm,真 `claude` 会话)
+  从 SettingsPanel 迁入升格为主视图;会话 **cwd = 当前项目目录**(pty spawn 支持 cwd,不支持则补 Rust 参数)。
+- 终端生命周期:折叠不杀会话(不 unmount);显式重启按钮;`claude` 不存在 → pty 报错转 i18n 安装指引空态。
+- **agent 改盘 → 时间线刷新**(与 chat 无关的关键 GUI 胶水,保留):监测已加载项目文件外部变更
+  (mtime 轮询或 Tauri fs watch)→ 无未保存编辑则经 loadProjectFileFromPath 自动 reload(一条 history push),
+  有未保存编辑则 i18n 确认条,不静默覆盖。
+- xterm 主题跟随 app 亮暗(挂载/切换时从 CSS 变量读色)。
+非 Tauri/headless:dock 渲染占位说明(终端需 Tauri),`?seed=demo` 截图不回归。
 
 ## 每片通用 gate
 
