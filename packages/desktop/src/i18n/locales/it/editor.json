@@ -184,5 +184,34 @@
 	"emptyState": {
 		"workspaceTitle": "Spazio progetti",
 		"clipsCount": "{{count}} clip"
+	},
+	"styleGallery": {
+		"title": "Stili dei sottotitoli",
+		"captionsSection": "Stili dei sottotitoli",
+		"applyToSelected": "Applica alla clip di testo selezionata.",
+		"setAsDefault": "Nessuna clip di testo selezionata — imposta come predefinito per i prossimi sottotitoli.",
+		"mgSection": "Grafica animata",
+		"mgHint": "Inserisci una clip di testo con stile alla testina.",
+		"preset": {
+			"fadeIn": "Dissolvenza in entrata",
+			"popIn": "Comparsa",
+			"slideUp": "Scorri su",
+			"typewriter": "Macchina da scrivere",
+			"wordReveal": "Rivelazione parola",
+			"wordPop": "Parola a scatto",
+			"wordCycle": "Ciclo di parole",
+			"highlightPop": "Evidenziazione a scatto",
+			"highlightBlock": "Blocco evidenziato"
+		},
+		"out": {
+			"fadeOut": "Dissolvenza in uscita",
+			"popOut": "Scomparsa",
+			"slideDown": "Scorri giù"
+		},
+		"mg": {
+			"titleCard": "Cartello del titolo",
+			"lowerThird": "Banda inferiore",
+			"chapterPage": "Pagina del capitolo"
+		}
 	}
 }

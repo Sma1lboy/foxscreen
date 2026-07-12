@@ -200,5 +200,34 @@
 		"ready": "Prêt",
 		"tracksClips": "{{tracks}} pistes · {{clips}} clips",
 		"duration": "Durée {{time}}"
+	},
+	"styleGallery": {
+		"title": "Styles de sous-titres",
+		"captionsSection": "Styles de sous-titres",
+		"applyToSelected": "Appliquer au clip texte sélectionné.",
+		"setAsDefault": "Aucun clip texte sélectionné — définir comme style par défaut des prochains sous-titres.",
+		"mgSection": "Animations graphiques",
+		"mgHint": "Déposez un clip texte stylé à la tête de lecture.",
+		"preset": {
+			"fadeIn": "Fondu d'entrée",
+			"popIn": "Apparition",
+			"slideUp": "Glisser vers le haut",
+			"typewriter": "Machine à écrire",
+			"wordReveal": "Révélation par mot",
+			"wordPop": "Mot surgissant",
+			"wordCycle": "Cycle de mots",
+			"highlightPop": "Surlignage bondissant",
+			"highlightBlock": "Bloc surligné"
+		},
+		"out": {
+			"fadeOut": "Fondu de sortie",
+			"popOut": "Disparition",
+			"slideDown": "Glisser vers le bas"
+		},
+		"mg": {
+			"titleCard": "Carte de titre",
+			"lowerThird": "Bandeau inférieur",
+			"chapterPage": "Page de chapitre"
+		}
 	}
 }

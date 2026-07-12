@@ -1,3 +1,4 @@
+import type { MotionGraphicsTemplateId, TextAnimation } from "@foxscreen/cutti-core/timeline";
 import * as SliderPrimitive from "@radix-ui/react-slider";
 import {
 	Brackets,
@@ -72,6 +73,7 @@ import {
 import { BLUR_REGIONS_ENABLED } from "./featureFlags";
 import { KeyboardShortcutsHelp } from "./KeyboardShortcutsHelp";
 import { type MediaAsset, MediaBin } from "./MediaBin";
+import { StyleGalleryPanel } from "./StyleGalleryPanel";
 import type { TimelineClip } from "./timeline/clipModel";
 import type {
 	AnnotationRegion,
@@ -370,6 +372,13 @@ interface SettingsPanelProps {
 	onSelectedClipsChange?: (patch: Partial<TimelineClip>) => void;
 	/** Delete every selected (unlocked) clip. */
 	onSelectedClipsDelete?: () => void;
+	// Style gallery (S4) — see StyleGalleryPanel.
+	hasTextClipSelected?: boolean;
+	selectedTextAnimation?: TextAnimation | null;
+	sessionCaptionAnimation?: TextAnimation | null;
+	onApplyTextAnimation?: (anim: TextAnimation) => void;
+	onSetSessionCaptionAnimation?: (anim: TextAnimation) => void;
+	onApplyMotionGraphics?: (templateId: MotionGraphicsTemplateId) => void;
 }
 
 export default SettingsPanel;
@@ -385,6 +394,7 @@ const ZOOM_DEPTH_OPTIONS: Array<{ depth: ZoomDepth; label: string }> = [
 
 type SettingsPanelMode =
 	| "media"
+	| "styles"
 	| "background"
 	| "effects"
 	| "layout"
@@ -530,6 +540,12 @@ export function SettingsPanel({
 	selectedClipCount = 0,
 	onSelectedClipsChange,
 	onSelectedClipsDelete,
+	hasTextClipSelected = false,
+	selectedTextAnimation,
+	sessionCaptionAnimation,
+	onApplyTextAnimation,
+	onSetSessionCaptionAnimation,
+	onApplyMotionGraphics,
 }: SettingsPanelProps) {
 	const t = useScopedT("settings");
 	const tEditor = useScopedT("editor");
@@ -695,6 +711,7 @@ export function SettingsPanel({
 		disabled?: boolean;
 	}> = [
 		{ id: "media", label: tEditor("mediaBin.title"), icon: Film },
+		{ id: "styles", label: tEditor("styleGallery.title"), icon: Sparkles },
 		{ id: "background", label: t("background.title"), icon: Palette },
 		{ id: "effects", label: t("effects.title"), icon: SlidersHorizontal },
 		{ id: "layout", label: t("layout.title"), icon: LayoutPanelTop, disabled: !hasWebcam },
@@ -843,8 +860,10 @@ export function SettingsPanel({
 		);
 	}
 
-	// Exactly one timeline clip selected: its single-clip inspector (unchanged).
-	if (selectedClip && selectedClipCount <= 1) {
+	// Exactly one timeline clip selected: its single-clip inspector — EXCEPT
+	// while the Styles tab is open, whose whole point is applying a preset to
+	// the selected text clip (switching to any other tab returns the inspector).
+	if (selectedClip && selectedClipCount <= 1 && activePanelMode !== "styles") {
 		return (
 			<div className="editor-inspector-shell flex min-w-0 flex-col h-full overflow-hidden">
 				<div className="min-h-0 flex-1 overflow-hidden">
@@ -969,7 +988,16 @@ export function SettingsPanel({
 						<Download className="h-4 w-4" />
 					</button>
 				</div>
-				{activePanelMode === "media" && !hasTimelineSelection ? (
+				{activePanelMode === "styles" && !hasTimelineSelection ? (
+					<StyleGalleryPanel
+						hasTextClipSelected={hasTextClipSelected}
+						selectedTextAnimation={selectedTextAnimation}
+						sessionCaptionAnimation={sessionCaptionAnimation}
+						onApplyTextAnimation={onApplyTextAnimation ?? (() => undefined)}
+						onSetSessionCaptionAnimation={onSetSessionCaptionAnimation ?? (() => undefined)}
+						onApplyMotionGraphics={onApplyMotionGraphics ?? (() => undefined)}
+					/>
+				) : activePanelMode === "media" && !hasTimelineSelection ? (
 					<div className="flex min-h-0 flex-1 flex-col">
 						<MediaBin
 							assets={mediaAssets ?? []}

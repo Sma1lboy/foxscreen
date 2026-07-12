@@ -200,5 +200,34 @@
 		"ready": "準備完了",
 		"tracksClips": "{{tracks}} トラック · {{clips}} クリップ",
 		"duration": "長さ {{time}}"
+	},
+	"styleGallery": {
+		"title": "字幕スタイル",
+		"captionsSection": "字幕スタイル",
+		"applyToSelected": "選択中のテキストクリップに適用します。",
+		"setAsDefault": "テキストクリップ未選択 — 次回の字幕の既定スタイルに設定します。",
+		"mgSection": "モーショングラフィックス",
+		"mgHint": "再生ヘッドにスタイル付きテキストクリップを配置します。",
+		"preset": {
+			"fadeIn": "フェードイン",
+			"popIn": "ポップイン",
+			"slideUp": "スライドアップ",
+			"typewriter": "タイプライター",
+			"wordReveal": "ワードリビール",
+			"wordPop": "ワードポップ",
+			"wordCycle": "ワードサイクル",
+			"highlightPop": "ハイライトポップ",
+			"highlightBlock": "ハイライトブロック"
+		},
+		"out": {
+			"fadeOut": "フェードアウト",
+			"popOut": "ポップアウト",
+			"slideDown": "スライドダウン"
+		},
+		"mg": {
+			"titleCard": "タイトルカード",
+			"lowerThird": "下三分の一テロップ",
+			"chapterPage": "チャプターページ"
+		}
 	}
 }

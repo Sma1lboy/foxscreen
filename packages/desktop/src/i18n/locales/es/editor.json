@@ -200,5 +200,34 @@
 		"ready": "Listo",
 		"tracksClips": "{{tracks}} pistas · {{clips}} clips",
 		"duration": "Duración {{time}}"
+	},
+	"styleGallery": {
+		"title": "Estilos de subtítulos",
+		"captionsSection": "Estilos de subtítulos",
+		"applyToSelected": "Aplicar al clip de texto seleccionado.",
+		"setAsDefault": "Ningún clip de texto seleccionado: establecer como predeterminado para los próximos subtítulos.",
+		"mgSection": "Grafismos animados",
+		"mgHint": "Coloca un clip de texto con estilo en el cabezal.",
+		"preset": {
+			"fadeIn": "Fundido de entrada",
+			"popIn": "Aparición",
+			"slideUp": "Deslizar arriba",
+			"typewriter": "Máquina de escribir",
+			"wordReveal": "Revelar palabra",
+			"wordPop": "Palabra emergente",
+			"wordCycle": "Ciclo de palabras",
+			"highlightPop": "Resaltado saltarín",
+			"highlightBlock": "Bloque resaltado"
+		},
+		"out": {
+			"fadeOut": "Fundido de salida",
+			"popOut": "Desaparición",
+			"slideDown": "Deslizar abajo"
+		},
+		"mg": {
+			"titleCard": "Tarjeta de título",
+			"lowerThird": "Rótulo inferior",
+			"chapterPage": "Página de capítulo"
+		}
 	}
 }

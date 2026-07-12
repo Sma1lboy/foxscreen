@@ -200,5 +200,34 @@
 		"ready": "Sẵn sàng",
 		"tracksClips": "{{tracks}} bản nhạc · {{clips}} đoạn",
 		"duration": "Thời lượng {{time}}"
+	},
+	"styleGallery": {
+		"title": "Kiểu phụ đề",
+		"captionsSection": "Kiểu phụ đề",
+		"applyToSelected": "Áp dụng cho clip văn bản đã chọn.",
+		"setAsDefault": "Chưa chọn clip văn bản — đặt làm mặc định cho phụ đề tiếp theo.",
+		"mgSection": "Đồ họa chuyển động",
+		"mgHint": "Thả một clip văn bản có kiểu tại đầu phát.",
+		"preset": {
+			"fadeIn": "Mờ dần vào",
+			"popIn": "Bật vào",
+			"slideUp": "Trượt lên",
+			"typewriter": "Máy đánh chữ",
+			"wordReveal": "Hiện từng từ",
+			"wordPop": "Bật từng từ",
+			"wordCycle": "Chu kỳ từ",
+			"highlightPop": "Tô sáng nhảy",
+			"highlightBlock": "Khối tô sáng"
+		},
+		"out": {
+			"fadeOut": "Mờ dần ra",
+			"popOut": "Bật ra",
+			"slideDown": "Trượt xuống"
+		},
+		"mg": {
+			"titleCard": "Thẻ tiêu đề",
+			"lowerThird": "Chú thích dưới",
+			"chapterPage": "Trang chương"
+		}
 	}
 }

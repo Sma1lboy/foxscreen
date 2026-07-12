@@ -200,5 +200,34 @@
 		"ready": "Hazır",
 		"tracksClips": "{{tracks}} parça · {{clips}} klip",
 		"duration": "Süre {{time}}"
+	},
+	"styleGallery": {
+		"title": "Altyazı Stilleri",
+		"captionsSection": "Altyazı Stilleri",
+		"applyToSelected": "Seçili metin klibine uygula.",
+		"setAsDefault": "Metin klibi seçili değil — sonraki altyazılar için varsayılan olarak ayarla.",
+		"mgSection": "Hareketli Grafikler",
+		"mgHint": "Oynatma başlığına stilli bir metin klibi bırak.",
+		"preset": {
+			"fadeIn": "Belirme",
+			"popIn": "Fırlama",
+			"slideUp": "Yukarı Kaydır",
+			"typewriter": "Daktilo",
+			"wordReveal": "Kelime Belirme",
+			"wordPop": "Kelime Fırlama",
+			"wordCycle": "Kelime Döngüsü",
+			"highlightPop": "Vurgu Fırlama",
+			"highlightBlock": "Vurgu Bloğu"
+		},
+		"out": {
+			"fadeOut": "Kaybolma",
+			"popOut": "Fırlayıp Kaybolma",
+			"slideDown": "Aşağı Kaydır"
+		},
+		"mg": {
+			"titleCard": "Başlık Kartı",
+			"lowerThird": "Alt Şerit",
+			"chapterPage": "Bölüm Sayfası"
+		}
 	}
 }

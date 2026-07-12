@@ -8,7 +8,8 @@
 		"baseUrl": ".",
 		"paths": {
 			"@/*": ["src/*"],
-			"@foxscreen/cutti-core": ["../cutti-core/src/index.ts"]
+			"@foxscreen/cutti-core": ["../cutti-core/src/index.ts"],
+			"@foxscreen/cutti-core/timeline": ["../cutti-core/src/timeline/index.ts"]
 		},
 
 		/* Bundler mode */

@@ -200,5 +200,34 @@
 		"ready": "就緒",
 		"tracksClips": "{{tracks}} 軌道 · {{clips}} 片段",
 		"duration": "時長 {{time}}"
+	},
+	"styleGallery": {
+		"title": "字幕樣式",
+		"captionsSection": "字幕樣式",
+		"applyToSelected": "套用到選取的文字 clip。",
+		"setAsDefault": "未選取文字 clip — 設為下次加字幕的預設樣式。",
+		"mgSection": "動態圖形",
+		"mgHint": "在播放頭放置一個帶樣式的文字 clip。",
+		"preset": {
+			"fadeIn": "淡入",
+			"popIn": "彈入",
+			"slideUp": "上滑",
+			"typewriter": "打字機",
+			"wordReveal": "逐字顯現",
+			"wordPop": "逐字彈出",
+			"wordCycle": "逐字循環",
+			"highlightPop": "高亮跳動",
+			"highlightBlock": "高亮區塊"
+		},
+		"out": {
+			"fadeOut": "淡出",
+			"popOut": "彈出消失",
+			"slideDown": "下滑消失"
+		},
+		"mg": {
+			"titleCard": "標題卡",
+			"lowerThird": "下三分之一",
+			"chapterPage": "章節頁"
+		}
 	}
 }

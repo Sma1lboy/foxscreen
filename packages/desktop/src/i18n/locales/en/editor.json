@@ -200,5 +200,34 @@
 		"ready": "Ready",
 		"tracksClips": "{{tracks}} tracks · {{clips}} clips",
 		"duration": "Duration {{time}}"
+	},
+	"styleGallery": {
+		"title": "Caption Styles",
+		"captionsSection": "Caption Styles",
+		"applyToSelected": "Apply to the selected text clip.",
+		"setAsDefault": "No text clip selected — set as the default for the next captions.",
+		"mgSection": "Motion Graphics",
+		"mgHint": "Drop a styled text clip at the playhead.",
+		"preset": {
+			"fadeIn": "Fade In",
+			"popIn": "Pop In",
+			"slideUp": "Slide Up",
+			"typewriter": "Typewriter",
+			"wordReveal": "Word Reveal",
+			"wordPop": "Word Pop",
+			"wordCycle": "Word Cycle",
+			"highlightPop": "Highlight Pop",
+			"highlightBlock": "Highlight Block"
+		},
+		"out": {
+			"fadeOut": "Fade Out",
+			"popOut": "Pop Out",
+			"slideDown": "Slide Down"
+		},
+		"mg": {
+			"titleCard": "Title Card",
+			"lowerThird": "Lower Third",
+			"chapterPage": "Chapter Page"
+		}
 	}
 }

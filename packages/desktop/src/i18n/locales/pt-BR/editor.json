@@ -183,5 +183,34 @@
 	"emptyState": {
 		"workspaceTitle": "Espaço de projetos",
 		"clipsCount": "{{count}} clipes"
+	},
+	"styleGallery": {
+		"title": "Estilos de legenda",
+		"captionsSection": "Estilos de legenda",
+		"applyToSelected": "Aplicar ao clipe de texto selecionado.",
+		"setAsDefault": "Nenhum clipe de texto selecionado — definir como padrão para as próximas legendas.",
+		"mgSection": "Motion graphics",
+		"mgHint": "Coloque um clipe de texto estilizado no cabeçote.",
+		"preset": {
+			"fadeIn": "Fade in",
+			"popIn": "Surgir",
+			"slideUp": "Deslizar para cima",
+			"typewriter": "Máquina de escrever",
+			"wordReveal": "Revelar palavra",
+			"wordPop": "Palavra saltando",
+			"wordCycle": "Ciclo de palavras",
+			"highlightPop": "Destaque saltando",
+			"highlightBlock": "Bloco destacado"
+		},
+		"out": {
+			"fadeOut": "Fade out",
+			"popOut": "Desaparecer",
+			"slideDown": "Deslizar para baixo"
+		},
+		"mg": {
+			"titleCard": "Cartão de título",
+			"lowerThird": "Legenda inferior",
+			"chapterPage": "Página de capítulo"
+		}
 	}
 }

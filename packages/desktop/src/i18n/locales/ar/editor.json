@@ -200,5 +200,34 @@
 		"ready": "جاهز",
 		"tracksClips": "{{tracks}} مسارات · {{clips}} مقاطع",
 		"duration": "المدة {{time}}"
+	},
+	"styleGallery": {
+		"title": "أنماط التسميات التوضيحية",
+		"captionsSection": "أنماط التسميات التوضيحية",
+		"applyToSelected": "تطبيق على مقطع النص المحدد.",
+		"setAsDefault": "لم يُحدد مقطع نص — عيّنه كنمط افتراضي للتسميات التوضيحية التالية.",
+		"mgSection": "الرسوم المتحركة",
+		"mgHint": "ضع مقطع نص منسّق عند رأس التشغيل.",
+		"preset": {
+			"fadeIn": "ظهور تدريجي",
+			"popIn": "ظهور منبثق",
+			"slideUp": "انزلاق لأعلى",
+			"typewriter": "آلة كاتبة",
+			"wordReveal": "كشف الكلمات",
+			"wordPop": "انبثاق الكلمات",
+			"wordCycle": "دورة الكلمات",
+			"highlightPop": "تمييز منبثق",
+			"highlightBlock": "كتلة مميّزة"
+		},
+		"out": {
+			"fadeOut": "اختفاء تدريجي",
+			"popOut": "اختفاء منبثق",
+			"slideDown": "انزلاق لأسفل"
+		},
+		"mg": {
+			"titleCard": "بطاقة عنوان",
+			"lowerThird": "شريط سفلي",
+			"chapterPage": "صفحة فصل"
+		}
 	}
 }

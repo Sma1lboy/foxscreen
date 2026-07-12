@@ -1,4 +1,10 @@
 import { loadLlmConfig } from "@foxscreen/cutti-core";
+import {
+	applyTimelineOps,
+	type MotionGraphicsTemplateId,
+	motionGraphicsBatch,
+	type TextAnimation,
+} from "@foxscreen/cutti-core/timeline";
 import type { Span } from "dnd-timeline";
 import {
 	Captions,
@@ -488,6 +494,41 @@ export default function VideoEditor() {
 						sel.has(c.id) && !isTrackLocked(prev.tracks, c.trackIndex) ? { ...c, ...patch } : c,
 					),
 				};
+			});
+		},
+		[pushState],
+	);
+	// Style gallery (S4). Session default caption animation used when no text clip
+	// is selected — a future add-captions GUI action reads it. Applying a preset to
+	// the selected text clip reuses handleClipChange (one undo step).
+	const [sessionCaptionAnimation, setSessionCaptionAnimation] = useState<TextAnimation | null>(
+		null,
+	);
+	const selectedTextAnimation =
+		selectedClip?.kind === "text" ? (selectedClip.textAnimation ?? null) : null;
+	const hasTextClipSelected = selectedClip?.kind === "text";
+	const handleApplyTextAnimation = useCallback(
+		(anim: TextAnimation) => handleClipChange({ textAnimation: anim }),
+		[handleClipChange],
+	);
+	// MG preset: place a styled text clip at the playhead via a pure op batch
+	// (self-adds any missing lane), fold the result into one undo step.
+	const handleApplyMotionGraphics = useCallback(
+		(templateId: MotionGraphicsTemplateId) => {
+			pushState((prev) => {
+				const ops = motionGraphicsBatch(templateId, currentTimeRef.current, prev.tracks.length);
+				const { state } = applyTimelineOps(
+					{
+						clips: prev.timelineClips,
+						tracks: prev.tracks,
+						transitions: prev.transitions,
+						markers: [],
+					},
+					ops,
+					genClipId,
+				);
+				// MG touches only clips (+ maybe a new lane); markers aren't in history.
+				return { timelineClips: state.clips, tracks: state.tracks };
 			});
 		},
 		[pushState],
@@ -3949,6 +3990,12 @@ export default function VideoEditor() {
 											onMediaSelect={selectMediaAsset}
 											onMediaRemove={removeMediaAsset}
 											onMediaImportPaths={importMediaPaths}
+											hasTextClipSelected={hasTextClipSelected}
+											selectedTextAnimation={selectedTextAnimation}
+											sessionCaptionAnimation={sessionCaptionAnimation}
+											onApplyTextAnimation={handleApplyTextAnimation}
+											onSetSessionCaptionAnimation={setSessionCaptionAnimation}
+											onApplyMotionGraphics={handleApplyMotionGraphics}
 											selectedZoomDepth={
 												selectedZoomId
 													? zoomRegions.find((z) => z.id === selectedZoomId)?.depth

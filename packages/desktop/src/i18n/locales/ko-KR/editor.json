@@ -200,5 +200,34 @@
 		"ready": "준비됨",
 		"tracksClips": "{{tracks}} 트랙 · {{clips}} 클립",
 		"duration": "길이 {{time}}"
+	},
+	"styleGallery": {
+		"title": "자막 스타일",
+		"captionsSection": "자막 스타일",
+		"applyToSelected": "선택한 텍스트 클립에 적용합니다.",
+		"setAsDefault": "선택된 텍스트 클립 없음 — 다음 자막의 기본 스타일로 설정합니다.",
+		"mgSection": "모션 그래픽",
+		"mgHint": "재생 헤드에 스타일이 적용된 텍스트 클립을 추가합니다.",
+		"preset": {
+			"fadeIn": "페이드 인",
+			"popIn": "팝 인",
+			"slideUp": "슬라이드 업",
+			"typewriter": "타자기",
+			"wordReveal": "단어 나타나기",
+			"wordPop": "단어 팝",
+			"wordCycle": "단어 사이클",
+			"highlightPop": "하이라이트 팝",
+			"highlightBlock": "하이라이트 블록"
+		},
+		"out": {
+			"fadeOut": "페이드 아웃",
+			"popOut": "팝 아웃",
+			"slideDown": "슬라이드 다운"
+		},
+		"mg": {
+			"titleCard": "타이틀 카드",
+			"lowerThird": "로어 서드",
+			"chapterPage": "챕터 페이지"
+		}
 	}
 }

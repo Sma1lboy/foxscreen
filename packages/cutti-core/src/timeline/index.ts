@@ -21,6 +21,7 @@ export * from "./sequenceModel";
 export * from "./sourceMap";
 export * from "./textAnimation";
 export * from "./textModel";
+export * from "./textPresets";
 export * from "./trackModel";
 export * from "./transitionModel";
 export * from "./validateProjectFile";
