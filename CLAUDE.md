@@ -85,7 +85,7 @@ keep/cut 初剪(启发式去口头禅 / 自带 key LLM)→ 标准 NLE 多轨时�
    ③ **text-animations** `clip.textAnimation`(入场 fadeIn/popIn/slideUp + 卡拉 OK wordReveal/wordPop/wordCycle/
    highlightPop/highlightBlock)+ `wordTimings`(clip 相对秒);`add-captions --animate <preset> [--highlight #hex]`
    一键卡拉 OK 字幕(源词时间自动映射);导出逐词绘制,预览 export-only。**不变量**:任何移动 clip 左源边的编辑
-   (split 右半/start-trim/range-cut 幸存段)在纯层丢 wordTimings(ops 层额外 ⚠);typewriter/exit 推迟 wave3。
+   (split 右半/start-trim/range-cut 幸存段)在纯层丢 wordTimings(ops 层额外 ⚠);typewriter/exit 已在 wave-3 落地(见下)。
    ④ **ops-fuzz** `ops.fuzz.test.ts`(fast-check,固定 seed 400 runs 进 gate,FUZZ_RUNS=N 环境变量做长狩猎)
    数据驱动生成器覆盖全 op 面 + 8 不变量属性(原子性/id 唯一/无重叠/组≥2 人/marker 有限非负);
    `timeline/validateProjectFile.ts` 纯校验器(精确 path+message)统一 loadEditorProject 的门 + `edit validate [--strict]`。
@@ -99,6 +99,24 @@ keep/cut 初剪(启发式去口头禅 / 自带 key LLM)→ 标准 NLE 多轨时�
    → 排名候选(**SOURCE 秒,分数只排序不是真相**);`--make <n>` 把候选烘成 9:16 短片 = timelineFromFlat(raw)或
    补集 rippleDeleteRanges(--project)+ reframe setClip,盖 `canvas` hint,大声 warn(无字幕/静态裁切/canvas 未被导出消费)。
    env 同 `ai`;`EditorProjectFile.canvas?` 是 round-trip 的 hint(本波导出不读),`groupCaptionSegments` 从 add-captions 提出复用。
+   ② **text-anim-wave3** 补齐 wave-2 推迟项:`typewriter` 逐字入场(纯 `typewriterVisibleChars`,无需 wordTimings,
+   导出画每行已显前缀、pill 全尺寸)+ 出场槽 `textAnimation.out`(fadeOut/popOut/slideDown,`clipExitState` 镜像入场、
+   `clipBlockState` 入场×出场合成,窗口各夹到时长一半不过中点);`add-captions --animate typewriter [--exit fadeOut]`。
+   text clip 在屏生命期 = 裸 `outSec−inSec`(与 activeTextClips 一致,speed 不折算)。
+   ③ **speed-ramps** 变速 clamp 放宽 **0.1–10×**(atempoChain 链式分解到 ffmpeg 安全 [0.5,2])+ `freezeFrame` op
+   (纯 op 收 imagePath;CLI `edit freeze-frame` 先 ffmpeg 抽帧再 apply,split+插 image clip+单轨顺移,marker 不动)+
+   `rampSpeed` op(`rampClipSpeed` 纯函数:SOURCE 秒分段点 → N 段首尾相接、首段继承 id、净 delta 顺移下游,
+   fuzzer 抓过段长压穿 MIN_CLIP_LENGTH 已修;CLI `edit ramp --points "src:speed,…"|--preset ramp-to-slow`)+
+   `reversed` 倒放布尔(`clipSourceTimeAt` 镜像一行贯穿 split/trim/导出/inspect-color;split 倒放分支左半带后段源窗;
+   音频静音 gainAt=0;FCPXML 递减 timeMap + start=首显帧,附核对 warning;预览不能倒播,CLI render 打 warning)。
+   link 组:freeze/ramp 的顺移镜像 trimClip ripple 对伙伴扇出。
+   ④ **compound-clips** 嵌套时间线:`kind:"sequence"` 载体 clip(`sequenceId` 指向项目级 `sequences` map,
+   子时间线 = 同一 3 键 triple,**无 markers**,子 clip 数组持久化仍叫 `timelineClips`)+ `addSequence` op
+   (applyTimelineOps 可选 `ctx.seqs` 只读上下文:存在/非空/findCycle/outSec clamp/carrier 禁 speed)+
+   CLI `edit nest/explode/sequences/add-sequence` + `--sequence <id>` 作用域 inspect/apply(同一套 op 编辑子时间线,
+   marker op 被明确拒绝);validateProjectFile 校验 sequences map(复用 clip 检查、子重复 id、cycle=error、
+   depth>8 warning);FCPXML 原生 `<media><sequence>`+`<ref-clip>`(同子去重;二级嵌套载体不带,warning 指路 explode);
+   导出/预览/代理渲染 = 载体黑场 + warning(诚实边界,先 `edit explode` 再出片)。
    **文本/字幕 clip**:`kind:"text"` 的 clip 是画在画面之上的 overlay(不参与视频排序/音频,无需跨轨
    合成)——`addText` op 放置、`setClip {text,textStyle}` 改写;`textStyle` 有 fontSize(1080p 基准随
    canvas 缩放)/color/背景 pill/anchorV(top|center|bottom 带)/bold/italic,位置用 posX/posY 相对带偏移。
@@ -303,6 +321,13 @@ bun run packages/cli/src/cli.ts edit validate <p> --strict --json               
 # wave-3 pro NLE
 bun run packages/cli/src/cli.ts edit highlights t.json --json                   # AI 自动切片:排名候选(SOURCE秒,分数只排序)
 bun run packages/cli/src/cli.ts edit highlights t.json --make 1 --source talk.mp4 --out short.foxscreen  # 烘成 9:16 短片(零新 op)
+bun run packages/cli/src/cli.ts edit add-captions <p> t.json --animate typewriter --exit fadeOut --out cap.foxscreen  # 逐字入场+出场
+bun run packages/cli/src/cli.ts edit freeze-frame <p> --clip <id> --at 12.5 --dur 3 --out froze.foxscreen  # 定格帧(抽帧+split+顺移)
+bun run packages/cli/src/cli.ts edit ramp <p> --clip <id> --preset ramp-to-slow --out ramped.foxscreen     # 分段变速(SOURCE 秒分段点)
+bun run packages/cli/src/cli.ts edit reverse <p> --clip <id> --out rev.foxscreen   # 倒放(音频静音;预览不能倒播,导出/FCPXML 生效)
+bun run packages/cli/src/cli.ts edit nest <p> <clipA,clipB,...> --name "Intro" --out nested.foxscreen  # 选区收成嵌套时间线(载体 clip)
+bun run packages/cli/src/cli.ts edit inspect nested.foxscreen --sequence <seqId> --json   # 作用域编辑:同一套 op 改子时间线
+bun run packages/cli/src/cli.ts edit explode nested.foxscreen <carrierId> --out flat.foxscreen  # 拍平回宿主(map 条目保留可复用)
 
 # 出片(headless):代理渲染真 mp4(顶轨剪切+变速+音量;transform/字幕/多层要 GUI 导出)+ Resolve/FCP 互通
 bun run packages/cli/src/cli.ts edit render final.foxscreen --out final.mp4

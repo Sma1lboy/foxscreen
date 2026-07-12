@@ -200,13 +200,37 @@ $CLI edit apply <project.foxscreen> <ops.json> [--out <edited.foxscreen>]
   (<clipId>… | --group <id>)` dissolves. Groups are derived from
   `clip.linkGroupId` — 1-member groups auto-dissolve on every deleting path.
 - Karaoke / text animations: `setClip { textAnimation: { preset } }` on a text
-  clip — entrance fadeIn|popIn|slideUp, karaoke wordReveal|wordPop|wordCycle|
+  clip — entrance fadeIn|popIn|slideUp|typewriter (typewriter reveals per
+  CHARACTER, needs no wordTimings), karaoke wordReveal|wordPop|wordCycle|
   highlightPop|highlightBlock (karaoke needs `wordTimings`, clip-relative
-  seconds). One-shot from a transcript: `$CLI edit add-captions <project>
-  <transcript.json> --animate wordReveal [--highlight "#FFD900"]` writes both
-  the animation and mapped word timings. Renders in EXPORT (per-word draw);
-  preview shows plain text. Any edit that moves a text clip's left source edge
-  (split right-half / start-trim / range-cut) drops its wordTimings with a ⚠.
+  seconds), plus an optional exit slot `textAnimation.out`:
+  fadeOut|popOut|slideDown (entrance × exit compose; each window clamps to
+  half the clip so they never cross the midpoint). One-shot from a transcript:
+  `$CLI edit add-captions <project> <transcript.json> --animate wordReveal
+  [--highlight "#FFD900"] [--exit fadeOut]` writes animation + mapped word
+  timings. Renders in EXPORT (per-word/char draw); preview shows plain text.
+  Any edit that moves a text clip's left source edge (split right-half /
+  start-trim / range-cut) drops its wordTimings with a ⚠.
+- Speed ramps / freeze / reverse: clip speed spans 0.1–10×. `$CLI edit
+  freeze-frame <p> --clip <id> --at <timelineSec> [--dur 3]` extracts the
+  frame (speed/trim/reverse-aware) and splices a still image clip, rippling
+  the lane. `$CLI edit ramp <p> --clip <id> (--points "src:speed,…" |
+  --preset ramp-to-slow|ramp-from-slow)` splits into stepped-speed segments
+  (points are SOURCE seconds, first = the clip's inSec; the result is plain
+  inspectable clips). `$CLI edit reverse <p> --clip <id> [--off]` flips
+  playback (audio muted while reversed; preview cannot play backwards —
+  scrub/export are correct; FCPXML emits a decreasing timeMap). Link-group
+  partners ripple along like trimClip.
+- Compound clips / nested sequences: `$CLI edit nest <p> <clipId,clipId,…>
+  [--name X]` collapses a selection into a child timeline + a `kind:"sequence"`
+  carrier clip; edit inside with `edit inspect/apply --sequence <seqId>` (the
+  same ops; markers are root-only and rejected under scope); `edit explode <p>
+  <carrierId>` flattens back (child map entry stays for reuse); `edit
+  sequences <p>` lists children. Carrier `[inSec,outSec)` windows into CHILD
+  TIMELINE seconds (childT = inSec + (t − startSec)); no speed on carriers.
+  HONEST LIMIT: export/preview/proxy render a carrier as BLACK with a warning
+  — run `edit explode` before exporting; FCPXML alone carries 1-level nests
+  natively (`<media><sequence>` + `<ref-clip>`).
 - Validation: `$CLI edit validate <project> [--strict] [--json]` — pure schema
   check with precise paths ("timelineClips[3].outSec: …"); `--strict` fails on
   warnings too. Run it before editing a hand-authored/foreign project file.
@@ -218,9 +242,11 @@ $CLI edit apply <project.foxscreen> <ops.json> [--out <edited.foxscreen>]
   hand-derive a transform). EXPORT composites all video tracks per frame
   (track 0 on top; put the PIP inset on a lower track index than main). The
   live PREVIEW still shows only the top clip — verify layouts via export.
-- Only `timelineClips`/`tracks`/`transitions` are touched; all other project
-  keys (editor regions, media library, settings) round-trip untouched, so the
-  user can reopen the result in the GUI (their undo history starts fresh).
+- Only the timeline keys (`timelineClips`/`tracks`/`transitions`/`markers`,
+  or one `sequences[id]` child under `--sequence` scope) are touched; all
+  other project keys (editor regions, media library, settings) round-trip
+  untouched, so the user can reopen the result in the GUI (their undo history
+  starts fresh).
 - Default to `--out <new file>` and tell the user both paths; overwrite the
   input only when they explicitly ask.
 
