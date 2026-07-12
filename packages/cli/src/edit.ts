@@ -19,6 +19,7 @@ import type { CaptionSegment } from "@foxscreen/cutti-core";
 import {
 	activeTransitions,
 	applyTimelineOps,
+	buildSequenceFromSelection,
 	type CaptionGroup,
 	clipAtTime,
 	clipEndSec,
@@ -26,14 +27,22 @@ import {
 	clipSourceTimeAt,
 	clipsTotalDuration,
 	diffClips,
+	explodeCarrier,
 	foldCaptionGroups,
+	fromPersistableSequence,
 	KARAOKE_PRESETS,
 	linkGroupIds,
 	MAX_CLIP_VOLUME,
+	makeTrack,
 	markerEndSec,
+	type PersistableSequence,
 	padRanges,
 	resolveMarker,
+	type Sequence,
+	type SequenceMap,
+	sequenceDuration,
 	sourceRangesToTimeline,
+	staleWindowWarning,
 	TEXT_ANIM_OUT_PRESETS,
 	TEXT_ANIM_PRESETS,
 	type TextAnimation,
@@ -46,6 +55,7 @@ import {
 	type TimelineTrack,
 	type Transition,
 	timelineToFcpxml,
+	toPersistableSequence,
 	trackGaps,
 	validateProjectFile,
 	type WordTiming,
@@ -130,7 +140,28 @@ export interface EditorProjectFile {
 	 * `setCanvas` op.
 	 */
 	canvas?: { width: number; height: number };
+	/**
+	 * Compound-clip children (a project-level map, sibling of mediaLibrary). Each
+	 * child persists its clip array as `timelineClips` (root symmetry); the
+	 * in-memory {@link Sequence} uses `clips`. Absent = no compound clips.
+	 */
+	sequences?: Record<string, PersistableSequence>;
 	[key: string]: unknown;
+}
+
+/** In-memory {@link SequenceMap} from a project file's persisted `sequences`. Pure. */
+export function sequenceMapOf(data: EditorProjectFile): SequenceMap {
+	const raw = data.sequences ?? {};
+	const out: SequenceMap = {};
+	for (const [id, seq] of Object.entries(raw)) out[id] = fromPersistableSequence(seq);
+	return out;
+}
+
+/** File-shape `sequences` from an in-memory {@link SequenceMap} (`clips` → `timelineClips`). Pure. */
+function persistSequenceMap(seqs: SequenceMap): Record<string, PersistableSequence> {
+	const out: Record<string, PersistableSequence> = {};
+	for (const [id, seq] of Object.entries(seqs)) out[id] = toPersistableSequence(seq);
+	return out;
 }
 
 const VIDEO_EXT = /\.(mp4|mov|webm|mkv|avi|m4v)$/i;
@@ -201,10 +232,29 @@ export async function loadEditorProject(path: string): Promise<EditorProjectFile
 	return data as EditorProjectFile;
 }
 
-export function timelineStateOf(data: EditorProjectFile): TimelineState {
+export function timelineStateOf(data: EditorProjectFile, seqId?: string): TimelineState {
 	const res = validateProjectFile(data);
 	if (!res.ok || !res.state) throw new Error(validationErrorText(res.issues));
-	return res.state;
+	if (seqId === undefined) return res.state;
+	// --sequence scope: edit the CHILD timeline's triple (children carry NO markers).
+	const seqs = sequenceMapOf(data);
+	const child = seqs[seqId];
+	if (!child) {
+		const ids = Object.keys(seqs).join(", ") || "(none)";
+		throw new Error(`no sequence "${seqId}" — existing: ${ids}`);
+	}
+	// Reuse the shared validator to normalize the child (defaults-derive tracks
+	// from clips when the child stored none) — same gate the root goes through.
+	const childRes = validateProjectFile({
+		editor: {},
+		timelineClips: child.clips,
+		tracks: child.tracks,
+		transitions: child.transitions,
+	});
+	if (!childRes.ok || !childRes.state) {
+		throw new Error(`sequence "${seqId}": ${validationErrorText(childRes.issues)}`);
+	}
+	return { ...childRes.state, markers: [] };
 }
 
 /**
@@ -313,6 +363,7 @@ function slimClip(
 		name: c.name,
 	};
 	if (c.kind && c.kind !== "video") out.kind = c.kind;
+	if (c.sequenceId !== undefined) out.sequenceId = c.sequenceId;
 	if (c.text !== undefined) out.text = c.text;
 	if (c.textStyle !== undefined) out.textStyle = c.textStyle;
 	if (c.textAnimation !== undefined) out.textAnimation = c.textAnimation;
@@ -369,6 +420,8 @@ export interface InspectOpts {
 	foldGap?: number;
 	/** omit per-track gaps arrays. */
 	noGaps?: boolean;
+	/** scope to a compound-clip CHILD timeline (project.sequences[id]) instead of root. */
+	seqId?: string;
 }
 
 /** Apply track → clips → range filters (AND); unknown --clips id throws with valid ids. */
@@ -402,10 +455,31 @@ export async function cmdEditInspect(
 	opts: InspectOpts = {},
 ): Promise<void> {
 	const data = await loadEditorProject(path);
-	const state = timelineStateOf(data);
+	const state = timelineStateOf(data, opts.seqId);
+	const seqMap = sequenceMapOf(data);
 	const live = activeTransitions(state.transitions, state.clips);
 	const total = clipsTotalDuration(state.clips);
 	const durationOf = mediaDurationLookup(data.mediaLibrary);
+	// A compact per-project sequences summary (agent drills into one with
+	// --sequence); the child bodies aren't dumped here. Root scope only.
+	const sequencesSummary =
+		opts.seqId === undefined
+			? Object.values(seqMap).map((s) => ({
+					id: s.id,
+					name: s.name,
+					durationSec: round3(sequenceDuration(s)),
+					clips: s.clips.length,
+					tracks: s.tracks.length,
+				}))
+			: [];
+	// Carriers whose window over-runs a shortened child render black past the end.
+	const staleWindows =
+		opts.seqId === undefined
+			? state.clips
+					.filter((c) => c.kind === "sequence")
+					.map((c) => staleWindowWarning(c, seqMap))
+					.filter((w): w is string => w !== null)
+			: [];
 
 	const filtered = filterInspectClips(state.clips, opts);
 	const hasFilter = Boolean(opts.range || opts.clips || opts.tracks);
@@ -435,6 +509,7 @@ export async function cmdEditInspect(
 					project: path,
 					timing: "seconds; ranges half-open [start,end); default-valued clip fields omitted",
 					durationSec: total,
+					...(opts.seqId !== undefined ? { sequenceScope: opts.seqId } : {}),
 					...(filteredEcho ? { filtered: filteredEcho } : {}),
 					mediaLibrary: (data.mediaLibrary ?? []).map((m) => ({
 						id: m.id,
@@ -458,6 +533,8 @@ export async function cmdEditInspect(
 					...(opts.foldCaptions ? { captionGroups: fold.groups } : {}),
 					transitions: live.map((t) => ({ ...t.transition, window: t.window })),
 					markers: [...state.markers].sort((a, b) => a.timeSec - b.timeSec).map(slimMarker),
+					...(sequencesSummary.length > 0 ? { sequences: sequencesSummary } : {}),
+					...(staleWindows.length > 0 ? { warnings: staleWindows } : {}),
 				},
 				null,
 				2,
@@ -467,6 +544,7 @@ export async function cmdEditInspect(
 	}
 
 	console.log(`project: ${path}`);
+	if (opts.seqId !== undefined) console.log(`sequence scope: ${opts.seqId}`);
 	console.log(`media library: ${(data.mediaLibrary ?? []).length} assets`);
 	for (const m of data.mediaLibrary ?? []) {
 		console.log(`  ${m.id ?? "?"}  ${m.name ?? m.path ?? "?"}`);
@@ -525,6 +603,15 @@ export async function cmdEditInspect(
 		const meta = r.color !== "blue" ? `${r.kind}, ${r.color}` : r.kind;
 		console.log(`  ${r.id}  ${at.padEnd(22)} ${JSON.stringify(r.name)}  (${meta})`);
 	}
+	if (sequencesSummary.length > 0) {
+		console.log(`sequences: ${sequencesSummary.length}`);
+		for (const s of sequencesSummary) {
+			console.log(
+				`  ${s.id}  ${JSON.stringify(s.name)}  ${fmt(s.durationSec)}s  ${s.clips} clips  ${s.tracks} tracks`,
+			);
+		}
+	}
+	for (const w of staleWindows) console.log(`  ⚠ ${w}`);
 	console.log(`timeline duration: ${fmt(clipsTotalDuration(state.clips))}s`);
 }
 
@@ -542,21 +629,52 @@ async function applyOpsAndSave(
 	ops: TimelineOp[],
 	outPath: string,
 	asJson = false,
+	seqId?: string,
 ): Promise<void> {
-	const before = timelineStateOf(data);
+	// Markers are a ROOT-timeline concept; a --sequence-scoped batch must reject
+	// marker ops rather than silently drop them (children carry no markers).
+	if (seqId !== undefined) {
+		const bad = ops.find(
+			(o) => o.op === "addMarker" || o.op === "setMarker" || o.op === "removeMarker",
+		);
+		if (bad) {
+			throw new Error(
+				`op "${bad.op}" is not allowed with --sequence: markers are root-timeline only (children carry none)`,
+			);
+		}
+	}
+	const seqs = sequenceMapOf(data);
+	const before = timelineStateOf(data, seqId);
 	const { state, applied } = applyTimelineOps(
 		before,
 		ops,
 		() => `clip-${randomUUID().slice(0, 8)}`,
+		{ seqs, hostSeqId: seqId },
 	);
 
-	const next: EditorProjectFile = {
-		...data,
-		timelineClips: state.clips,
-		tracks: state.tracks,
-		transitions: state.transitions,
-		markers: state.markers,
-	};
+	let next: EditorProjectFile;
+	if (seqId !== undefined) {
+		// Write back into the child; the root triple is untouched (scope isolation).
+		const child = seqs[seqId] as Sequence;
+		const nextSeqs: SequenceMap = {
+			...seqs,
+			[seqId]: {
+				...child,
+				clips: state.clips,
+				tracks: state.tracks,
+				transitions: state.transitions,
+			},
+		};
+		next = { ...data, sequences: persistSequenceMap(nextSeqs) };
+	} else {
+		next = {
+			...data,
+			timelineClips: state.clips,
+			tracks: state.tracks,
+			transitions: state.transitions,
+			markers: state.markers,
+		};
+	}
 	await writeFile(outPath, JSON.stringify(next, null, 2), "utf8");
 
 	// Tail-handle blindness lives in the core (no media knowledge). When a
@@ -631,8 +749,13 @@ export async function cmdEditApply(
 	opsPath: string,
 	outPath: string,
 	asJson = false,
+	seqId?: string,
 ): Promise<void> {
 	const data = await loadEditorProject(projectPath);
+	if (seqId !== undefined && !(seqId in (data.sequences ?? {}))) {
+		const ids = Object.keys(data.sequences ?? {}).join(", ") || "(none)";
+		throw new Error(`no sequence "${seqId}" — existing: ${ids}`);
+	}
 	const parsed: unknown = JSON.parse(await readFile(opsPath, "utf8"));
 	const ops = Array.isArray(parsed) ? parsed : (parsed as { ops?: unknown })?.ops;
 	if (!Array.isArray(ops)) {
@@ -641,14 +764,14 @@ export async function cmdEditApply(
 	if (asJson) {
 		// Same JSON shape on success and op-failure so a chaining agent parses one thing.
 		try {
-			await applyOpsAndSave(data, ops as TimelineOp[], outPath, true);
+			await applyOpsAndSave(data, ops as TimelineOp[], outPath, true, seqId);
 		} catch (e) {
 			console.log(JSON.stringify({ error: e instanceof Error ? e.message : String(e) }, null, 2));
 			process.exitCode = 1;
 		}
 		return;
 	}
-	await applyOpsAndSave(data, ops as TimelineOp[], outPath);
+	await applyOpsAndSave(data, ops as TimelineOp[], outPath, false, seqId);
 }
 
 /**
@@ -807,6 +930,7 @@ export async function cmdEditExportFcpxml(
 		width: opts.width,
 		height: opts.height,
 		name: baseName(projectPath).replace(/\.foxscreen$/, ""),
+		sequences: sequenceMapOf(data),
 	});
 	await writeFile(opts.outPath, xml, "utf8");
 	for (const w of warnings) console.log(`  ⚠ ${w}`);
@@ -814,6 +938,182 @@ export async function cmdEditExportFcpxml(
 		`fcpxml: ${state.clips.length} clips, ${fmt(clipsTotalDuration(state.clips))}s @ ${opts.fps}fps`,
 	);
 	console.log(`saved: ${opts.outPath} (import into Resolve/FCP; media links to original paths)`);
+}
+
+/**
+ * `edit sequences` — list the project's compound-clip children (like the
+ * add-media listing). Drill into one with `edit inspect --sequence <id>`.
+ */
+export async function cmdEditSequences(projectPath: string, asJson: boolean): Promise<void> {
+	const data = await loadEditorProject(projectPath);
+	const seqs = sequenceMapOf(data);
+	const rows = Object.values(seqs).map((s) => ({
+		id: s.id,
+		name: s.name,
+		durationSec: round3(sequenceDuration(s)),
+		clips: s.clips.length,
+		tracks: s.tracks.length,
+	}));
+	if (asJson) {
+		console.log(JSON.stringify({ project: projectPath, sequences: rows }, null, 2));
+		return;
+	}
+	console.log(`sequences: ${rows.length}`);
+	for (const r of rows) {
+		console.log(
+			`  ${r.id}  ${JSON.stringify(r.name)}  ${fmt(r.durationSec)}s  ${r.clips} clips  ${r.tracks} track${r.tracks === 1 ? "" : "s"}`,
+		);
+	}
+}
+
+/**
+ * `edit add-sequence` — place an EXISTING child as a carrier (thin wrapper over
+ * the addSequence op, so the op's validation/clamp/cycle checks all apply).
+ */
+export async function cmdEditAddSequence(
+	projectPath: string,
+	sequenceId: string,
+	opts: {
+		trackIndex: number;
+		atSec?: number;
+		inSec?: number;
+		outSec?: number;
+		outPath: string;
+	},
+): Promise<void> {
+	const data = await loadEditorProject(projectPath);
+	await applyOpsAndSave(
+		data,
+		[
+			{
+				op: "addSequence",
+				sequenceId,
+				trackIndex: opts.trackIndex,
+				...(opts.atSec !== undefined ? { startSec: opts.atSec } : {}),
+				...(opts.inSec !== undefined ? { inSec: opts.inSec } : {}),
+				...(opts.outSec !== undefined ? { outSec: opts.outSec } : {}),
+			},
+		],
+		opts.outPath,
+	);
+}
+
+/**
+ * `edit nest` — fold a clip selection into a NEW child sequence + carrier
+ * (project-level mutation of both `timelineClips` and the `sequences` map, one
+ * atomic write). Geometry is the pure {@link buildSequenceFromSelection}; this
+ * is the thin IO wrapper (validates ids/locks, mints ids, writes the file).
+ */
+export async function cmdEditNest(
+	projectPath: string,
+	clipIds: string[],
+	opts: { name?: string; outPath: string },
+): Promise<void> {
+	const data = await loadEditorProject(projectPath);
+	const state = timelineStateOf(data);
+	const byId = new Map(state.clips.map((c) => [c.id, c]));
+	for (const id of clipIds) {
+		const c = byId.get(id);
+		if (!c) {
+			const ids = state.clips.map((c) => c.id).join(", ") || "(no clips)";
+			throw new Error(`no clip "${id}" — existing clip ids: ${ids}`);
+		}
+		const track = state.tracks.find((t) => t.index === c.trackIndex);
+		if (track?.locked) {
+			throw new Error(
+				`clip "${id}" is on locked track ${c.trackIndex} — unlock it first (setTrack)`,
+			);
+		}
+	}
+	if (clipIds.length === 0) throw new Error("edit nest needs at least one clip id");
+
+	const seqs = sequenceMapOf(data);
+	// Fresh, collision-free ids for the child sequence + its clips + the carrier.
+	const seqId = `seq-${randomUUID().slice(0, 8)}`;
+	const name = opts.name ?? `Sequence ${Object.keys(seqs).length + 1}`;
+	const makeId = () => `clip-${randomUUID().slice(0, 8)}`;
+	const res = buildSequenceFromSelection(state.clips, state.transitions, clipIds, {
+		seqId,
+		name,
+		trackCount: state.tracks.length,
+		makeId,
+	});
+
+	// Append a track if the carrier landed on a new lane (its span was occupied).
+	const tracks = res.appendTrack ? [...state.tracks, makeTrack(state.tracks.length)] : state.tracks;
+
+	const nextSeqs: SequenceMap = { ...seqs, [seqId]: res.seq };
+	const next: EditorProjectFile = {
+		...data,
+		timelineClips: [...res.remainingClips, res.carrier],
+		tracks: tracks as TimelineTrack[],
+		transitions: res.remainingTransitions,
+		sequences: persistSequenceMap(nextSeqs),
+	};
+	await writeFile(opts.outPath, JSON.stringify(next, null, 2), "utf8");
+
+	console.log(
+		`  ✓ nest → ${seqId} (${res.seq.clips.length} clips) + carrier ${res.carrier.id} @ track ${res.carrier.trackIndex} [${fmt(res.carrier.startSec)}, ${fmt(clipEndSec(res.carrier))})`,
+	);
+	if (res.appendTrack) console.log(`  ⚠ selection span occupied — carrier placed on a new track`);
+	console.log(`sequences: ${Object.keys(seqs).length} → ${Object.keys(nextSeqs).length}`);
+	console.log(`saved: ${opts.outPath}`);
+}
+
+/**
+ * `edit explode` — flatten ONE carrier back into host clips in place (one
+ * level). The child map entry is KEPT (live reference for other instances).
+ * Geometry is the pure {@link explodeCarrier}.
+ */
+export async function cmdEditExplode(
+	projectPath: string,
+	carrierId: string,
+	opts: { trackIndex?: number; outPath: string },
+): Promise<void> {
+	const data = await loadEditorProject(projectPath);
+	const state = timelineStateOf(data);
+	const carrier = state.clips.find((c) => c.id === carrierId);
+	if (!carrier) {
+		const ids = state.clips.map((c) => c.id).join(", ") || "(no clips)";
+		throw new Error(`no clip "${carrierId}" — existing clip ids: ${ids}`);
+	}
+	if (carrier.kind !== "sequence" || !carrier.sequenceId) {
+		throw new Error(
+			`clip "${carrierId}" is not a sequence carrier (kind "${carrier.kind ?? "video"}")`,
+		);
+	}
+	const seqs = sequenceMapOf(data);
+	const child = seqs[carrier.sequenceId];
+	if (!child) {
+		throw new Error(
+			`carrier "${carrierId}" references missing sequence "${carrier.sequenceId}" — nothing to explode`,
+		);
+	}
+	const startTrack = opts.trackIndex ?? carrier.trackIndex;
+	const makeId = () => `clip-${randomUUID().slice(0, 8)}`;
+	const res = explodeCarrier(carrier, child, startTrack, makeId);
+
+	// The exploded children may land on lanes past the current track count.
+	const maxLane = res.clips.reduce((m, c) => Math.max(m, c.trackIndex), state.tracks.length - 1);
+	const tracks = [...state.tracks];
+	while (tracks.length <= maxLane) tracks.push(makeTrack(tracks.length));
+
+	const next: EditorProjectFile = {
+		...data,
+		timelineClips: [...state.clips.filter((c) => c.id !== carrierId), ...res.clips],
+		tracks,
+		transitions: [...state.transitions, ...res.transitions],
+		// The map entry is NOT consumed — other carriers keep their live reference.
+	};
+	await writeFile(opts.outPath, JSON.stringify(next, null, 2), "utf8");
+
+	const laneSpan =
+		res.clips.length > 0
+			? `tracks ${Math.min(...res.clips.map((c) => c.trackIndex))}..${maxLane}`
+			: "(no clips in window)";
+	console.log(`  ✓ explode ${carrierId} → ${res.clips.length} clips onto ${laneSpan}`);
+	for (const w of res.warnings) console.log(`  ⚠ ${w}`);
+	console.log(`saved: ${opts.outPath}`);
 }
 
 /** Format seconds as YouTube timestamps: MM:SS, or H:MM:SS past an hour. */
@@ -2266,6 +2566,14 @@ Coordinate systems — the one thing to get right:
       // UNDER track-0 footage (the NLE way to place a background, vs a global wallpaper).
       // Raise the track / add transform for an image overlay. Export renders it;
       // the live preview shows a full-frame bottom image as the backdrop.
+  { "op": "addSequence",      "sequenceId": "seq-intro", "trackIndex": 0,
+                              "startSec"?: <default: lane end>, "inSec"?: 0, "outSec"?: <default: child duration>, "id"? }
+      // place an EXISTING child (project.sequences[id]) as a COMPOUND-clip carrier. The carrier's
+      // [inSec, outSec) window into the CHILD TIMELINE seconds (childT = inSec + (t − startSec));
+      // no speed on carriers; no ripple across a carrier boundary. outSec over-run clamps to the
+      // child duration (⚠). Edit inside the child with 'edit apply --sequence <id>'. Wave1 export/
+      // preview render a carrier BLACK-with-warning (flatten first with 'edit explode'); FCPXML
+      // emits it natively as a <ref-clip>. Create children with 'edit nest' (subcommand, below).
   { "op": "splitClip",        "clipId": "…", "atSec": 12.5 }
   { "op": "trimClip",         "clipId": "…", "edge": "start"|"end", "toSec": 3.0, "ripple"?: false }
       // toSec = TIMELINE seconds. Default: only this clip changes (a short end-trim leaves a gap).
@@ -2427,6 +2735,18 @@ Semantic commands built on these ops (prefer them over hand-computing ranges):
       # kind:"chapter" markers → a YouTube "MM:SS Title" block (default) or an ffmpeg
       # FFMETADATA1 file (embed with -map_metadata 1); --out writes a file, else stdout.
       # YouTube checks (first at 0:00, >=3 chapters, >=10s apart) are advisory warnings.
+
+Compound clips / nested sequences (project-level map mutations — subcommands, not ops):
+  foxscreen edit sequences   <project.foxscreen> [--json]       # list child timelines (id/name/dur/clips/tracks)
+  foxscreen edit nest        <project.foxscreen> <clipId,clipId,…> [--name "Intro"] [--out p]
+      # fold a selection into a NEW child + carrier (originals removed from the host). Live reference.
+  foxscreen edit add-sequence <project.foxscreen> <sequenceId> [--track 0] [--at S] [--in 0] [--out-sec S] [--out p]
+      # place an EXISTING child as another carrier (the addSequence op with all its validation).
+  foxscreen edit explode     <project.foxscreen> <carrierId> [--track N] [--out p]
+      # flatten one carrier back into host clips (one level); the child map entry is KEPT.
+  foxscreen edit inspect <p> --sequence <id> [--json]   # scope inspect to a child (small payload)
+  foxscreen edit apply   <p> <ops.json> --sequence <id> [--out p]   # edit inside a child (root untouched;
+      # every existing op works on the child triple; marker ops are rejected — markers are root-only).
 
 Media bin (separate from the ops batch — these are their own subcommands, not TimelineOps):
   foxscreen edit add-media <project.foxscreen> <sourcePath> [--name X] [--duration secs]

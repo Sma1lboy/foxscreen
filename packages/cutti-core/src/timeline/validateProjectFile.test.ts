@@ -150,7 +150,9 @@ describe("validateProjectFile — clip errors", () => {
 			project({ timelineClips: [clip({ kind: "sticker" as never })] }),
 		);
 		expect(res.ok).toBe(false);
-		expect(res.issues[0]?.message).toMatch(/kind "sticker" unknown \(video, text, image\)/);
+		expect(res.issues[0]?.message).toMatch(
+			/kind "sticker" unknown \(video, text, image, sequence\)/,
+		);
 	});
 
 	it("rejects an unknown blendMode listing the valid set", () => {
@@ -207,6 +209,50 @@ describe("validateProjectFile — warnings (never block)", () => {
 		const res = validateProjectFile(project({ tracks: [makeTrack(0), makeTrack(2)] }));
 		expect(res.ok).toBe(true);
 		expect(res.issues[0]?.message).toMatch(/not contiguous 0\.\.1 \(got 0, 2\)/);
+	});
+
+	it("rejects duplicate clip ids inside a sequence child, naming the child path", () => {
+		const res = validateProjectFile(
+			project({
+				sequences: {
+					s1: {
+						id: "s1",
+						name: "S1",
+						timelineClips: [clip({ id: "dup" }), clip({ id: "dup", startSec: 6 })],
+						tracks: [],
+						transitions: [],
+					},
+				},
+			}),
+		);
+		expect(res.ok).toBe(false);
+		expect(
+			errors(res.issues).some(
+				(i) =>
+					i.path === "sequences[s1].timelineClips[1].id" &&
+					/duplicate clip id "dup"/.test(i.message),
+			),
+		).toBe(true);
+	});
+
+	it("rejects a sequence cycle with the id path", () => {
+		const res = validateProjectFile(
+			project({
+				sequences: {
+					s1: {
+						id: "s1",
+						name: "S1",
+						timelineClips: [
+							clip({ id: "carrier", kind: "sequence", sequenceId: "s1", sourcePath: "" }),
+						],
+						tracks: [],
+						transitions: [],
+					},
+				},
+			}),
+		);
+		expect(res.ok).toBe(false);
+		expect(errors(res.issues).some((i) => /cycle/.test(i.message))).toBe(true);
 	});
 
 	it("ok is false iff there is at least one error", () => {

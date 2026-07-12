@@ -83,4 +83,109 @@ describe("timelineToFcpxml", () => {
 		// …and the best-effort retime is called out for import verification.
 		expect(warnings.some((w) => w.includes("reversed"))).toBe(true);
 	});
+
+	it("emits a native <media><sequence> + <ref-clip> for a compound carrier", () => {
+		const seqs = {
+			"seq-intro": {
+				id: "seq-intro",
+				name: "Intro",
+				clips: [
+					clip({ id: "k", sourcePath: "/media/intro.mp4", startSec: 0, inSec: 0, outSec: 4 }),
+				],
+				tracks: [],
+				transitions: [],
+			},
+		};
+		const carrier = clip({
+			id: "car",
+			kind: "sequence",
+			sequenceId: "seq-intro",
+			sourcePath: "",
+			assetId: "",
+			name: "Intro",
+			startSec: 0,
+			inSec: 0,
+			outSec: 4,
+		});
+		const { xml, warnings } = timelineToFcpxml([carrier], { fps: 30, sequences: seqs });
+		expect(warnings).toEqual([]);
+		expect((xml.match(/<media /g) ?? []).length).toBe(1);
+		expect(xml).toContain('<media id="m1" name="Intro">');
+		expect(xml).toContain('<ref-clip ref="m1"');
+		// The child's footage becomes an asset inside the media sequence.
+		expect(xml).toContain('src="file:///media/intro.mp4"');
+	});
+
+	it("dedups: the same child referenced twice = ONE <media>, two <ref-clip>s", () => {
+		const seqs = {
+			s: {
+				id: "s",
+				name: "S",
+				clips: [clip({ id: "k", sourcePath: "/media/s.mp4", startSec: 0, inSec: 0, outSec: 3 })],
+				tracks: [],
+				transitions: [],
+			},
+		};
+		const car = (id: string, at: number): TimelineClip =>
+			clip({
+				id,
+				kind: "sequence",
+				sequenceId: "s",
+				sourcePath: "",
+				startSec: at,
+				inSec: 0,
+				outSec: 3,
+			});
+		const { xml } = timelineToFcpxml([car("c1", 0), car("c2", 5)], { fps: 30, sequences: seqs });
+		expect((xml.match(/<media /g) ?? []).length).toBe(1);
+		expect((xml.match(/<ref-clip /g) ?? []).length).toBe(2);
+	});
+
+	it("drops a carrier whose child is missing with a warning", () => {
+		const carrier = clip({ id: "car", kind: "sequence", sequenceId: "ghost", sourcePath: "" });
+		const { xml, warnings } = timelineToFcpxml([carrier], { fps: 30, sequences: {} });
+		expect(warnings.some((w) => w.includes("missing child") && w.includes("ghost"))).toBe(true);
+		expect(xml).not.toContain("<ref-clip");
+	});
+
+	it("warns when a child contains its own carriers (2-level nests are not carried)", () => {
+		const seqs = {
+			inner: {
+				id: "inner",
+				name: "Inner",
+				clips: [clip({ id: "k", sourcePath: "/media/i.mp4", startSec: 0, inSec: 0, outSec: 2 })],
+				tracks: [],
+				transitions: [],
+			},
+			outer: {
+				id: "outer",
+				name: "Outer",
+				clips: [
+					clip({ id: "f", sourcePath: "/media/o.mp4", startSec: 0, inSec: 0, outSec: 2 }),
+					clip({
+						id: "nested",
+						kind: "sequence",
+						sequenceId: "inner",
+						sourcePath: "",
+						startSec: 2,
+						inSec: 0,
+						outSec: 2,
+					}),
+				],
+				tracks: [],
+				transitions: [],
+			},
+		};
+		const carrier = clip({
+			id: "car",
+			kind: "sequence",
+			sequenceId: "outer",
+			sourcePath: "",
+			startSec: 0,
+			inSec: 0,
+			outSec: 4,
+		});
+		const { warnings } = timelineToFcpxml([carrier], { fps: 30, sequences: seqs });
+		expect(warnings.some((w) => w.includes("nested sequence carriers"))).toBe(true);
+	});
 });

@@ -55,9 +55,11 @@ import {
 	cmdEditAddCaptions,
 	cmdEditAddMarkers,
 	cmdEditAddMedia,
+	cmdEditAddSequence,
 	cmdEditApply,
 	cmdEditCloseGaps,
 	cmdEditDuck,
+	cmdEditExplode,
 	cmdEditExportChapters,
 	cmdEditExportFcpxml,
 	cmdEditFrame,
@@ -68,6 +70,7 @@ import {
 	cmdEditInspectColor,
 	cmdEditLink,
 	cmdEditMediaStatus,
+	cmdEditNest,
 	cmdEditProbe,
 	cmdEditRamp,
 	cmdEditRemoveMedia,
@@ -77,6 +80,7 @@ import {
 	cmdEditRender,
 	cmdEditReorderTracks,
 	cmdEditReverse,
+	cmdEditSequences,
 	cmdEditSync,
 	cmdEditUnlink,
 	cmdEditValidate,
@@ -274,6 +278,11 @@ Usage:
   foxscreen edit snapshot diff    <project.foxscreen> <name|id> [<name|id>] [--json]  # 一参=对比 live
   foxscreen edit snapshot delete  <project.foxscreen> <name|id> [--out p]
   foxscreen edit remove-media <project.foxscreen> <assetId> [--out <project.foxscreen>]
+  foxscreen edit sequences    <project.foxscreen> [--json]   # list compound-clip children
+  foxscreen edit nest         <project.foxscreen> <clipId,clipId,…> [--name X] [--out p]   # 选区折成子序列 + carrier
+  foxscreen edit add-sequence <project.foxscreen> <sequenceId> [--track 0] [--at S] [--in 0] [--out-sec S] [--out p]
+  foxscreen edit explode      <project.foxscreen> <carrierId> [--track N] [--out p]   # carrier 摊平回宿主(子序列保留)
+      # edit inspect/apply <p> --sequence <id> 进入子序列编辑(root 不动;marker op 被拒)
 
   foxscreen edit remove-words   <project.foxscreen> <transcript.json>
       (--match "um,uh,so" | --indices "3,7,12-18") [--pad tight|balanced|loose]
@@ -442,6 +451,7 @@ async function main(): Promise<void> {
 					foldCaptions: args.includes("--fold-captions"),
 					foldGap,
 					noGaps: args.includes("--no-gaps"),
+					seqId: flagOpt(args, "--sequence"),
 				});
 			}
 			if (sub === "validate" && args[0]) {
@@ -456,6 +466,7 @@ async function main(): Promise<void> {
 					args[1],
 					flag(args, "--out", args[0]),
 					args.includes("--json"),
+					flagOpt(args, "--sequence"),
 				);
 			}
 			if (sub === "snapshot" && args[0]) {
@@ -521,6 +532,39 @@ async function main(): Promise<void> {
 			}
 			if (sub === "remove-media" && args[0] && args[1]) {
 				return cmdEditRemoveMedia(args[0], args[1], flag(args, "--out", args[0]));
+			}
+			if (sub === "sequences" && args[0]) {
+				return cmdEditSequences(args[0], args.includes("--json"));
+			}
+			if (sub === "add-sequence" && args[0] && args[1]) {
+				const trackIndex = flagNum(args, "--track") ?? 0;
+				if (!Number.isInteger(trackIndex) || trackIndex < 0) {
+					throw new Error("--track must be a non-negative integer");
+				}
+				return cmdEditAddSequence(args[0], args[1], {
+					trackIndex,
+					atSec: flagNum(args, "--at"),
+					inSec: flagNum(args, "--in"),
+					outSec: flagNum(args, "--out-sec"),
+					outPath: flag(args, "--out", args[0]),
+				});
+			}
+			if (sub === "nest" && args[0] && args[1]) {
+				const clipIds = args[1]
+					.split(",")
+					.map((s) => s.trim())
+					.filter(Boolean);
+				if (clipIds.length === 0) throw new Error("edit nest needs <clipId,clipId,…>");
+				return cmdEditNest(args[0], clipIds, {
+					name: flagOpt(args, "--name"),
+					outPath: flag(args, "--out", args[0]),
+				});
+			}
+			if (sub === "explode" && args[0] && args[1]) {
+				return cmdEditExplode(args[0], args[1], {
+					trackIndex: flagNum(args, "--track"),
+					outPath: flag(args, "--out", args[0]),
+				});
 			}
 			if (sub === "remove-words" && args[0] && args[1]) {
 				return cmdEditRemoveWords(args[0], args[1], {

@@ -659,6 +659,17 @@ export class SequenceVideoExporter {
 		const warnings: string[] = [];
 		const onWarning = (message: string) => warnings.push(message);
 
+		// Compound-clip carriers have no source file: wave1 renders their span
+		// black (they're excluded from the picture path by isVideoClip). Warn once
+		// per carrier so the loss is never silent (flatten with `edit explode`).
+		for (const c of this.config.clips) {
+			if (c.kind === "sequence") {
+				onWarning(
+					`sequence clip "${c.name}" not composited in export yet — flatten with "edit explode" first`,
+				);
+			}
+		}
+
 		try {
 			const platform = await getPlatform();
 

@@ -15,6 +15,7 @@ import {
 	clipsInTimeWindow,
 	clipsTotalDuration,
 	isImageClip,
+	isSequenceClip,
 	isTextClip,
 	MAX_CLIP_SPEED,
 	type TimelineClip,
@@ -439,7 +440,9 @@ export async function renderProxy(
 	opts: RenderOptions,
 ): Promise<RenderResult> {
 	const warnings: string[] = [];
-	const av = clips.filter((c) => !isTextClip(c) && !isImageClip(c));
+	// Sequence carriers have no source file ("") — never feed one to ffmpeg. Wave1
+	// proxies them as nothing + a warning (flatten with `edit explode` first).
+	const av = clips.filter((c) => !isTextClip(c) && !isImageClip(c) && !isSequenceClip(c));
 	const originalTop = av.filter((c) => c.trackIndex === 0).sort((a, b) => a.startSec - b.startSec);
 	if (originalTop.length === 0) throw new Error("track 0 has no video clips — nothing to render");
 
@@ -455,6 +458,11 @@ export async function renderProxy(
 	}
 	if (clips.some(isImageClip)) {
 		warnings.push("image/background clips are not rendered in the proxy (use the GUI export)");
+	}
+	if (clips.some(isSequenceClip)) {
+		warnings.push(
+			'sequence (compound) clips are not proxy-rendered — flatten with "edit explode" first (GUI/wave2 export composites them)',
+		);
 	}
 	if (av.some((c) => c.trackIndex !== 0 && c.trackIndex !== 2)) {
 		warnings.push("lower video lanes (PIP/layout layers) are not composited in the proxy");

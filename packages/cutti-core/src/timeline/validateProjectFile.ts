@@ -19,6 +19,13 @@
 import { CLIP_BLEND_MODES, MAX_CLIP_SPEED, MIN_CLIP_SPEED, type TimelineClip } from "./clipModel";
 import type { TimelineMarker } from "./markerModel";
 import type { TimelineState } from "./ops";
+import {
+	findCycle,
+	MAX_SEQUENCE_DEPTH,
+	type Sequence,
+	type SequenceMap,
+	sequenceDepth,
+} from "./sequenceModel";
 import { defaultTracksForClips, type TimelineTrack } from "./trackModel";
 import type { Transition } from "./transitionModel";
 
@@ -40,13 +47,85 @@ export interface ValidateResult {
 	state?: TimelineState;
 }
 
-const CLIP_KINDS = ["video", "text", "image"] as const;
+const CLIP_KINDS = ["video", "text", "image", "sequence"] as const;
 /** Required clip fields holding strings (empty is legal — text clips carry ""). */
 const CLIP_STRING_FIELDS = ["id", "assetId", "name", "sourcePath"] as const;
 /** Required clip fields holding finite numbers. */
 const CLIP_NUMBER_FIELDS = ["trackIndex", "startSec", "inSec", "outSec"] as const;
 
 const show = (v: unknown): string => (typeof v === "string" ? JSON.stringify(v) : String(v));
+
+type Reporter = (path: string, message: string) => void;
+
+/**
+ * Validate one clip object's shape (shared by root `timelineClips` and each
+ * sequence-map child array, so the error paths only differ by prefix, e.g.
+ * `timelineClips[3]` vs `sequences[seq-x].timelineClips[3]`). A `kind:"sequence"`
+ * CARRIER requires a non-empty `sequenceId`, and its empty sourcePath/assetId are
+ * LEGAL (it has no source file). Returns nothing; issues are reported through the
+ * injected `err`/`warn`.
+ */
+function validateOneClip(raw: unknown, at: string, err: Reporter): void {
+	if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+		err(at, `must be an object, got ${raw === null ? "null" : typeof raw}`);
+		return;
+	}
+	const c = raw as Record<string, unknown>;
+	for (const f of [...CLIP_STRING_FIELDS, ...CLIP_NUMBER_FIELDS]) {
+		if (c[f] === undefined) err(at, `missing required field "${f}"`);
+	}
+	for (const f of CLIP_STRING_FIELDS) {
+		if (c[f] !== undefined && typeof c[f] !== "string") {
+			err(`${at}.${f}`, `must be a string, got ${show(c[f])}`);
+		}
+	}
+	for (const f of CLIP_NUMBER_FIELDS) {
+		if (c[f] !== undefined && !Number.isFinite(c[f])) {
+			err(`${at}.${f}`, `must be a finite number, got ${show(c[f])}`);
+		}
+	}
+	const num = (f: string): number | undefined =>
+		Number.isFinite(c[f]) ? (c[f] as number) : undefined;
+	const inSec = num("inSec");
+	const outSec = num("outSec");
+	const startSec = num("startSec");
+	const trackIndex = num("trackIndex");
+	if (inSec !== undefined && outSec !== undefined && outSec <= inSec) {
+		err(`${at}.outSec`, `outSec (${outSec}) must be > inSec (${inSec})`);
+	}
+	if (inSec !== undefined && inSec < 0) err(`${at}.inSec`, `inSec (${inSec}) must be >= 0`);
+	if (startSec !== undefined && startSec < 0) {
+		err(`${at}.startSec`, `startSec (${startSec}) must be >= 0`);
+	}
+	if (trackIndex !== undefined && (!Number.isInteger(trackIndex) || trackIndex < 0)) {
+		err(`${at}.trackIndex`, `trackIndex (${trackIndex}) must be a non-negative integer`);
+	}
+	if (c.speed !== undefined) {
+		if (!Number.isFinite(c.speed)) {
+			err(`${at}.speed`, `must be a finite number, got ${show(c.speed)}`);
+		} else if ((c.speed as number) < MIN_CLIP_SPEED || (c.speed as number) > MAX_CLIP_SPEED) {
+			err(`${at}.speed`, `speed (${c.speed}) out of range [${MIN_CLIP_SPEED}, ${MAX_CLIP_SPEED}]`);
+		}
+	}
+	if (c.kind !== undefined && !(CLIP_KINDS as readonly unknown[]).includes(c.kind)) {
+		err(`${at}.kind`, `kind ${show(c.kind)} unknown (${CLIP_KINDS.join(", ")})`);
+	}
+	if (c.kind === "sequence" && (typeof c.sequenceId !== "string" || c.sequenceId === "")) {
+		err(
+			`${at}.sequenceId`,
+			`kind:"sequence" requires a non-empty sequenceId, got ${show(c.sequenceId)}`,
+		);
+	}
+	if (
+		c.blendMode !== undefined &&
+		!(CLIP_BLEND_MODES as readonly unknown[]).includes(c.blendMode)
+	) {
+		err(
+			`${at}.blendMode`,
+			`blendMode ${show(c.blendMode)} unknown (${CLIP_BLEND_MODES.join(", ")})`,
+		);
+	}
+}
 
 /** Pure. Validates the timeline slice of a parsed project file (any JSON value). */
 export function validateProjectFile(data: unknown): ValidateResult {
@@ -82,41 +161,9 @@ export function validateProjectFile(data: unknown): ValidateResult {
 		const firstIndexOfId = new Map<string, number>();
 		d.timelineClips.forEach((raw: unknown, k: number) => {
 			const at = `timelineClips[${k}]`;
-			if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
-				err(at, `must be an object, got ${raw === null ? "null" : typeof raw}`);
-				return;
-			}
-			const c = raw as Record<string, unknown>;
-			for (const f of [...CLIP_STRING_FIELDS, ...CLIP_NUMBER_FIELDS]) {
-				if (c[f] === undefined) err(at, `missing required field "${f}"`);
-			}
-			for (const f of CLIP_STRING_FIELDS) {
-				if (c[f] !== undefined && typeof c[f] !== "string") {
-					err(`${at}.${f}`, `must be a string, got ${show(c[f])}`);
-				}
-			}
-			for (const f of CLIP_NUMBER_FIELDS) {
-				if (c[f] !== undefined && !Number.isFinite(c[f])) {
-					err(`${at}.${f}`, `must be a finite number, got ${show(c[f])}`);
-				}
-			}
-			const num = (f: string): number | undefined =>
-				Number.isFinite(c[f]) ? (c[f] as number) : undefined;
-			const inSec = num("inSec");
-			const outSec = num("outSec");
-			const startSec = num("startSec");
-			const trackIndex = num("trackIndex");
-			if (inSec !== undefined && outSec !== undefined && outSec <= inSec) {
-				err(`${at}.outSec`, `outSec (${outSec}) must be > inSec (${inSec})`);
-			}
-			if (inSec !== undefined && inSec < 0) err(`${at}.inSec`, `inSec (${inSec}) must be >= 0`);
-			if (startSec !== undefined && startSec < 0) {
-				err(`${at}.startSec`, `startSec (${startSec}) must be >= 0`);
-			}
-			if (trackIndex !== undefined && (!Number.isInteger(trackIndex) || trackIndex < 0)) {
-				err(`${at}.trackIndex`, `trackIndex (${trackIndex}) must be a non-negative integer`);
-			}
-			if (typeof c.id === "string") {
+			validateOneClip(raw, at, err);
+			const c = raw as Record<string, unknown> | null;
+			if (c && typeof c.id === "string") {
 				const first = firstIndexOfId.get(c.id);
 				if (first !== undefined) {
 					err(
@@ -126,28 +173,6 @@ export function validateProjectFile(data: unknown): ValidateResult {
 				} else {
 					firstIndexOfId.set(c.id, k);
 				}
-			}
-			if (c.speed !== undefined) {
-				if (!Number.isFinite(c.speed)) {
-					err(`${at}.speed`, `must be a finite number, got ${show(c.speed)}`);
-				} else if ((c.speed as number) < MIN_CLIP_SPEED || (c.speed as number) > MAX_CLIP_SPEED) {
-					err(
-						`${at}.speed`,
-						`speed (${c.speed}) out of range [${MIN_CLIP_SPEED}, ${MAX_CLIP_SPEED}]`,
-					);
-				}
-			}
-			if (c.kind !== undefined && !(CLIP_KINDS as readonly unknown[]).includes(c.kind)) {
-				err(`${at}.kind`, `kind ${show(c.kind)} unknown (${CLIP_KINDS.join(", ")})`);
-			}
-			if (
-				c.blendMode !== undefined &&
-				!(CLIP_BLEND_MODES as readonly unknown[]).includes(c.blendMode)
-			) {
-				err(
-					`${at}.blendMode`,
-					`blendMode ${show(c.blendMode)} unknown (${CLIP_BLEND_MODES.join(", ")})`,
-				);
 			}
 		});
 		clips = d.timelineClips as TimelineClip[];
@@ -242,6 +267,106 @@ export function validateProjectFile(data: unknown): ValidateResult {
 		});
 		if (issues.some((i) => i.severity === "error")) return fail();
 		markers = d.markers as TimelineMarker[];
+	}
+
+	// --- sequences (compound-clip children) -----------------------------------
+	// A project-level map (sibling of mediaLibrary). Each entry is validated with
+	// the SAME clip/track/transition checks the root uses (path prefix
+	// "sequences[id].timelineClips[k]"); plus a cycle check (error) and a
+	// depth > MAX_SEQUENCE_DEPTH lint (warning). Persisted key is `timelineClips`.
+	let seqMap: SequenceMap = {};
+	if (d.sequences !== undefined) {
+		if (d.sequences === null || typeof d.sequences !== "object" || Array.isArray(d.sequences)) {
+			err(
+				"sequences",
+				`must be an object map, got ${Array.isArray(d.sequences) ? "an array" : typeof d.sequences}`,
+			);
+			return fail();
+		}
+		const rawSeqs = d.sequences as Record<string, unknown>;
+		const built: SequenceMap = {};
+		for (const [id, rawSeq] of Object.entries(rawSeqs)) {
+			const at = `sequences[${id}]`;
+			if (rawSeq === null || typeof rawSeq !== "object" || Array.isArray(rawSeq)) {
+				err(at, `must be an object, got ${rawSeq === null ? "null" : typeof rawSeq}`);
+				continue;
+			}
+			const s = rawSeq as Record<string, unknown>;
+			if (typeof s.id !== "string" || s.id === "")
+				err(`${at}.id`, `must be a non-empty string, got ${show(s.id)}`);
+			if (typeof s.name !== "string") err(`${at}.name`, `must be a string, got ${show(s.name)}`);
+			const rawClips = Array.isArray(s.timelineClips) ? (s.timelineClips as unknown[]) : [];
+			if (s.timelineClips !== undefined && !Array.isArray(s.timelineClips)) {
+				err(`${at}.timelineClips`, `must be an array, got ${typeof s.timelineClips}`);
+			}
+			const childFirstIndexOfId = new Map<string, number>();
+			rawClips.forEach((raw, k) => {
+				validateOneClip(raw, `${at}.timelineClips[${k}]`, err);
+				const c = raw as Record<string, unknown> | null;
+				if (c && typeof c.id === "string") {
+					const first = childFirstIndexOfId.get(c.id);
+					if (first !== undefined) {
+						err(
+							`${at}.timelineClips[${k}].id`,
+							`duplicate clip id "${c.id}" at ${at}.timelineClips[${first}] and ${at}.timelineClips[${k}]`,
+						);
+					} else {
+						childFirstIndexOfId.set(c.id, k);
+					}
+				}
+			});
+			if (s.tracks !== undefined && !Array.isArray(s.tracks)) {
+				err(`${at}.tracks`, `must be an array, got ${typeof s.tracks}`);
+			}
+			(Array.isArray(s.tracks) ? (s.tracks as unknown[]) : []).forEach((raw, k) => {
+				const t = raw as Record<string, unknown> | null;
+				if (t === null || typeof t !== "object" || Array.isArray(t)) {
+					err(`${at}.tracks[${k}]`, `must be an object, got ${t === null ? "null" : typeof t}`);
+				} else if (!Number.isInteger(t.index) || (t.index as number) < 0) {
+					err(`${at}.tracks[${k}].index`, `must be a non-negative integer, got ${show(t.index)}`);
+				}
+			});
+			built[id] = {
+				id: typeof s.id === "string" ? s.id : id,
+				name: typeof s.name === "string" ? s.name : id,
+				clips: rawClips as TimelineClip[],
+				tracks: (Array.isArray(s.tracks) ? s.tracks : []) as TimelineTrack[],
+				transitions: (Array.isArray(s.transitions) ? s.transitions : []) as Transition[],
+			} satisfies Sequence;
+		}
+		// Cycle check per entry (a carrier inside seq-x that references back to it).
+		for (const id of Object.keys(built)) {
+			for (const c of built[id].clips) {
+				if (c.kind === "sequence" && typeof c.sequenceId === "string") {
+					const cycle = findCycle(built, c.sequenceId, id);
+					if (cycle) {
+						err(
+							`sequences[${id}]`,
+							`cycle: ${cycle.join(" → ")} (a sequence cannot contain itself)`,
+						);
+					}
+				}
+			}
+		}
+		if (issues.some((i) => i.severity === "error")) return fail();
+		// Depth lint (renderer caps at MAX_SEQUENCE_DEPTH; deeper renders black).
+		const depth = sequenceDepth(clips, built);
+		if (depth > MAX_SEQUENCE_DEPTH) {
+			warn(
+				"sequences",
+				`nesting depth ${depth === Number.POSITIVE_INFINITY ? "∞" : depth} exceeds MAX_SEQUENCE_DEPTH (${MAX_SEQUENCE_DEPTH}) — deeper nests render black`,
+			);
+		}
+		seqMap = built;
+	}
+	// Dangling carrier references (renderer tolerates: black). Warn, never block.
+	for (const [k, c] of clips.entries()) {
+		if (c.kind === "sequence" && typeof c.sequenceId === "string" && !(c.sequenceId in seqMap)) {
+			warn(
+				`timelineClips[${k}].sequenceId`,
+				`references missing sequence "${c.sequenceId}" (renders black; add it to the sequences map)`,
+			);
+		}
 	}
 
 	if (issues.some((i) => i.severity === "error")) return fail();

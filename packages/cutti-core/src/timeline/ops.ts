@@ -64,6 +64,7 @@ import {
 	shiftMarkersForInsert,
 	type TimelineMarker,
 } from "./markerModel";
+import { findCycle, type SequenceMap, sequenceDuration } from "./sequenceModel";
 import {
 	karaokeMissingTimings,
 	normalizeTextAnimation,
@@ -236,6 +237,27 @@ export type TimelineOp =
 			trackIndex?: number;
 			/** Display name in the bin/timeline (default: the file's basename). */
 			name?: string;
+			id?: string;
+	  }
+	| {
+			/**
+			 * Place an EXISTING child sequence (project-level `sequences` map) as a
+			 * compound-clip carrier. `[inSec, outSec)` are CHILD-TIMELINE seconds
+			 * (half-open; `childT = inSec + (t − startSec)`); `inSec` defaults to 0
+			 * and `outSec` to the child's duration (an over-run clamps with a ⚠).
+			 * `startSec` defaults to the lane's end. Carriers always play at speed 1
+			 * — retiming a nest is not supported. Validated against the read-only
+			 * `seqs` context handed to applyTimelineOps (existence, non-empty child,
+			 * no cycle with the current host scope).
+			 */
+			op: "addSequence";
+			sequenceId: string;
+			trackIndex: number;
+			startSec?: number;
+			inSec?: number;
+			outSec?: number;
+			/** Rejected unless 1 (kept in the schema so agents get a precise error). */
+			speed?: number;
 			id?: string;
 	  }
 	| { op: "splitClip"; clipId: string; atSec: number }
@@ -808,6 +830,8 @@ function applyOne(
 	op: TimelineOp,
 	i: number,
 	makeId: () => string,
+	seqs: SequenceMap,
+	hostSeqId: string | undefined,
 ): { state: TimelineState; note: string } {
 	switch (op.op) {
 		case "addClip": {
@@ -939,6 +963,83 @@ function applyOne(
 			return {
 				state: { ...state, clips: [...state.clips, clip] },
 				note: `addImage ${clip.id} [${op.startSec}s→${op.endSec}s) ${JSON.stringify(clip.name)} on track ${trackIndex}`,
+			};
+		}
+		case "addSequence": {
+			if (typeof op.sequenceId !== "string" || op.sequenceId.length === 0) {
+				throw new TimelineOpError(i, "addSequence requires a non-empty sequenceId");
+			}
+			const child = seqs[op.sequenceId];
+			if (!child) {
+				const ids = Object.keys(seqs).join(", ") || "(no sequences)";
+				throw new TimelineOpError(i, `no sequence "${op.sequenceId}" — existing: ${ids}`);
+			}
+			const childDur = sequenceDuration(child);
+			if (childDur <= 0) {
+				throw new TimelineOpError(i, `sequence "${op.sequenceId}" is empty (0s) — cannot place`);
+			}
+			// Cycle guard: placing this carrier inside `hostSeqId` (the scope this
+			// batch edits; undefined = root) must not make the sequence contain itself.
+			const cycle = findCycle(seqs, op.sequenceId, hostSeqId);
+			if (cycle) {
+				throw new TimelineOpError(
+					i,
+					`sequence "${op.sequenceId}" would contain itself: ${cycle.join(" → ")}`,
+				);
+			}
+			if (!trackAtIndex(state.tracks, op.trackIndex)) {
+				throw new TimelineOpError(
+					i,
+					`no track ${op.trackIndex} — existing lanes 0..${state.tracks.length - 1} (use addTrack to append one)`,
+				);
+			}
+			if (isTrackLocked(state.tracks, op.trackIndex)) {
+				throw new TimelineOpError(i, `track ${op.trackIndex} is locked`);
+			}
+			if (op.speed !== undefined && op.speed !== 1) {
+				throw new TimelineOpError(
+					i,
+					`speed must be 1 on sequence clips (retiming a nest is not supported), got ${op.speed}`,
+				);
+			}
+			const startSec = op.startSec ?? trackEndSec(state.clips, op.trackIndex);
+			assertFinite(i, "startSec", startSec);
+			if (startSec < 0) throw new TimelineOpError(i, `startSec must be >= 0, got ${startSec}`);
+			const inSec = op.inSec ?? 0;
+			assertFinite(i, "inSec", inSec);
+			if (inSec < 0) throw new TimelineOpError(i, `inSec must be >= 0, got ${inSec}`);
+			let outSec = op.outSec ?? childDur;
+			assertFinite(i, "outSec", outSec);
+			if (outSec <= inSec) {
+				throw new TimelineOpError(i, `outSec (${outSec}) must be > inSec (${inSec})`);
+			}
+			// Over-run clamps to the child duration with a ⚠ (never store a stale window).
+			let clampNote = "";
+			if (outSec > childDur + 1e-9) {
+				clampNote = ` ⚠ clamped outSec ${outSec}→${childDur} (child duration)`;
+				outSec = childDur;
+			}
+			if (outSec - inSec < MIN_CLIP_LENGTH) {
+				throw new TimelineOpError(
+					i,
+					`sequence window [${inSec}, ${outSec}) is shorter than MIN_CLIP_LENGTH (${MIN_CLIP_LENGTH}s)`,
+				);
+			}
+			const clip: TimelineClip = {
+				id: op.id ?? makeId(),
+				kind: "sequence",
+				sequenceId: op.sequenceId,
+				assetId: "",
+				name: child.name,
+				sourcePath: "",
+				trackIndex: op.trackIndex,
+				startSec,
+				inSec,
+				outSec,
+			};
+			return {
+				state: { ...state, clips: [...state.clips, clip] },
+				note: `addSequence ${JSON.stringify(child.name)} → ${clip.id} @ track ${op.trackIndex} [${startSec.toFixed(1)}, ${(startSec + (outSec - inSec)).toFixed(1)})${clampNote}`,
 			};
 		}
 		case "splitClip": {
@@ -2212,18 +2313,36 @@ function applyOne(
 }
 
 /**
+ * Read-only context for {@link applyTimelineOps}. `seqs` is the project-level
+ * `sequences` map — used ONLY by `addSequence` for validation (existence, non-
+ * empty child, cycle guard, outSec clamp); ops NEVER mutate it. `hostSeqId` is
+ * the sequence being edited when this batch is `--sequence`-scoped (undefined =
+ * the root timeline) so the cycle guard knows the current host.
+ */
+export interface OpsContext {
+	seqs?: SequenceMap;
+	hostSeqId?: string;
+}
+
+/**
  * Apply a batch of {@link TimelineOp}s to a state. Atomic + fail-fast: throws
  * {@link TimelineOpError} on the first invalid op and never partially applies.
  * `makeId` is injectable for deterministic tests; defaults to {@link genClipId}.
  *
  * When `state.tracks` is empty the lanes are derived from the clips
  * ({@link defaultTracksForClips}) so a minimal project file still validates.
+ *
+ * `ctx` supplies the read-only `sequences` map + host scope for `addSequence`
+ * (default `{}` — every existing caller compiles unchanged; only agents placing
+ * compound clips need to pass the project's sequences).
  */
 export function applyTimelineOps(
 	state: TimelineState,
 	ops: TimelineOp[],
 	makeId: () => string = genClipId,
+	ctx: OpsContext = {},
 ): TimelineOpsResult {
+	const seqs = ctx.seqs ?? {};
 	let current: TimelineState = {
 		clips: state.clips,
 		tracks: state.tracks.length > 0 ? state.tracks : defaultTracksForClips(state.clips),
@@ -2232,7 +2351,7 @@ export function applyTimelineOps(
 	};
 	const applied: string[] = [];
 	ops.forEach((op, i) => {
-		const { state: next, note } = applyOne(current, op, i, makeId);
+		const { state: next, note } = applyOne(current, op, i, makeId, seqs, ctx.hostSeqId);
 		current = next;
 		applied.push(note);
 	});

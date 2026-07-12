@@ -6,6 +6,7 @@ import { LAYOUT_NAMES, LAYOUT_TEMPLATES } from "./layouts";
 import { linkGroupIds } from "./linkModel";
 import { MARKER_KINDS } from "./markerModel";
 import { applyTimelineOps, type TimelineOp, TimelineOpError, type TimelineState } from "./ops";
+import type { SequenceMap } from "./sequenceModel";
 import { TEXT_ANIM_OUT_PRESETS, TEXT_ANIM_PRESETS } from "./textAnimation";
 import { makeTrack } from "./trackModel";
 import { clipsOverlap, TRANSITION_KINDS } from "./transitionModel";
@@ -178,6 +179,23 @@ const pickVideoClip = (s: TimelineState, sel: number): TimelineClip | null => {
 const pickTrack = (s: TimelineState, sel: number): number => s.tracks[sel % s.tracks.length].index;
 
 /**
+ * A tiny fixed sequences map threaded through the harness so the addSequence
+ * arm has real children to place. `seq-empty` exercises the empty-child reject
+ * path; ops must never mutate this object (asserted below).
+ */
+const FUZZ_SEQS: SequenceMap = {
+	"seq-a": {
+		id: "seq-a",
+		name: "Fuzz A",
+		clips: [buildClip({ lane: 0, start: 0, src: 0, dur: 4, speedPick: 2 }, 0, 1, 0)],
+		tracks: [makeTrack(0)],
+		transitions: [],
+	},
+	"seq-empty": { id: "seq-empty", name: "Empty", clips: [], tracks: [], transitions: [] },
+};
+const FUZZ_SEQ_IDS = Object.keys(FUZZ_SEQS);
+
+/**
  * DATA-DRIVEN op surface: one generator per TimelineOp member. A future op is
  * one new entry here. Return null when the op can't be sensibly formed against
  * the current state (empty timeline, no transition to remove, …).
@@ -242,6 +260,16 @@ const OP_GENERATORS: Array<[TimelineOp["op"], OpGen]> = [
 				trackIndex: pickTrack(s, it.sel),
 			};
 		},
+	],
+	[
+		"addSequence",
+		(s, it) => ({
+			op: "addSequence",
+			sequenceId: FUZZ_SEQ_IDS[it.alt % FUZZ_SEQ_IDS.length],
+			trackIndex: pickTrack(s, it.sel),
+			...(it.flag ? { startSec: r3(it.f1 * 40) } : {}),
+			...(it.flag2 ? { outSec: r3(0.2 + it.f2 * 6) } : {}),
+		}),
 	],
 	[
 		"splitClip",
@@ -577,14 +605,15 @@ function foldBatch(
 	// the exact same id sequence (the atomicity property depends on this).
 	let n = 0;
 	const table = OP_GENERATORS.filter(([name]) => !exclude.has(name));
-	let current = applyTimelineOps(state0, [], () => `f-${n++}`).state;
+	const ctx = { seqs: FUZZ_SEQS };
+	let current = applyTimelineOps(state0, [], () => `f-${n++}`, ctx).state;
 	const ops: TimelineOp[] = [];
 	for (const it of intents) {
 		const op = table[it.pick % table.length][1](current, it);
 		if (!op) continue;
 		let staged = n;
 		try {
-			current = applyTimelineOps(current, [op], () => `f-${staged++}`).state;
+			current = applyTimelineOps(current, [op], () => `f-${staged++}`, ctx).state;
 			ops.push(op);
 			n = staged;
 		} catch (e) {
@@ -779,7 +808,9 @@ describe("applyTimelineOps — fuzzed invariants", () => {
 				let m = 0;
 				let thrown: unknown;
 				try {
-					applyTimelineOps(state0, batch, () => `f-${m++}`);
+					// Same seqs context the fold used, so a surviving addSequence op
+					// resolves and the appended bad op stays the FIRST failure.
+					applyTimelineOps(state0, batch, () => `f-${m++}`, { seqs: FUZZ_SEQS });
 				} catch (e) {
 					thrown = e;
 				}
@@ -787,6 +818,17 @@ describe("applyTimelineOps — fuzzed invariants", () => {
 				expect((thrown as TimelineOpError).opIndex).toBe(ops.length);
 				expect(state0).toEqual(stateSnapshot); // no partial apply, no mutation
 				expect(batch).toEqual(batchSnapshot); // ops array untouched
+			}),
+			fcOpts,
+		);
+	});
+
+	it("ops never mutate the read-only sequences context object", () => {
+		fc.assert(
+			fc.property(arbStateSeed, arbBatch, (seed, intents) => {
+				const snapshot = structuredClone(FUZZ_SEQS);
+				foldBatch(buildState(seed), intents);
+				expect(FUZZ_SEQS).toEqual(snapshot);
 			}),
 			fcOpts,
 		);

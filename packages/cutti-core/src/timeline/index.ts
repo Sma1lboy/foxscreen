@@ -17,6 +17,7 @@ export * from "./linkModel";
 export * from "./markerModel";
 export * from "./ops";
 export * from "./opsDelta";
+export * from "./sequenceModel";
 export * from "./sourceMap";
 export * from "./textAnimation";
 export * from "./textModel";

@@ -1748,8 +1748,130 @@ const srChain = execSync(
 ).trim();
 assert(srChain === "ok", `atempoChain self-check failed: ${srChain}`);
 
+// --- compound clips / nested sequences (nest → scope → explode → round-trip) ---
+const ccBase = join(dir, "cc-base.foxscreen");
+writeFileSync(
+	ccBase,
+	JSON.stringify({
+		version: 2,
+		editor: { zoomRegions: [], trimRegions: [] },
+		mediaLibrary: [{ id: "a1", name: "m.mp4", path: "/tmp/m.mp4", type: "video" }],
+		timelineClips: [
+			{ id: "CC1", assetId: "a1", name: "m.mp4", sourcePath: "/tmp/m.mp4", trackIndex: 0, startSec: 0, inSec: 0, outSec: 3 },
+			{ id: "CC2", assetId: "a1", name: "m.mp4", sourcePath: "/tmp/m.mp4", trackIndex: 0, startSec: 3, inSec: 3, outSec: 6 },
+			{ id: "CC3", assetId: "a1", name: "m.mp4", sourcePath: "/tmp/m.mp4", trackIndex: 0, startSec: 6, inSec: 6, outSec: 9 },
+			{ id: "CCKEEP", assetId: "a1", name: "m.mp4", sourcePath: "/tmp/m.mp4", trackIndex: 0, startSec: 20, inSec: 0, outSec: 2 },
+		],
+		tracks: [{ index: 0, kind: "video", name: "Track 1" }],
+		transitions: [],
+		markers: [{ id: "ccmk", timeSec: 21, name: "root marker" }],
+	}),
+);
+
+// nest CC1,CC2,CC3 → a carrier + a sequences map entry; originals gone.
+const ccNested = join(dir, "cc-nested.foxscreen");
+run("edit", "nest", ccBase, "CC1,CC2,CC3", "--name", "Intro", "--out", ccNested);
+const ccAfterNest = JSON.parse(readFileSync(ccNested, "utf8"));
+const ccCarrier = ccAfterNest.timelineClips.find((c) => c.kind === "sequence");
+assert(ccCarrier, "nest must leave a kind:'sequence' carrier on the root");
+assert(
+	!ccAfterNest.timelineClips.some((c) => ["CC1", "CC2", "CC3"].includes(c.id)),
+	"nest must remove the 3 originals from the root timeline",
+);
+assert(
+	ccAfterNest.timelineClips.some((c) => c.id === "CCKEEP"),
+	"nest must leave unselected clips in place",
+);
+const ccSeqIds = Object.keys(ccAfterNest.sequences ?? {});
+assert(ccSeqIds.length === 1, `nest must add exactly one sequences map entry, got ${ccSeqIds.length}`);
+const ccSeqId = ccSeqIds[0];
+assert(
+	ccAfterNest.sequences[ccSeqId].timelineClips.length === 3,
+	"the new child must hold the 3 nested clips (persisted as timelineClips)",
+);
+assert(
+	ccCarrier.sequenceId === ccSeqId && ccCarrier.sourcePath === "",
+	"carrier must reference the child by sequenceId with an empty sourcePath",
+);
+
+// scoped inspect: the child payload lists its clips, smaller than root.
+const ccChildJson = JSON.parse(run("edit", "inspect", ccNested, "--sequence", ccSeqId, "--json"));
+assert(ccChildJson.sequenceScope === ccSeqId, "scoped inspect must echo the sequence scope");
+assert(ccChildJson.clips.length === 3, `scoped inspect must show the 3 child clips, got ${ccChildJson.clips.length}`);
+const ccRootJson = JSON.parse(run("edit", "inspect", ccNested, "--json"));
+assert(
+	Array.isArray(ccRootJson.sequences) && ccRootJson.sequences.length === 1,
+	"root inspect must list the one sequence",
+);
+assert(
+	ccChildJson.clips.length < ccRootJson.clips.length + 3,
+	"child payload is scoped (does not include the root's other clips)",
+);
+
+// scoped apply: a splitClip inside the child gains a child clip; ROOT untouched.
+const ccChildClipId = ccChildJson.clips[0].id;
+const ccSplitOps = join(dir, "cc-split-ops.json");
+writeFileSync(ccSplitOps, JSON.stringify({ ops: [{ op: "splitClip", clipId: ccChildClipId, atSec: 1 }] }));
+const ccScopedEdited = join(dir, "cc-scoped-edited.foxscreen");
+run("edit", "apply", ccNested, ccSplitOps, "--sequence", ccSeqId, "--out", ccScopedEdited);
+const ccAfterScoped = JSON.parse(readFileSync(ccScopedEdited, "utf8"));
+assert(
+	ccAfterScoped.sequences[ccSeqId].timelineClips.length === 4,
+	"scoped split must add a clip to the CHILD",
+);
+assert(
+	ccAfterScoped.timelineClips.length === ccAfterNest.timelineClips.length,
+	"scoped edit must NOT change the root clip count (scope isolation)",
+);
+
+// scoped apply rejects marker ops (markers are root-only). Exits nonzero by
+// design (fail-fast), so run it directly instead of via the throwing helper.
+const ccMarkerOps = join(dir, "cc-marker-ops.json");
+writeFileSync(ccMarkerOps, JSON.stringify({ ops: [{ op: "addMarker", timeSec: 1, name: "x" }] }));
+const ccMarkerRun = spawnSync(
+	"bun",
+	[...CLI, "edit", "apply", ccNested, ccMarkerOps, "--sequence", ccSeqId, "--out", join(dir, "cc-mk.foxscreen"), "--json"],
+	{ encoding: "utf8" },
+);
+assert(ccMarkerRun.status !== 0, "scoped marker op must exit nonzero");
+const ccMarkerJson = JSON.parse(ccMarkerRun.stdout);
+assert(
+	ccMarkerJson.error && /markers are root-timeline only/.test(ccMarkerJson.error),
+	"scoped marker ops must be rejected with a precise error",
+);
+
+// explode: carrier gone, child clips added to root, map entry KEPT.
+const ccExploded = join(dir, "cc-exploded.foxscreen");
+run("edit", "explode", ccNested, ccCarrier.id, "--out", ccExploded);
+const ccAfterExplode = JSON.parse(readFileSync(ccExploded, "utf8"));
+assert(
+	!ccAfterExplode.timelineClips.some((c) => c.id === ccCarrier.id),
+	"explode must remove the carrier from the root",
+);
+assert(
+	ccAfterExplode.timelineClips.filter((c) => c.sourcePath === "/tmp/m.mp4").length >= 4,
+	"explode must add the child clips back into the root",
+);
+assert(
+	ccExploded && Object.keys(ccAfterExplode.sequences ?? {}).length === 1,
+	"explode must KEEP the sequences map entry (live reference)",
+);
+
+// sequences listing.
+const ccList = run("edit", "sequences", ccNested);
+assert(/Intro/.test(ccList) && new RegExp(ccSeqId).test(ccList), "edit sequences must list the child");
+
+// round-trip: nest → reload → child clips survive the timelineClips rename intact.
+const ccRoundtrip = JSON.parse(readFileSync(ccNested, "utf8"));
+assert(
+	ccRoundtrip.sequences[ccSeqId].timelineClips.every(
+		(c) => typeof c.id === "string" && typeof c.startSec === "number",
+	),
+	"round-trip: the child's clips must survive the timelineClips persist rename intact",
+);
+
 console.log(
-	"cli edit smoke: inspect/apply/apply-json-delta/inspect-scope/fold-captions/snapshots/add-media/remove-media/atomicity/validate/firstcut-timeline/remove-words/track-ops/markers/chapters/trim-suite/transition-types/av-linking/text-animations/text-anim-wave3/auto-shorts/speed-ramps" +
+	"cli edit smoke: inspect/apply/apply-json-delta/inspect-scope/fold-captions/snapshots/add-media/remove-media/atomicity/validate/firstcut-timeline/remove-words/track-ops/markers/chapters/trim-suite/transition-types/av-linking/text-animations/text-anim-wave3/auto-shorts/speed-ramps/compound-clips" +
 		(hasFfmpeg ? "/render/fcpxml" : "") +
 		(hasFfmpeg ? "/remove-silence/duck/inspect-audio/probe/render-presets/frame" : "") +
 		(hasFfmpeg ? "/detect-beats/snap-beats" : "") +

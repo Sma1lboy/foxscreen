@@ -361,6 +361,95 @@ describe("applyTimelineOps — addImage", () => {
 	});
 });
 
+describe("applyTimelineOps — addSequence", () => {
+	const child = {
+		id: "seq-intro",
+		name: "Intro",
+		clips: [clip({ id: "k1", startSec: 0, inSec: 0, outSec: 6 })], // duration 6
+		tracks: DEFAULT_TRACKS,
+		transitions: [],
+	};
+	const seqs = { "seq-intro": child };
+	const applySeqs = (s: TimelineState, ops: TimelineOp[], hostSeqId?: string) =>
+		applyTimelineOps(s, ops, makeId, { seqs, hostSeqId });
+
+	it("places a carrier clip with sourcePath:'' and the child's window/name", () => {
+		const { state: next, applied } = applySeqs(state(), [
+			{ op: "addSequence", sequenceId: "seq-intro", trackIndex: 0, startSec: 20 },
+		]);
+		const carrier = next.clips.find((c) => c.kind === "sequence");
+		expect(carrier).toBeDefined();
+		expect(carrier?.sequenceId).toBe("seq-intro");
+		expect(carrier?.sourcePath).toBe("");
+		expect(carrier?.assetId).toBe("");
+		expect(carrier?.name).toBe("Intro");
+		expect(carrier?.startSec).toBe(20);
+		expect(carrier?.inSec).toBe(0);
+		expect(carrier?.outSec).toBe(6); // = child duration
+		expect(applied[0]).toMatch(/addSequence/);
+	});
+
+	it("errors on an unknown sequenceId and lists the existing ids", () => {
+		expect(() =>
+			applySeqs(state(), [{ op: "addSequence", sequenceId: "ghost", trackIndex: 0 }]),
+		).toThrow(/no sequence "ghost" — existing: seq-intro/);
+	});
+
+	it("errors on an empty child", () => {
+		expect(() =>
+			applyTimelineOps(
+				state(),
+				[{ op: "addSequence", sequenceId: "empty", trackIndex: 0 }],
+				makeId,
+				{ seqs: { empty: { id: "empty", name: "E", clips: [], tracks: [], transitions: [] } } },
+			),
+		).toThrow(/is empty \(0s\)/);
+	});
+
+	it("rejects placing a sequence inside itself with the cycle path", () => {
+		// Editing INSIDE seq-intro (hostSeqId) and placing seq-intro would cycle.
+		expect(() =>
+			applySeqs(
+				state(),
+				[{ op: "addSequence", sequenceId: "seq-intro", trackIndex: 0 }],
+				"seq-intro",
+			),
+		).toThrow(/would contain itself: seq-intro → seq-intro/);
+	});
+
+	it("clamps an over-run outSec to the child duration with a warning", () => {
+		const { state: next, applied } = applySeqs(state(), [
+			{ op: "addSequence", sequenceId: "seq-intro", trackIndex: 0, outSec: 12 },
+		]);
+		const carrier = next.clips.find((c) => c.kind === "sequence");
+		expect(carrier?.outSec).toBe(6);
+		expect(applied[0]).toContain("clamped outSec 12→6");
+	});
+
+	it("rejects speed != 1 on a carrier", () => {
+		expect(() =>
+			applySeqs(state(), [
+				{ op: "addSequence", sequenceId: "seq-intro", trackIndex: 0, speed: 1.5 },
+			]),
+		).toThrow(/speed must be 1 on sequence clips/);
+	});
+
+	it("rejects a locked target track", () => {
+		const lockedTracks = [{ ...makeTrack(0), locked: true }, makeTrack(1), makeTrack(2)];
+		expect(() =>
+			applySeqs(state({ tracks: lockedTracks }), [
+				{ op: "addSequence", sequenceId: "seq-intro", trackIndex: 0 },
+			]),
+		).toThrow(/track 0 is locked/);
+	});
+
+	it("never mutates the seqs context object", () => {
+		const before = JSON.stringify(seqs);
+		applySeqs(state(), [{ op: "addSequence", sequenceId: "seq-intro", trackIndex: 0 }]);
+		expect(JSON.stringify(seqs)).toBe(before);
+	});
+});
+
 describe("applyTimelineOps — rippleDeleteRanges", () => {
 	it("cuts the slice out of every track by default and prunes dead transitions", () => {
 		const s: TimelineState = {

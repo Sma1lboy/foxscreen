@@ -108,8 +108,16 @@ export interface TimelineClip {
 	 *   window is read purely as display DURATION (inSec 0, outSec = seconds shown).
 	 *   The NLE-correct way to place a background: a full-frame image on the bottom
 	 *   video track, footage composited above it.
+	 * - "sequence": a compound-clip CARRIER — picture whose "media" is a child
+	 *   timeline in the project-level `sequences` map (see timeline/sequenceModel.ts).
+	 *   `[inSec, outSec)` windows into the CHILD's TIMELINE seconds
+	 *   (`childT = inSec + (t − startSec)`; carriers always play at speed 1);
+	 *   `sourcePath`/`assetId` are "". Live reference: editing the child updates
+	 *   every carrier instance.
 	 */
-	kind?: "video" | "text" | "image";
+	kind?: "video" | "text" | "image" | "sequence";
+	/** For kind "sequence": id into the project-level `sequences` map. */
+	sequenceId?: string;
 	/** Text content for kind "text" (`\n` allowed). */
 	text?: string;
 	/** Styling for kind "text" (see timeline/textModel.ts for defaults). */
@@ -667,12 +675,27 @@ export function isImageClip(clip: Pick<TimelineClip, "kind">): boolean {
 }
 
 /**
- * A "picture" clip — footage OR a still image on a video track. Both sequence and
- * composite; only text overlays are excluded. (Named "video" for history; images
- * ride the same picture path, distinguished by {@link isImageClip} where it matters.)
+ * A compound-clip carrier (`kind: "sequence"`) — picture windowing into a child
+ * timeline. Its `sourcePath` is "" so EVERY consumer that feeds a path to a
+ * `<video>` / ffmpeg / `new URL` must gate on this predicate first (the same
+ * discipline image clips forced on the preview).
+ */
+export function isSequenceClip(clip: Pick<TimelineClip, "kind">): boolean {
+	return clip.kind === "sequence";
+}
+
+/**
+ * A "picture" clip that the preview/export decode loop can SOURCE from — footage
+ * OR a still image on a video track. Text overlays are excluded (drawn on top),
+ * and so are `kind:"sequence"` CARRIERS: they have no source file (`sourcePath`
+ * ""), so wave1 never routes them into the decode loop — a carrier span renders
+ * black-with-warning (flatten with `edit explode` first). (Named "video" for
+ * history; images ride the same picture path, distinguished by {@link isImageClip}.)
  */
 function isVideoClip(clip: TimelineClip): boolean {
-	return clip.kind !== "text" && VIDEO_TRACK_INDICES.has(clip.trackIndex);
+	return (
+		clip.kind !== "text" && clip.kind !== "sequence" && VIDEO_TRACK_INDICES.has(clip.trackIndex)
+	);
 }
 
 /**
