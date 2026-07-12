@@ -1,0 +1,413 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>foxscreen — editor v4 agent-dock mockup(借鉴 ChatCut,见 chatcut-reference.md)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{
+  /* v3 token 原样延续 —— 抄布局不抄皮肤 */
+  --bg:        oklch(13.5% 0.004 265);
+  --chrome:    oklch(17% 0.005 265);
+  --panel:     oklch(20% 0.006 265);
+  --inset:     oklch(24.5% 0.007 265);
+  --line:      oklch(34% 0.008 265 / .6);
+  --line-soft: oklch(34% 0.008 265 / .3);
+  --text:      oklch(96% 0.004 90);
+  --muted:     oklch(70% 0.006 90);
+  --faint:     oklch(50% 0.006 90);
+  --primary:   oklch(71% 0.15 42);
+  --primary-deep: oklch(60% 0.155 40);
+  --primary-glow: oklch(71% 0.15 42 / .18);
+  --audio:     oklch(82% 0.145 88);
+  --audio-bg:  oklch(27% 0.05 85);
+  --textclip:  oklch(76% 0.11 305);
+  --textclip-bg: oklch(27% 0.045 300);
+  --ok:        oklch(78% 0.14 155);
+  --cut:       oklch(62% 0.19 25);      /* 转写面板:填充词/剪除 红 */
+  --sans: 'Space Grotesk', 'PingFang SC', 'Noto Sans SC', system-ui, sans-serif;
+  --mono: 'IBM Plex Mono', ui-monospace, monospace;
+  --r-s: 6px; --r-m: 10px; --r-l: 14px;
+}
+*{margin:0;box-sizing:border-box}
+html,body{height:100%}
+body{background:var(--bg);color:var(--text);font-family:var(--sans);font-size:13px;overflow:hidden;
+  display:flex;flex-direction:column}
+button{font:inherit;color:inherit;background:none;border:none;cursor:pointer}
+.mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
+
+/* ============ 顶栏(v3 三分组不变) ============ */
+.topbar{height:44px;background:var(--chrome);border-bottom:1px solid var(--line-soft);
+  display:flex;align-items:center;padding:0 12px;gap:14px;flex:none}
+.wordmark{font-weight:700;font-size:15px;letter-spacing:-0.03em}
+.wordmark i{font-style:normal;color:var(--primary)}
+.menu{display:flex;gap:2px;color:var(--muted)}
+.menu button{padding:5px 9px;border-radius:var(--r-s)}
+.menu button:hover{background:var(--panel);color:var(--text)}
+.top-center{flex:1;display:flex;align-items:center;justify-content:center;gap:8px;color:var(--muted)}
+.savedot{width:4px;height:4px;border-radius:50%;background:var(--ok)}
+.top-actions{display:flex;align-items:center;gap:8px}
+.icon-btn{width:28px;height:28px;display:grid;place-items:center;border-radius:var(--r-s);color:var(--muted)}
+.icon-btn:hover{background:var(--panel);color:var(--text)}
+.export-btn{background:var(--primary);color:oklch(15% 0.02 42);font-weight:600;
+  padding:6px 16px;border-radius:var(--r-s)}
+.export-btn:hover{background:var(--primary-deep);color:var(--text)}
+
+/* ============ 主体三列 ============ */
+.main{flex:1;display:flex;min-height:0}
+
+/* ---- 左:agent chat dock(ChatCut 01b 蓝本) ---- */
+.agent-dock{width:360px;flex:none;background:var(--chrome);border-right:1px solid var(--line-soft);
+  display:flex;flex-direction:column;min-height:0}
+.dock-head{height:36px;flex:none;display:flex;align-items:center;justify-content:space-between;
+  padding:0 12px;border-bottom:1px solid var(--line-soft);color:var(--muted);font-size:12px}
+.dock-head b{color:var(--text);font-weight:600}
+.dock-scroll{flex:1;overflow-y:auto;padding:14px 14px 8px;display:flex;flex-direction:column;gap:12px}
+.file-chip{align-self:flex-end;display:flex;align-items:center;gap:6px;background:var(--panel);
+  border:1px solid var(--line-soft);border-radius:999px;padding:5px 12px;font-family:var(--mono);font-size:11px}
+.bubble-user{align-self:flex-end;max-width:88%;background:var(--inset);border-radius:var(--r-m);
+  padding:10px 12px;line-height:1.55}
+.worked{color:var(--faint);font-size:12px;display:flex;align-items:center;gap:4px}
+.worked:hover{color:var(--muted);cursor:pointer}
+.agent-say{line-height:1.55;color:var(--text)}
+.acts{display:flex;flex-direction:column;gap:7px;padding:2px 0}
+.act{display:flex;gap:8px;align-items:baseline;font-size:12.5px;color:var(--muted)}
+.act .dot{flex:none;width:6px;height:6px;border-radius:50%;background:var(--ok);transform:translateY(-1px)}
+.act .mono{color:var(--text);font-size:11.5px}
+.act.pending .dot{background:var(--primary);animation:pulse 1.2s infinite}
+@keyframes pulse{50%{opacity:.35}}
+.act-thumbs{display:flex;gap:8px;margin:2px 0 2px 14px}
+.act-thumb{width:104px;height:60px;border-radius:var(--r-s);border:1px solid var(--line-soft);
+  position:relative;overflow:hidden;background:
+    linear-gradient(140deg, oklch(38% 0.06 265), oklch(24% 0.03 280) 55%, oklch(18% 0.02 300))}
+.act-thumb.mg{background:
+    linear-gradient(150deg, var(--textclip-bg), oklch(20% 0.03 300) 70%);display:grid;place-items:center;
+  color:var(--textclip);font-size:11px;font-weight:600}
+.act-thumb .tc{position:absolute;right:4px;bottom:4px;background:oklch(0% 0 0/.55);color:var(--text);
+  font-family:var(--mono);font-size:9px;padding:1px 5px;border-radius:4px}
+.done-line{font-size:12.5px;color:var(--muted)}
+.done-line b{color:var(--text)}
+.open-btn{align-self:flex-start;background:var(--primary);color:oklch(15% 0.02 42);font-weight:600;
+  padding:7px 14px;border-radius:var(--r-s);display:flex;gap:6px;align-items:center}
+.open-btn:hover{background:var(--primary-deep);color:var(--text)}
+.dock-input{flex:none;margin:10px 12px 12px;background:var(--panel);border:1px solid var(--line-soft);
+  border-radius:var(--r-m);padding:10px 12px 8px;display:flex;flex-direction:column;gap:10px}
+.dock-input:focus-within{border-color:var(--primary)}
+.dock-input .ph{color:var(--faint)}
+.input-row{display:flex;align-items:center;justify-content:space-between}
+.input-left{display:flex;align-items:center;gap:10px;color:var(--faint);font-size:12px}
+.effort{display:flex;align-items:center;gap:5px;color:var(--muted)}
+.effort b{color:var(--text);font-weight:600}
+.send{width:26px;height:26px;border-radius:50%;background:var(--primary);color:oklch(15% 0.02 42);
+  display:grid;place-items:center;font-weight:700}
+
+/* ---- 中右:上分栏 + 时间线 ---- */
+.right-col{flex:1;display:flex;flex-direction:column;min-width:0;min-height:0}
+.upper{flex:1;display:flex;min-height:0}
+
+/* tabs 面板 */
+.side-panel{width:340px;flex:none;background:var(--panel);border-right:1px solid var(--line-soft);
+  display:flex;flex-direction:column;min-height:0}
+.tabs{display:flex;gap:2px;padding:8px 10px 0;border-bottom:1px solid var(--line-soft);flex:none}
+.tab{padding:7px 11px;border-radius:var(--r-s) var(--r-s) 0 0;color:var(--faint);font-weight:500;font-size:12.5px}
+.tab:hover{color:var(--muted)}
+.tab.on{color:var(--text);background:var(--inset);position:relative}
+.tab.on::after{content:"";position:absolute;left:10px;right:10px;bottom:0;height:2px;background:var(--primary)}
+.panel-body{flex:1;overflow-y:auto;padding:12px}
+/* 转写面板(ChatCut 04 蓝本) */
+.tr-meta{display:flex;justify-content:space-between;color:var(--faint);font-size:11px;margin-bottom:10px}
+.tr-meta .mono{font-size:11px}
+.tr-text{line-height:2.05;font-size:13.5px;word-break:break-word}
+.w{padding:2px 3px;border-radius:4px}
+.w:hover{background:var(--inset);cursor:pointer}
+.w.filler{background:oklch(30% 0.09 25/.5);color:oklch(85% 0.09 25);text-decoration:line-through;
+  text-decoration-color:oklch(62% 0.19 25/.8)}
+.w.cutw{color:var(--faint);text-decoration:line-through}
+.w.hl{box-shadow:inset 0 -2px 0 var(--primary);}
+.tr-legend{display:flex;gap:12px;margin-top:12px;padding-top:10px;border-top:1px solid var(--line-soft);
+  color:var(--faint);font-size:11px;flex-wrap:wrap}
+.lg{display:flex;align-items:center;gap:5px}
+.lg i{width:10px;height:10px;border-radius:3px;display:inline-block}
+.tr-actions{display:flex;gap:8px;margin-top:12px}
+.chip-btn{border:1px solid var(--line);border-radius:999px;padding:5px 12px;color:var(--muted);font-size:12px}
+.chip-btn:hover{border-color:var(--primary);color:var(--text);background:var(--primary-glow)}
+
+/* 预览 */
+.preview{flex:1;min-width:0;display:flex;flex-direction:column;background:var(--bg)}
+.preview-stage{flex:1;margin:14px;border-radius:var(--r-m);border:1px solid var(--line-soft);
+  position:relative;overflow:hidden;background:
+    radial-gradient(420px 260px at 70% 30%, oklch(32% 0.045 265), transparent 70%),
+    linear-gradient(155deg, oklch(26% 0.03 260), oklch(15% 0.012 280) 75%)}
+.figure{position:absolute;left:50%;top:47%;transform:translate(-50%,-50%);width:130px;height:130px;
+  border-radius:50%;background:radial-gradient(circle at 42% 36%, oklch(44% 0.045 60), oklch(26% 0.025 60) 72%);
+  filter:blur(1.5px);opacity:.9}
+.figure::after{content:"";position:absolute;left:50%;top:104px;transform:translateX(-50%);
+  width:300px;height:190px;border-radius:150px 150px 0 0;
+  background:linear-gradient(180deg, oklch(30% 0.03 250), oklch(20% 0.02 265) 80%);filter:blur(1px)}
+.caption-demo{position:absolute;left:50%;bottom:36px;transform:translateX(-50%);
+  display:flex;gap:7px;font-weight:700;font-size:19px;text-shadow:0 1px 8px oklch(0% 0 0/.6)}
+.caption-demo .said{opacity:1}
+.caption-demo .now{background:var(--primary);color:oklch(15% 0.02 42);padding:1px 8px;border-radius:6px}
+.caption-demo .next{opacity:.4}
+.preview-hud{position:absolute;top:10px;right:10px;display:flex;gap:6px}
+.hud-chip{background:oklch(0% 0 0/.5);border:1px solid var(--line-soft);color:var(--muted);
+  font-family:var(--mono);font-size:10px;padding:3px 8px;border-radius:999px}
+
+/* ---- 时间线 ---- */
+.tl{flex:none;height:274px;background:var(--panel);border-top:1px solid var(--line-soft);
+  display:flex;flex-direction:column;min-height:0}
+.tl-bar{height:38px;flex:none;display:flex;align-items:center;gap:10px;padding:0 12px;
+  border-bottom:1px solid var(--line-soft)}
+.tool-group{display:flex;gap:2px}
+.tl-bar .icon-btn.on{background:var(--inset);color:var(--primary)}
+.transport{flex:1;display:flex;align-items:center;justify-content:center;gap:12px}
+.tc-main{font-family:var(--mono);font-size:12.5px}
+.tc-main span{color:var(--faint)}
+.tl-right{display:flex;align-items:center;gap:10px}
+.zoom{display:flex;align-items:center;gap:6px;color:var(--faint)}
+.zoom .track{width:90px;height:3px;background:var(--inset);border-radius:2px;position:relative}
+.zoom .thumb{position:absolute;left:55%;top:50%;transform:translate(-50%,-50%);width:11px;height:11px;
+  border-radius:50%;background:var(--text);box-shadow:0 0 0 2.5px var(--primary)}
+.cc-chip{border:1px solid var(--line);border-radius:var(--r-s);padding:4px 9px;color:var(--muted);
+  font-family:var(--mono);font-size:10.5px}
+.tl-body{flex:1;display:flex;min-height:0;overflow:hidden}
+.tl-heads{width:124px;flex:none;border-right:1px solid var(--line-soft);display:flex;flex-direction:column}
+.ruler-stub{height:26px;flex:none;border-bottom:1px solid var(--line-soft);display:flex;align-items:center;
+  padding:0 10px}
+.ruler-stub .mono{font-size:11px;color:var(--primary)}
+.thead{flex:1;display:flex;flex-direction:column;justify-content:center;gap:4px;padding:0 10px;
+  border-bottom:1px solid var(--line-soft)}
+.thead .tt{display:flex;align-items:center;gap:6px}
+.tbadge{font-family:var(--mono);font-size:9.5px;font-weight:600;padding:1px 5px;border-radius:4px;
+  background:var(--inset);color:var(--muted)}
+.tbadge.mg{background:var(--textclip-bg);color:var(--textclip)}
+.tbadge.au{background:var(--audio-bg);color:var(--audio)}
+.thead .name{font-size:11.5px;color:var(--text)}
+.thead .tctl{display:flex;gap:6px;color:var(--faint);font-size:10px}
+.thead .tctl span:hover{color:var(--text);cursor:pointer}
+.tl-lanes{flex:1;position:relative;overflow-x:auto;display:flex;flex-direction:column}
+.ruler{height:26px;flex:none;border-bottom:1px solid var(--line-soft);position:relative;
+  font-family:var(--mono);font-size:9.5px;color:var(--faint);min-width:900px}
+.ruler .tick{position:absolute;top:6px}
+.marker{position:absolute;top:3px;width:8px;height:8px;background:var(--primary);
+  transform:rotate(45deg);border-radius:1.5px}
+.lane{flex:1;border-bottom:1px solid var(--line-soft);position:relative;min-width:900px}
+.clip{position:absolute;top:7px;bottom:7px;border-radius:var(--r-s);border:1px solid var(--line-soft);
+  overflow:hidden;font-size:10.5px;display:flex;align-items:flex-end}
+.clip:hover{border-color:var(--line)}
+.clip.sel{border:1.5px solid var(--primary);box-shadow:0 0 0 1px var(--primary-glow)}
+.clip .lbl{padding:2px 7px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;width:100%}
+/* MG/文本 clip = 紫 */
+.clip.mg{background:var(--textclip-bg);color:var(--textclip)}
+.clip.mg .lbl{background:transparent}
+/* video clip = 石墨 + 缩略图条(v4 新:S3) */
+.clip.vid{background:var(--inset);color:var(--text)}
+.clip.vid .film{position:absolute;inset:0 0 16px 0;background:
+  repeating-linear-gradient(90deg, oklch(36% 0.045 262), oklch(36% 0.045 262) 34px,
+    oklch(28% 0.03 268) 34px, oklch(28% 0.03 268) 36px)}
+.clip.vid .lbl{position:relative;background:oklch(30% 0.02 265/.92);font-family:var(--mono);font-size:9.5px;
+  color:var(--muted)}
+.badge-speed{position:absolute;top:3px;right:4px;background:oklch(0% 0 0/.55);color:var(--text);
+  font-family:var(--mono);font-size:9px;padding:0 4px;border-radius:3px}
+/* 音频 clip = 金波形 */
+.clip.au{background:var(--audio-bg);color:var(--audio)}
+.clip.au .wave{position:absolute;inset:5px 4px 16px;background:
+  repeating-linear-gradient(90deg, currentColor 0 2px, transparent 2px 5px);opacity:.5;
+  -webkit-mask-image:linear-gradient(180deg,transparent 0,#000 22%,#000 78%,transparent);
+  mask-image:linear-gradient(180deg,transparent 0,#000 22%,#000 78%,transparent)}
+.clip.au .lbl{position:relative;font-family:var(--mono);font-size:9.5px}
+.playhead{position:absolute;top:0;bottom:0;left:238px;width:1.5px;background:var(--primary);z-index:5}
+.playhead::before{content:"";position:absolute;top:0;left:-4.5px;border:5px solid transparent;
+  border-top:7px solid var(--primary)}
+
+/* ============ 状态栏 ============ */
+.statusbar{height:28px;flex:none;background:var(--chrome);border-top:1px solid var(--line-soft);
+  display:flex;align-items:center;gap:14px;padding:0 12px;color:var(--faint);font-size:11px}
+.statusbar .ok{width:6px;height:6px;border-radius:50%;background:var(--ok)}
+.statusbar .grow{flex:1}
+</style>
+</head>
+<body>
+
+<!-- 顶栏:v3 三分组不动 -->
+<header class="topbar">
+  <div class="wordmark">f<i>o</i>xscreen</div>
+  <nav class="menu">
+    <button>文件</button><button>编辑</button><button>视图</button><button>帮助</button>
+  </nav>
+  <div class="top-center"><span>talk_0712 的口播成片</span><span class="savedot"></span></div>
+  <div class="top-actions">
+    <button class="icon-btn" title="录制">◉</button>
+    <button class="icon-btn" title="撤销">↺</button>
+    <button class="icon-btn" title="重做">↻</button>
+    <button class="export-btn">导出</button>
+  </div>
+</header>
+
+<div class="main">
+
+  <!-- 左:agent dock(新;内容全部来自真实 CLI delta 行) -->
+  <aside class="agent-dock">
+    <div class="dock-head"><b>剪辑 agent</b><span class="mono">video-edit skill</span></div>
+    <div class="dock-scroll">
+      <div class="file-chip">🎬 talk_0712.mp4 · 8:24</div>
+      <div class="bubble-user">帮我剪这条口播:挑出最好的高光段,清掉口头禅和长停顿,配卡拉OK字幕,再按内容分章节。</div>
+      <div class="worked">已工作 3m 12s ›</div>
+      <div class="agent-say">完成——初剪 + 精修 + 字幕 + 章节都落在同一个项目文件里,时间线可以直接继续手修。</div>
+      <div class="acts">
+        <div class="act"><span class="dot"></span><span><span class="mono">remove-silence</span> · 12 段静音合拢 · −18.4s</span></div>
+        <div class="act"><span class="dot"></span><span><span class="mono">remove-words</span> · 9 个口头禅(um / 呃 / 就是)</span></div>
+        <div class="act"><span class="dot"></span><span><span class="mono">highlights</span> · 4 个候选 · 采纳 #1(87 分,36.5s)</span></div>
+      </div>
+      <div class="act-thumbs">
+        <div class="act-thumb"><span class="tc">04:12</span></div>
+        <div class="act-thumb mg">✦ wordReveal</div>
+      </div>
+      <div class="acts">
+        <div class="act"><span class="dot"></span><span><span class="mono">add-captions --animate wordReveal --exit fadeOut</span> · 14 组</span></div>
+        <div class="act"><span class="dot"></span><span><span class="mono">add-markers</span> · 3 章节 → <span class="mono">export-chapters</span></span></div>
+        <div class="act pending"><span class="dot"></span><span><span class="mono">render final.mp4</span> · 代理渲染中…</span></div>
+      </div>
+      <div class="done-line">8:24 → <b>0:42</b> · 21 cuts · 14 字幕 · 3 章节</div>
+      <button class="open-btn">在时间线中查看 →</button>
+    </div>
+    <div class="dock-input">
+      <div class="ph">告诉 agent 要改什么 — @ 引用素材</div>
+      <div class="input-row">
+        <div class="input-left">
+          <span>＋</span>
+          <span class="effort">⚡ <b>Fable</b> · xhigh</span>
+        </div>
+        <div class="send">↑</div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- 中右 -->
+  <div class="right-col">
+    <div class="upper">
+
+      <!-- tabs 面板:转写为主视图(Descript 式) -->
+      <section class="side-panel">
+        <div class="tabs">
+          <button class="tab">媒体库</button>
+          <button class="tab">素材库</button>
+          <button class="tab on">转写</button>
+          <button class="tab">属性</button>
+        </div>
+        <div class="panel-body">
+          <div class="tr-meta"><span>talk_0712.mp4</span><span class="mono">1,204 词 · 8:24 → 0:42</span></div>
+          <div class="tr-text">
+            <span class="w cutw">那</span><span class="w filler">嗯</span><span class="w">今天</span><span class="w">想</span><span class="w">跟</span><span class="w">大家</span><span class="w">聊聊</span><span class="w filler">就是</span><span class="w">怎么</span><span class="w">把</span><span class="w">视频</span><span class="w">做得</span><span class="w">更</span><span class="w">专业</span><span class="w">。</span>
+            <span class="w hl">第一件事</span><span class="w hl">是</span><span class="w hl">灯光</span><span class="w hl">,</span><span class="w hl">灯光</span><span class="w hl">决定</span><span class="w hl">了</span><span class="w hl">画面</span><span class="w hl">的</span><span class="w hl">质感</span><span class="w hl">。</span>
+            <span class="w filler">呃</span><span class="w">然后</span><span class="w">剪辑</span><span class="w">才是</span><span class="w">魔法</span><span class="w">发生</span><span class="w">的</span><span class="w">地方</span><span class="w">——</span><span class="w">把</span><span class="w">废</span><span class="w">气口</span><span class="w">全部</span><span class="w">剪掉</span><span class="w">,</span><span class="w">节奏</span><span class="w">留紧</span><span class="w">。</span>
+            <span class="w cutw">这个</span><span class="w cutw">部分</span><span class="w cutw">我</span><span class="w cutw">再</span><span class="w cutw">录</span><span class="w cutw">一遍</span><span class="w cutw">。</span>
+          </div>
+          <div class="tr-legend">
+            <span class="lg"><i style="background:oklch(30% 0.09 25/.7)"></i>口头禅(已剪)</span>
+            <span class="lg"><i style="background:var(--inset)"></i>划线灰 = 已剪区间</span>
+            <span class="lg"><i style="background:var(--primary)"></i>高光段 #1</span>
+          </div>
+          <div class="tr-actions">
+            <button class="chip-btn">清掉全部口头禅</button>
+            <button class="chip-btn">删除选中词</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 预览 -->
+      <section class="preview">
+        <div class="preview-stage">
+          <div class="figure"></div>
+          <div class="preview-hud">
+            <span class="hud-chip">1080×1920</span><span class="hud-chip">CC 开</span>
+          </div>
+          <div class="caption-demo">
+            <span class="said">灯光</span><span class="now">决定了</span><span class="next">画面的质感</span>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- 时间线 -->
+    <section class="tl">
+      <div class="tl-bar">
+        <div class="tool-group">
+          <button class="icon-btn on" title="选择">▸</button>
+          <button class="icon-btn" title="分割">✂</button>
+          <button class="icon-btn" title="磁吸">⌁</button>
+        </div>
+        <div class="transport">
+          <button class="icon-btn">▶</button>
+          <span class="tc-main">00:00:04:00 <span>/ 00:00:42:12</span></span>
+        </div>
+        <div class="tl-right">
+          <div class="zoom">−<span class="track"><span class="thumb"></span></span>＋</div>
+          <span class="cc-chip">CC 开</span>
+          <button class="icon-btn" title="全屏">⛶</button>
+        </div>
+      </div>
+      <div class="tl-body">
+        <div class="tl-heads">
+          <div class="ruler-stub"><span class="mono">00:00:04</span></div>
+          <div class="thead">
+            <div class="tt"><span class="tbadge mg">T2</span><span class="name">字幕 · 卡拉OK</span></div>
+            <div class="tctl"><span>👁</span><span>🔊</span><span>🔒</span></div>
+          </div>
+          <div class="thead">
+            <div class="tt"><span class="tbadge">V1</span><span class="name">口播</span></div>
+            <div class="tctl"><span>👁</span><span>🔊</span><span>🔓</span></div>
+          </div>
+          <div class="thead">
+            <div class="tt"><span class="tbadge au">A2</span><span class="name">音乐(已 duck)</span></div>
+            <div class="tctl"><span>🔊</span><span>🔓</span></div>
+          </div>
+        </div>
+        <div class="tl-lanes">
+          <div class="playhead"></div>
+          <div class="ruler">
+            <span class="tick" style="left:12px">00:00</span>
+            <span class="tick" style="left:222px">00:10</span>
+            <span class="tick" style="left:432px">00:20</span>
+            <span class="tick" style="left:642px">00:30</span>
+            <span class="tick" style="left:852px">00:40</span>
+            <span class="marker" style="left:12px" title="章节:开场"></span>
+            <span class="marker" style="left:300px" title="章节:灯光"></span>
+            <span class="marker" style="left:660px" title="章节:剪辑"></span>
+          </div>
+          <div class="lane">
+            <div class="clip mg" style="left:12px;width:96px"><span class="lbl">✦ 开场标题 · popIn</span></div>
+            <div class="clip mg sel" style="left:126px;width:180px"><span class="lbl">✦ 字幕 03 · wordReveal</span></div>
+            <div class="clip mg" style="left:318px;width:150px"><span class="lbl">✦ 字幕 04</span></div>
+            <div class="clip mg" style="left:480px;width:168px"><span class="lbl">✦ 字幕 05</span></div>
+            <div class="clip mg" style="left:660px;width:132px"><span class="lbl">✦ Top 5 · typewriter</span></div>
+          </div>
+          <div class="lane">
+            <div class="clip vid" style="left:12px;width:150px"><div class="film"></div><span class="lbl">开场</span></div>
+            <div class="clip vid" style="left:166px;width:210px"><div class="film"></div><span class="lbl">Take B</span></div>
+            <div class="clip vid" style="left:380px;width:120px"><div class="film"></div><span class="badge-speed">2×</span><span class="lbl">Take C</span></div>
+            <div class="clip vid" style="left:504px;width:200px"><div class="film"></div><span class="lbl">Take D</span></div>
+            <div class="clip vid" style="left:708px;width:150px"><div class="film"></div><span class="lbl">CTA</span></div>
+          </div>
+          <div class="lane">
+            <div class="clip au" style="left:12px;width:420px"><div class="wave"></div><span class="lbl">bgm_lofi · duck −12dB</span></div>
+            <div class="clip au" style="left:444px;width:414px"><div class="wave"></div><span class="lbl">bgm_lofi</span></div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+</div>
+
+<footer class="statusbar">
+  <span class="ok"></span><span>就绪</span>
+  <span>3 tracks · 12 clips</span>
+  <span class="grow"></span>
+  <span class="mono">1080×1920 · 30fps · h264 · 0:42</span>
+</footer>
+
+</body>
+</html>

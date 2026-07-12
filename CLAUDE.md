@@ -222,6 +222,12 @@ desktop `video-editor/timeline/{clipModel,trackModel,transitionModel}.ts` 只是
   (名称/时长/clip 数/日期),点卡走 loadProjectFileFromPath;headless 用 `?seed=launcher` 出双 demo 卡。
 - 注:FormatSelector/GifOptionsPanel 是死代码(导出 UI 内联在 SettingsPanel),待删。
 
+**编辑器 v4 方向(设计已定稿,未实现)**:借鉴 ChatCut(chatcut.io)的 chat-first 布局——左侧 agent
+dock(bullets 直接吃 CLI per-op delta 行)+ 转写面板(Descript 式词级点删)+ 时间线 clip 内嵌缩略图/波形
++ 字幕样式画廊。**抄布局不抄皮肤**:token 延续 v3(terracotta 交互/紫 text/金 audio)。真相源
+`docs/design/editor-v4-mockup.html`,借鉴清单与实施切片 `docs/design/chatcut-reference.md`,
+原站截图 `docs/design/ref-chatcut/`。
+
 **主题**:terracotta 暖橙(取自 kobe Claude 品牌色 + codefox shadcn 变量结构);`ThemeContext` + 工具栏
 `ThemeToggle`(light/dark/system,持久化 localStorage `foxscreen.theme`)。light 模式已基本补齐(media/preview/
 时间线/面板都走变量);openscreen 个别深色面板仍有零星硬编码,见到即接变量(emerald→`--primary` 已扫多处)。
