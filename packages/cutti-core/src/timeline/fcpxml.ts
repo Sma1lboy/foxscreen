@@ -88,6 +88,11 @@ export function timelineToFcpxml(
 		.sort((a, b) => a.startSec - b.startSec);
 	const connected = clips.filter((c) => isFootage(c) && c.trackIndex !== 0);
 	const titles = clips.filter((c) => isTextClip(c));
+	for (const t of titles) {
+		if (t.textAnimation) {
+			warnings.push(`text animation on ${t.id} not represented in FCPXML (GUI export only)`);
+		}
+	}
 
 	const clipElement = (clip: TimelineClip, indent: string, laneAttr: string): string => {
 		const speed = clipSpeed(clip);

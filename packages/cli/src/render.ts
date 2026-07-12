@@ -421,6 +421,13 @@ export async function renderProxy(
 
 	if (clips.some(isTextClip)) {
 		warnings.push("text/caption overlays are not rendered in the proxy (use the GUI export)");
+		for (const c of clips) {
+			if (isTextClip(c) && c.textAnimation) {
+				warnings.push(
+					`text animation on ${c.id} not represented in the proxy render (GUI export only)`,
+				);
+			}
+		}
 	}
 	if (clips.some(isImageClip)) {
 		warnings.push("image/background clips are not rendered in the proxy (use the GUI export)");

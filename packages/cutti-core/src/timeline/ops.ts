@@ -61,6 +61,16 @@ import {
 	shiftMarkersForInsert,
 	type TimelineMarker,
 } from "./markerModel";
+import {
+	karaokeMissingTimings,
+	normalizeTextAnimation,
+	normalizeWordTimings,
+	TEXT_ANIM_MAX_RAMP_SEC,
+	TEXT_ANIM_MIN_RAMP_SEC,
+	TEXT_ANIM_PRESETS,
+	type TextAnimation,
+	type WordTiming,
+} from "./textAnimation";
 import type { TextStyle } from "./textModel";
 import {
 	addTrack,
@@ -126,6 +136,10 @@ export interface ClipPatch {
 	text?: string;
 	/** Style patch for a text clip; `null` clears back to defaults. */
 	textStyle?: TextStyle | null;
+	/** Entrance/karaoke animation for a text clip; `null` clears it. */
+	textAnimation?: TextAnimation | null;
+	/** Word timings for karaoke (clip-relative sec); `null` clears. Rejected on non-text clips. */
+	wordTimings?: WordTiming[] | null;
 }
 
 const CLIP_PATCH_NUMERIC_KEYS = [
@@ -188,6 +202,10 @@ export type TimelineOp =
 			/** Lane for the overlay (default 1). */
 			trackIndex?: number;
 			textStyle?: TextStyle;
+			/** Entrance/karaoke animation (see timeline/textAnimation.ts). */
+			textAnimation?: TextAnimation;
+			/** Clip-relative word timings for karaoke presets. */
+			wordTimings?: WordTiming[];
 			id?: string;
 	  }
 	| {
@@ -505,6 +523,68 @@ function assertTransitionKind(opIndex: number, kind: string): asserts kind is Tr
 	}
 }
 
+/** Validate a non-null {@link TextAnimation} (shared by setClip and addText). */
+function validateTextAnimation(i: number, anim: TextAnimation): void {
+	if (
+		!anim ||
+		typeof anim !== "object" ||
+		!(TEXT_ANIM_PRESETS as readonly string[]).includes(anim.preset)
+	) {
+		throw new TimelineOpError(
+			i,
+			`textAnimation.preset must be one of: ${TEXT_ANIM_PRESETS.join(", ")} (got ${JSON.stringify(
+				anim && typeof anim === "object" ? anim.preset : anim,
+			)})`,
+		);
+	}
+	if (
+		anim.rampSec !== undefined &&
+		(!Number.isFinite(anim.rampSec) ||
+			anim.rampSec < TEXT_ANIM_MIN_RAMP_SEC ||
+			anim.rampSec > TEXT_ANIM_MAX_RAMP_SEC)
+	) {
+		throw new TimelineOpError(
+			i,
+			`textAnimation.rampSec must be within [${TEXT_ANIM_MIN_RAMP_SEC}, ${TEXT_ANIM_MAX_RAMP_SEC}], got ${anim.rampSec}`,
+		);
+	}
+	if (
+		anim.highlightColor !== undefined &&
+		(typeof anim.highlightColor !== "string" || !/^#[0-9a-fA-F]{3,8}$/.test(anim.highlightColor))
+	) {
+		throw new TimelineOpError(
+			i,
+			`textAnimation.highlightColor must be a CSS hex colour like "#FFD900", got ${JSON.stringify(anim.highlightColor)}`,
+		);
+	}
+}
+
+/** Validate a non-null wordTimings array (shared by setClip and addText). */
+function validateWordTimings(i: number, w: WordTiming[]): void {
+	if (!Array.isArray(w)) {
+		throw new TimelineOpError(i, `wordTimings must be an array, got ${JSON.stringify(w)}`);
+	}
+	w.forEach((t, n) => {
+		const ok =
+			t &&
+			typeof t === "object" &&
+			typeof t.text === "string" &&
+			Number.isFinite(t.startSec) &&
+			Number.isFinite(t.endSec) &&
+			t.startSec >= 0 &&
+			t.endSec > t.startSec;
+		if (!ok) {
+			throw new TimelineOpError(
+				i,
+				`wordTimings[${n}] must be { text, startSec>=0, endSec>startSec }, got ${JSON.stringify(t)}`,
+			);
+		}
+	});
+}
+
+/** The karaoke-without-timings plain-text-fallback warning (allowed, never fatal). */
+const KARAOKE_NO_TIMINGS_WARNING = " ⚠ karaoke preset with no wordTimings — renders as plain text";
+
 function assertUnlocked(state: TimelineState, opIndex: number, clip: TimelineClip): void {
 	if (isTrackLocked(state.tracks, clip.trackIndex)) {
 		throw new TimelineOpError(
@@ -690,6 +770,8 @@ function applyOne(
 			if (isTrackLocked(state.tracks, trackIndex)) {
 				throw new TimelineOpError(i, `track ${trackIndex} is locked`);
 			}
+			if (op.textAnimation !== undefined) validateTextAnimation(i, op.textAnimation);
+			if (op.wordTimings !== undefined) validateWordTimings(i, op.wordTimings);
 			const duration = op.endSec - op.startSec;
 			const preview = op.text.length > 24 ? `${op.text.slice(0, 24)}…` : op.text;
 			const clip: TimelineClip = {
@@ -704,10 +786,16 @@ function applyOne(
 				outSec: duration,
 				text: op.text,
 				...(op.textStyle ? { textStyle: op.textStyle } : {}),
+				...(op.textAnimation ? { textAnimation: normalizeTextAnimation(op.textAnimation) } : {}),
+				...(op.wordTimings && op.wordTimings.length > 0
+					? { wordTimings: normalizeWordTimings(op.wordTimings) }
+					: {}),
 			};
+			const animNote = op.textAnimation ? ` +anim:${op.textAnimation.preset}` : "";
+			const karaokeWarn = karaokeMissingTimings(clip) ? KARAOKE_NO_TIMINGS_WARNING : "";
 			return {
 				state: { ...state, clips: [...state.clips, clip] },
-				note: `addText ${clip.id} [${op.startSec}s→${op.endSec}s) ${JSON.stringify(preview)} on track ${trackIndex}`,
+				note: `addText ${clip.id} [${op.startSec}s→${op.endSec}s) ${JSON.stringify(preview)} on track ${trackIndex}${animNote}${karaokeWarn}`,
 			};
 		}
 		case "addImage": {
@@ -761,10 +849,20 @@ function applyOne(
 				);
 			}
 			const [left, right] = halves;
+			// Clip-relative word timings no longer line up on either half — clear
+			// with a warning rather than silently misalign (a pure sliceWordTimings
+			// re-shifter is the wave2 upgrade path).
+			let wordTimingsWarn = "";
+			if (clip.wordTimings) {
+				delete left.wordTimings;
+				delete right.wordTimings;
+				wordTimingsWarn =
+					" ⚠ wordTimings cleared (split/trim invalidates clip-relative word times)";
+			}
 			const clips = state.clips.flatMap((c) => (c.id === clip.id ? [left, right] : [c]));
 			return {
 				state: { ...state, clips },
-				note: `splitClip ${clip.id} at ${op.atSec}s → ${right.id}`,
+				note: `splitClip ${clip.id} at ${op.atSec}s → ${right.id}${wordTimingsWarn}`,
 			};
 		}
 		case "trimClip": {
@@ -774,6 +872,7 @@ function applyOne(
 			// The edit point E (old right edge) anchors the ripple for BOTH edges.
 			const oldEnd = clipEndSec(clip);
 			const oldDuration = clipDuration(clip);
+			let trimWarn = "";
 			let next: TimelineClip;
 			if (op.edge === "start") {
 				// Move the left edge: inSec follows at source rate (timeline delta ×
@@ -794,6 +893,12 @@ function applyOne(
 						i,
 						`trim start to ${op.toSec}s leaves clip < ${MIN_CLIP_LENGTH}s`,
 					);
+				}
+				// A start trim shifts content under the clip's left edge, so clip-relative
+				// word timings misalign — clear + warn (end trims keep them valid).
+				if (clip.wordTimings) {
+					delete next.wordTimings;
+					trimWarn = " ⚠ wordTimings cleared (split/trim invalidates clip-relative word times)";
 				}
 			} else if (op.edge === "end") {
 				const outSec = clipSourceTimeAt(clip, op.toSec);
@@ -849,7 +954,7 @@ function applyOne(
 				for (const p of trimmedPartners) clips = replaceClip(clips, p);
 				return {
 					state: { ...state, clips },
-					note: `trimClip ${clip.id} ${op.edge} → ${op.toSec}s${fanNote}`,
+					note: `trimClip ${clip.id} ${op.edge} → ${op.toSec}s${trimWarn}${fanNote}`,
 				};
 			}
 			// Ripple: later material on every unlocked lane closes up / pushes out
@@ -890,7 +995,7 @@ function applyOne(
 					shiftedCount === 1 ? "" : "s"
 				} shifted ${delta >= 0 ? "+" : ""}${delta.toFixed(3)}s, ${oldDuration.toFixed(
 					3,
-				)}s→${clipDuration(next).toFixed(3)}s)${fanNote}`,
+				)}s→${clipDuration(next).toFixed(3)}s)${trimWarn}${fanNote}`,
 			};
 		}
 		case "slipClip": {
@@ -1122,11 +1227,13 @@ function applyOne(
 					key === "effects" ||
 					key === "text" ||
 					key === "textStyle" ||
+					key === "textAnimation" ||
+					key === "wordTimings" ||
 					(CLIP_PATCH_NUMERIC_KEYS as readonly string[]).includes(key);
 				if (!isKnown) {
 					throw new TimelineOpError(
 						i,
-						`setClip does not accept "${key}" — patchable fields: name, muted, blendMode, ${CLIP_PATCH_NUMERIC_KEYS.join(", ")} (use trimClip/moveClip for edges & position)`,
+						`setClip does not accept "${key}" — patchable fields: name, muted, blendMode, crop, flipH, flipV, effects, text, textStyle, textAnimation, wordTimings, ${CLIP_PATCH_NUMERIC_KEYS.join(", ")} (use trimClip/moveClip for edges & position)`,
 					);
 				}
 			}
@@ -1183,15 +1290,39 @@ function applyOne(
 			if (patch.text !== undefined && (typeof patch.text !== "string" || patch.text.length === 0)) {
 				throw new TimelineOpError(i, "text must be a non-empty string");
 			}
+			if (
+				(patch.textAnimation !== undefined || patch.wordTimings !== undefined) &&
+				clip.kind !== "text"
+			) {
+				throw new TimelineOpError(
+					i,
+					`clip "${clip.id}" is not a text clip — textAnimation/wordTimings only apply to kind "text" (addText)`,
+				);
+			}
+			if (patch.textAnimation !== undefined && patch.textAnimation !== null) {
+				validateTextAnimation(i, patch.textAnimation);
+			}
+			if (patch.wordTimings !== undefined && patch.wordTimings !== null) {
+				validateWordTimings(i, patch.wordTimings);
+			}
 			const next: TimelineClip = {
 				...clip,
 				...patch,
 				crop: patch.crop ?? clip.crop,
 				textStyle: patch.textStyle ?? clip.textStyle,
+				textAnimation: patch.textAnimation
+					? normalizeTextAnimation(patch.textAnimation)
+					: clip.textAnimation,
+				wordTimings:
+					patch.wordTimings !== undefined && patch.wordTimings !== null
+						? normalizeWordTimings(patch.wordTimings)
+						: clip.wordTimings,
 				effects: patch.effects ?? clip.effects,
 			};
 			if (patch.crop === null) delete next.crop;
 			if (patch.textStyle === null) delete next.textStyle;
+			if (patch.textAnimation === null) delete next.textAnimation;
+			if (patch.wordTimings === null || next.wordTimings?.length === 0) delete next.wordTimings;
 			if (patch.effects === null) delete next.effects;
 			// Writing a static value takes the property back off its animation.
 			if (clip.keyframes) {
@@ -1208,9 +1339,17 @@ function applyOne(
 					else next.keyframes = kfs;
 				}
 			}
+			// Karaoke preset with no timings is allowed (agent may add-captions the
+			// timings next) but warned — plain-text fallback, never silent.
+			const karaokeWarn =
+				patch.textAnimation !== undefined || patch.wordTimings !== undefined
+					? karaokeMissingTimings(next)
+						? KARAOKE_NO_TIMINGS_WARNING
+						: ""
+					: "";
 			return {
 				state: { ...state, clips: replaceClip(state.clips, next) },
-				note: `setClip ${clip.id} { ${Object.keys(patch).join(", ")} }`,
+				note: `setClip ${clip.id} { ${Object.keys(patch).join(", ")} }${karaokeWarn}`,
 			};
 		}
 		case "applyLayout": {

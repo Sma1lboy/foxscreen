@@ -1476,3 +1476,178 @@ describe("applyTimelineOps — linkClips / unlinkClips", () => {
 		expect(next.tracks.length).toBeGreaterThan(0);
 	});
 });
+
+describe("applyTimelineOps — text animations", () => {
+	const textClip = () =>
+		clip({
+			id: "t1",
+			kind: "text",
+			assetId: "",
+			sourcePath: "",
+			trackIndex: 0,
+			startSec: 0,
+			inSec: 0,
+			outSec: 3,
+			text: "hello world",
+		});
+	const timings = [
+		{ text: "hello", startSec: 0, endSec: 0.5 },
+		{ text: "world", startSec: 0.5, endSec: 1.2 },
+	];
+
+	it("setClip textAnimation on a video clip throws with the text-clip message", () => {
+		expect(() =>
+			apply(state(), {
+				op: "setClip",
+				clipId: "c1",
+				patch: { textAnimation: { preset: "fadeIn" } },
+			}),
+		).toThrow(/not a text clip — textAnimation\/wordTimings only apply to kind "text"/);
+	});
+
+	it("setClip stores textAnimation + wordTimings and null clears them", () => {
+		const s = state({ clips: [textClip()] });
+		const { state: withAnim } = apply(s, {
+			op: "setClip",
+			clipId: "t1",
+			patch: { textAnimation: { preset: "highlightBlock" }, wordTimings: timings },
+		});
+		expect(withAnim.clips[0].textAnimation).toEqual({ preset: "highlightBlock" });
+		expect(withAnim.clips[0].wordTimings).toEqual(timings);
+		const { state: cleared, applied } = apply(withAnim, {
+			op: "setClip",
+			clipId: "t1",
+			patch: { textAnimation: null, wordTimings: null },
+		});
+		expect(cleared.clips[0].textAnimation).toBeUndefined();
+		expect(cleared.clips[0].wordTimings).toBeUndefined();
+		expect(applied[0]).toContain("setClip t1");
+	});
+
+	it("setClip rejects an unknown preset listing all 8", () => {
+		expect(() =>
+			apply(state({ clips: [textClip()] }), {
+				op: "setClip",
+				clipId: "t1",
+				patch: { textAnimation: { preset: "typewriter" as never } },
+			}),
+		).toThrow(
+			/preset must be one of: fadeIn, popIn, slideUp, wordReveal, wordPop, wordCycle, highlightPop, highlightBlock \(got "typewriter"\)/,
+		);
+	});
+
+	it("setClip rejects rampSec out of [0.05, 2]", () => {
+		expect(() =>
+			apply(state({ clips: [textClip()] }), {
+				op: "setClip",
+				clipId: "t1",
+				patch: { textAnimation: { preset: "fadeIn", rampSec: 3 } },
+			}),
+		).toThrow(/rampSec must be within \[0.05, 2\], got 3/);
+	});
+
+	it("setClip rejects a non-hex highlightColor", () => {
+		expect(() =>
+			apply(state({ clips: [textClip()] }), {
+				op: "setClip",
+				clipId: "t1",
+				patch: { textAnimation: { preset: "wordReveal", highlightColor: "yellow" } },
+			}),
+		).toThrow(/highlightColor must be a CSS hex colour like "#FFD900", got "yellow"/);
+	});
+
+	it("setClip with a karaoke preset and no wordTimings succeeds with a warning note", () => {
+		const { state: next, applied } = apply(state({ clips: [textClip()] }), {
+			op: "setClip",
+			clipId: "t1",
+			patch: { textAnimation: { preset: "wordReveal" } },
+		});
+		expect(next.clips[0].textAnimation?.preset).toBe("wordReveal");
+		expect(applied[0]).toContain("⚠ karaoke preset with no wordTimings — renders as plain text");
+	});
+
+	it("setClip rejects wordTimings with endSec <= startSec", () => {
+		expect(() =>
+			apply(state({ clips: [textClip()] }), {
+				op: "setClip",
+				clipId: "t1",
+				patch: { wordTimings: [{ text: "x", startSec: 1, endSec: 1 }] },
+			}),
+		).toThrow(/wordTimings\[0\] must be \{ text, startSec>=0, endSec>startSec \}/);
+	});
+
+	it("addText carries textAnimation + wordTimings through to the clip", () => {
+		const { state: next, applied } = apply(state(), {
+			op: "addText",
+			text: "hello world",
+			startSec: 2,
+			endSec: 5,
+			trackIndex: 0,
+			textAnimation: { preset: "wordReveal" },
+			wordTimings: timings,
+		});
+		const added = next.clips[next.clips.length - 1];
+		expect(added.textAnimation).toEqual({ preset: "wordReveal" });
+		expect(added.wordTimings).toEqual(timings);
+		expect(applied[0]).toContain("+anim:wordReveal");
+	});
+
+	it("splitClip clears wordTimings on both halves and warns (preset preserved)", () => {
+		const s = state({
+			clips: [{ ...textClip(), textAnimation: { preset: "wordReveal" }, wordTimings: timings }],
+		});
+		const { state: next, applied } = apply(s, { op: "splitClip", clipId: "t1", atSec: 1.5 });
+		expect(next.clips).toHaveLength(2);
+		for (const half of next.clips) {
+			expect(half.wordTimings).toBeUndefined();
+			expect(half.textAnimation?.preset).toBe("wordReveal");
+		}
+		expect(applied[0]).toContain("⚠ wordTimings cleared");
+	});
+
+	it("trimClip edge=start clears wordTimings and warns; edge=end keeps them", () => {
+		const s = state({
+			clips: [{ ...textClip(), wordTimings: timings }],
+		});
+		const { state: trimmed, applied } = apply(s, {
+			op: "trimClip",
+			clipId: "t1",
+			edge: "start",
+			toSec: 0.5,
+		});
+		expect(trimmed.clips[0].wordTimings).toBeUndefined();
+		expect(applied[0]).toContain("⚠ wordTimings cleared");
+		const { state: endTrim, applied: applied2 } = apply(s, {
+			op: "trimClip",
+			clipId: "t1",
+			edge: "end",
+			toSec: 2,
+		});
+		expect(endTrim.clips[0].wordTimings).toEqual(timings);
+		expect(applied2[0]).not.toContain("wordTimings cleared");
+	});
+
+	it("rippleDeleteRanges drops wordTimings on the straddled survivor whose left edge moved", () => {
+		// Cut [1,2) out of a [0,3) karaoke clip: the left piece keeps its left
+		// edge (timings stay valid); the right piece resumes mid-source, so its
+		// clip-relative timings are stale and must be gone — the pure-layer
+		// invariant, covering remove-silence/remove-words and the GUI too.
+		const s = state({ clips: [{ ...textClip(), wordTimings: timings }] });
+		const { state: next } = apply(s, { op: "rippleDeleteRanges", ranges: [[1, 2]] });
+		expect(next.clips).toHaveLength(2);
+		const [leftPiece, rightPiece] = [...next.clips].sort((a, b) => a.startSec - b.startSec);
+		expect(leftPiece.wordTimings).toEqual(timings);
+		expect(rightPiece.wordTimings).toBeUndefined();
+	});
+
+	it("addText / setClip strip explicitly-passed default rampSec + highlightColor", () => {
+		const { state: next } = apply(state({ clips: [textClip()] }), {
+			op: "setClip",
+			clipId: "t1",
+			patch: {
+				textAnimation: { preset: "wordReveal", rampSec: 0.25, highlightColor: "#ffd900" },
+			},
+		});
+		expect(next.clips[0].textAnimation).toEqual({ preset: "wordReveal" });
+	});
+});

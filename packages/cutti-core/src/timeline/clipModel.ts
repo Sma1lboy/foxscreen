@@ -102,6 +102,16 @@ export interface TimelineClip {
 	text?: string;
 	/** Styling for kind "text" (see timeline/textModel.ts for defaults). */
 	textStyle?: import("./textModel").TextStyle;
+	/** Entrance/karaoke animation for kind "text" (see timeline/textAnimation.ts). */
+	textAnimation?: import("./textAnimation").TextAnimation;
+	/**
+	 * Clip-relative word timings for karaoke presets (sorted, non-overlapping;
+	 * 0 = the clip's left edge). INVARIANT: any edit that moves a piece's LEFT
+	 * source edge (split right-half, start-edge trim, range-cut survivor) drops
+	 * the timings — enforced in the pure split paths here plus the splitClip /
+	 * trimClip op handlers (which additionally print a ⚠ warning).
+	 */
+	wordTimings?: import("./textAnimation").WordTiming[];
 	/**
 	 * Keyframe tracks (volume/opacity/scale/rotationDeg/posX/posY) in
 	 * CLIP-RELATIVE timeline seconds; an existing track overrides the static
@@ -779,12 +789,12 @@ export function insertClipAt(
 			} else {
 				const cutSource = clipSourceTimeAt(clip, atSec);
 				next.push({ ...clip, outSec: cutSource });
-				next.push({
-					...clip,
-					id: makeId(),
-					inSec: cutSource,
-					startSec: atSec + shift,
-				});
+				next.push(
+					dropStaleWordTimings(
+						{ ...clip, id: makeId(), inSec: cutSource, startSec: atSec + shift },
+						clip,
+					),
+				);
 			}
 		}
 	}
@@ -882,7 +892,9 @@ export function rippleDeleteRanges(
 				}
 				if (end > b) {
 					// The right remainder resumes where the cut closed.
-					pieces.push({ ...clip, inSec: clipSourceTimeAt(clip, b), startSec: a });
+					pieces.push(
+						dropStaleWordTimings({ ...clip, inSec: clipSourceTimeAt(clip, b), startSec: a }, clip),
+					);
 				}
 				const kept = pieces.filter((p) => clipDuration(p) >= MIN_CLIP_LENGTH);
 				kept.forEach((piece, idx) => {
@@ -931,6 +943,19 @@ export function clipsInMarquee(
  * Returns `null` if the cut lands outside the clip (or too close to an edge to
  * leave both halves at least {@link MIN_CLIP_LENGTH} long).
  */
+/**
+ * Drop clip-relative `wordTimings` from a split/cut piece whose LEFT source
+ * edge moved (`inSec` differs from the original) — timings are anchored to the
+ * clip's left edge, so shifting content under it silently misaligns every
+ * karaoke word. Pieces that keep their left edge keep their timings.
+ */
+function dropStaleWordTimings(piece: TimelineClip, original: TimelineClip): TimelineClip {
+	if (!piece.wordTimings || piece.inSec === original.inSec) return piece;
+	const next = { ...piece };
+	delete next.wordTimings;
+	return next;
+}
+
 export function splitClipAt(
 	clip: TimelineClip,
 	atSec: number,
@@ -941,12 +966,15 @@ export function splitClipAt(
 	if (clipDuration(clip) - offset < MIN_CLIP_LENGTH) return null;
 	const cutSource = clipSourceTimeAt(clip, atSec);
 	const left: TimelineClip = { ...clip, outSec: cutSource };
-	const right: TimelineClip = {
-		...clip,
-		id: makeId(),
-		inSec: cutSource,
-		startSec: clip.startSec + offset,
-	};
+	const right: TimelineClip = dropStaleWordTimings(
+		{
+			...clip,
+			id: makeId(),
+			inSec: cutSource,
+			startSec: clip.startSec + offset,
+		},
+		clip,
+	);
 	return [left, right];
 }
 

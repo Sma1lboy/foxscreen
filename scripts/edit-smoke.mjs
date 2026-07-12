@@ -203,6 +203,74 @@ assert(
 	"caption spans must fall inside the timeline",
 );
 
+// text-animations: add-captions --animate must write the preset on every
+// caption clip; karaoke presets also carry clip-relative wordTimings inside
+// the clip span; setClip textAnimation:null clears the field.
+const animProject = join(dir, "captions-anim.foxscreen");
+run(
+	"edit",
+	"add-captions",
+	project,
+	transcript,
+	"--max-words",
+	"3",
+	"--animate",
+	"wordReveal",
+	"--out",
+	animProject,
+);
+const afterAnim = JSON.parse(readFileSync(animProject, "utf8"));
+const animClips = afterAnim.timelineClips.filter((c) => c.kind === "text");
+assert(animClips.length > 0, "add-captions --animate must create text clips");
+assert(
+	animClips.every((c) => c.textAnimation?.preset === "wordReveal"),
+	"animated captions must carry textAnimation.preset",
+);
+assert(
+	animClips.some((c) => Array.isArray(c.wordTimings) && c.wordTimings.length > 0),
+	"karaoke captions must carry wordTimings",
+);
+for (const c of animClips) {
+	const dur = (c.outSec - c.inSec) / (c.speed ?? 1);
+	for (const w of c.wordTimings ?? []) {
+		assert(
+			w.startSec >= 0 && w.endSec > w.startSec && w.endSec <= dur + 1e-6,
+			`wordTimings must be clip-relative within the clip span, got [${w.startSec}, ${w.endSec}) in a ${dur}s clip`,
+		);
+	}
+}
+// entrance preset: no wordTimings written.
+const fadeProject = join(dir, "captions-fade.foxscreen");
+run("edit", "add-captions", project, transcript, "--animate", "fadeIn", "--out", fadeProject);
+const fadeClips = JSON.parse(readFileSync(fadeProject, "utf8")).timelineClips.filter(
+	(c) => c.kind === "text",
+);
+assert(
+	fadeClips.length > 0 && fadeClips.every((c) => c.textAnimation?.preset === "fadeIn"),
+	"entrance captions must carry the fadeIn preset",
+);
+assert(
+	fadeClips.every((c) => c.wordTimings === undefined),
+	"entrance presets must not write wordTimings",
+);
+// setClip textAnimation:null clears.
+const clearOps = join(dir, "clear-anim-ops.json");
+writeFileSync(
+	clearOps,
+	JSON.stringify({
+		ops: [{ op: "setClip", clipId: animClips[0].id, patch: { textAnimation: null } }],
+	}),
+);
+const clearedProject = join(dir, "captions-cleared.foxscreen");
+run("edit", "apply", animProject, clearOps, "--out", clearedProject);
+const clearedClip = JSON.parse(readFileSync(clearedProject, "utf8")).timelineClips.find(
+	(c) => c.id === animClips[0].id,
+);
+assert(
+	clearedClip && clearedClip.textAnimation === undefined,
+	"setClip textAnimation:null must clear the animation",
+);
+
 // gap-track-ops: close-gaps / insert-gap / reorder-tracks / rename-track on a
 // pure fixture (no ffmpeg). A mid gap must close; a rename must persist; the
 // media bin must round-trip untouched.
@@ -1255,7 +1323,7 @@ assert(
 );
 
 console.log(
-	"cli edit smoke: inspect/apply/apply-json-delta/inspect-scope/fold-captions/snapshots/add-media/remove-media/atomicity/firstcut-timeline/remove-words/track-ops/markers/chapters/trim-suite/transition-types/av-linking" +
+	"cli edit smoke: inspect/apply/apply-json-delta/inspect-scope/fold-captions/snapshots/add-media/remove-media/atomicity/firstcut-timeline/remove-words/track-ops/markers/chapters/trim-suite/transition-types/av-linking/text-animations" +
 		(hasFfmpeg ? "/render/fcpxml" : "") +
 		(hasFfmpeg ? "/remove-silence/duck/inspect-audio/probe/render-presets/frame" : "") +
 		(hasFfmpeg ? "/detect-beats/snap-beats" : "") +

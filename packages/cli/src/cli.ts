@@ -283,7 +283,10 @@ Usage:
   foxscreen edit link           <project.foxscreen> <clipId> <clipId> [<clipId>…] [--group <id>] [--out p]   # 成组:move/trim/删除联动
   foxscreen edit unlink         <project.foxscreen> (<clipId>… | --group <id>) [--out p]   # 解组(剩 1 员自动解)
   foxscreen edit add-captions   <project.foxscreen> <transcript.json>
-      [--max-words 5] [--track 1] [--font-size 48] [--color "#FFF"] [--source <path>] [--out p]
+      [--max-words 5] [--track 1] [--font-size 48] [--color "#FFF"] [--source <path>]
+      [--animate fadeIn|popIn|slideUp|wordReveal|wordPop|wordCycle|highlightPop|highlightBlock]
+      [--highlight "#FFD900"] [--out p]   # karaoke presets also write per-word timings;
+      # --highlight alone implies highlightBlock
   foxscreen edit render         <project.foxscreen> [--out render.mp4] [--width 1280] [--height 720] [--fps 30]
       [--preset h264-web|youtube-1080p|yt-shorts|preview-proxy|hevc-4k|master-prores|./p.json]
       [--codec h264|hevc|prores] [--crf 0-51 | --bitrate 12M] [--prores-profile hq]
@@ -520,6 +523,8 @@ async function main(): Promise<void> {
 					fontSize: fontSizeStr !== undefined ? Number(fontSizeStr) : undefined,
 					color: flagOpt(args, "--color"),
 					source: flagOpt(args, "--source"),
+					animate: flagOpt(args, "--animate"),
+					highlight: flagOpt(args, "--highlight"),
 					outPath: flag(args, "--out", args[0]),
 				});
 			}

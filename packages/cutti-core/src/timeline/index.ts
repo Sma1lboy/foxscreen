@@ -18,6 +18,7 @@ export * from "./markerModel";
 export * from "./ops";
 export * from "./opsDelta";
 export * from "./sourceMap";
+export * from "./textAnimation";
 export * from "./textModel";
 export * from "./trackModel";
 export * from "./transitionModel";

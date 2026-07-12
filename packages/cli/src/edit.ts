@@ -26,12 +26,16 @@ import {
 	defaultTracksForClips,
 	diffClips,
 	foldCaptionGroups,
+	KARAOKE_PRESETS,
 	linkGroupIds,
 	MAX_CLIP_VOLUME,
 	markerEndSec,
 	padRanges,
 	resolveMarker,
 	sourceRangesToTimeline,
+	TEXT_ANIM_PRESETS,
+	type TextAnimation,
+	type TextAnimPreset,
 	type TimelineClip,
 	type TimelineMarker,
 	type TimelineOp,
@@ -40,6 +44,7 @@ import {
 	type Transition,
 	timelineToFcpxml,
 	trackGaps,
+	type WordTiming,
 } from "@foxscreen/cutti-core/timeline";
 import { loadBeatAnalysis, snapRangesToBeats } from "./beats";
 import { extractPeaks, probeMedia } from "./probe";
@@ -228,6 +233,8 @@ function slimClip(
 	if (c.kind && c.kind !== "video") out.kind = c.kind;
 	if (c.text !== undefined) out.text = c.text;
 	if (c.textStyle !== undefined) out.textStyle = c.textStyle;
+	if (c.textAnimation !== undefined) out.textAnimation = c.textAnimation;
+	if (c.wordTimings !== undefined) out.wordTimings = c.wordTimings;
 	if (c.speed !== undefined && c.speed !== 1) out.speed = c.speed;
 	if (c.volume !== undefined && c.volume !== 1) out.volume = c.volume;
 	if (c.muted) out.muted = true;
@@ -1155,6 +1162,12 @@ const CAPTION_GAP_BREAK_SEC = 1.0;
  * simply produce no caption, and a group split by an edit yields one caption
  * clip per surviving span). Captions land as `kind:"text"` clips on
  * `--track` (default 1), styled lower-third with a translucent pill.
+ *
+ * `--animate <preset>` adds a text animation to every caption clip; karaoke
+ * presets also get per-clip `wordTimings` (each word's SOURCE span mapped to
+ * the edited timeline, then made clip-relative — cut words simply produce no
+ * timing, the survivors still animate). `--highlight #hex` alone implies
+ * `highlightBlock`.
  */
 export async function cmdEditAddCaptions(
 	projectPath: string,
@@ -1165,21 +1178,63 @@ export async function cmdEditAddCaptions(
 		fontSize?: number;
 		color?: string;
 		source?: string;
+		animate?: string;
+		highlight?: string;
 		outPath: string;
 	},
 ): Promise<void> {
+	let preset: TextAnimPreset | undefined;
+	if (opts.animate !== undefined && opts.animate !== "off") {
+		if (opts.animate === "typewriter" || opts.animate === "wordSlide") {
+			throw new Error(
+				`--animate ${opts.animate} is deferred, not yet supported — presets: ${TEXT_ANIM_PRESETS.join(", ")}`,
+			);
+		}
+		if (!(TEXT_ANIM_PRESETS as readonly string[]).includes(opts.animate)) {
+			throw new Error(
+				`--animate must be "off" or one of: ${TEXT_ANIM_PRESETS.join(", ")} (got "${opts.animate}")`,
+			);
+		}
+		preset = opts.animate as TextAnimPreset;
+	} else if (opts.animate === undefined && opts.highlight !== undefined) {
+		// Setting a highlight colour clearly implies karaoke.
+		preset = "highlightBlock";
+	}
+	// Validate the colour up front — an op-level failure after the summary line
+	// would print a success-looking delta for a batch that never applied.
+	if (opts.highlight !== undefined && !/^#[0-9a-fA-F]{6}$/.test(opts.highlight)) {
+		throw new Error(
+			`--highlight must be a #rrggbb hex colour, got ${JSON.stringify(opts.highlight)}`,
+		);
+	}
+	const textAnimation: TextAnimation | undefined = preset
+		? { preset, ...(opts.highlight !== undefined ? { highlightColor: opts.highlight } : {}) }
+		: undefined;
+	const wantWordTimings = preset !== undefined && KARAOKE_PRESETS.has(preset);
+
 	const data = await loadEditorProject(projectPath);
 	const state = timelineStateOf(data);
 	const sourcePath = resolveSourcePath(state.clips, opts.source);
 	const segments = parseCaptions(await readFile(transcriptPath, "utf8"), transcriptPath);
 	if (segments.length === 0) throw new Error(`${transcriptPath}: transcript has no segments`);
 
-	// Group source segments into caption lines.
+	// Group source segments into caption lines. `words` keeps per-word SOURCE
+	// spans for karaoke timings (a multi-word segment subdivides its span evenly).
 	interface Group {
 		text: string[];
 		startSec: number;
 		endSec: number;
+		words: Array<{ text: string; startSec: number; endSec: number }>;
 	}
+	const segToWords = (seg: { text: string; startSec: number; endSec: number }) => {
+		const words = seg.text.trim().split(/\s+/).filter(Boolean);
+		const span = (seg.endSec - seg.startSec) / Math.max(1, words.length);
+		return words.map((text, k) => ({
+			text,
+			startSec: seg.startSec + k * span,
+			endSec: seg.startSec + (k + 1) * span,
+		}));
+	};
 	const groups: Group[] = [];
 	for (const seg of segments) {
 		const word = seg.text.trim();
@@ -1193,8 +1248,14 @@ export async function cmdEditAddCaptions(
 		) {
 			prev.text.push(word);
 			prev.endSec = Math.max(prev.endSec, seg.endSec);
+			prev.words.push(...segToWords(seg));
 		} else {
-			groups.push({ text: [word], startSec: seg.startSec, endSec: seg.endSec });
+			groups.push({
+				text: [word],
+				startSec: seg.startSec,
+				endSec: seg.endSec,
+				words: segToWords(seg),
+			});
 		}
 	}
 
@@ -1214,6 +1275,24 @@ export async function cmdEditAddCaptions(
 		const spans = sourceRangesToTimeline(state.clips, [[g.startSec, g.endSec]], sourcePath);
 		for (const [a, b] of spans) {
 			if (b - a < 0.1) continue; // sub-MIN caption flash, skip
+			// Karaoke: map each word's source span to the timeline, keep what falls
+			// inside THIS caption's span, and re-express it clip-relative.
+			let wordTimings: WordTiming[] | undefined;
+			if (wantWordTimings) {
+				wordTimings = [];
+				for (const w of g.words) {
+					for (const [lo0, hi0] of sourceRangesToTimeline(
+						state.clips,
+						[[w.startSec, w.endSec]],
+						sourcePath,
+					)) {
+						const lo = Math.max(lo0, a);
+						const hi = Math.min(hi0, b);
+						if (hi - lo > 1e-6)
+							wordTimings.push({ text: w.text, startSec: lo - a, endSec: hi - a });
+					}
+				}
+			}
 			ops.push({
 				op: "addText",
 				text: g.text.join(" "),
@@ -1221,6 +1300,8 @@ export async function cmdEditAddCaptions(
 				endSec: b,
 				trackIndex: opts.trackIndex,
 				textStyle,
+				...(textAnimation ? { textAnimation } : {}),
+				...(wordTimings && wordTimings.length > 0 ? { wordTimings } : {}),
 			});
 		}
 	}
@@ -1230,10 +1311,13 @@ export async function cmdEditAddCaptions(
 		console.log(`saved: ${opts.outPath} (unchanged copy)`);
 		return;
 	}
-	console.log(
-		`captions: ${groups.length} group(s) → ${ops.length} text clip(s) on track ${opts.trackIndex}`,
-	);
+	const textOpCount = ops.filter((o) => o.op === "addText").length;
+	const animNote = preset ? `  +anim:${preset}${wantWordTimings ? " (word-timed)" : ""}` : "";
+	// Apply FIRST — the summary must never claim captions a failed batch never added.
 	await applyOpsAndSave(data, ops, opts.outPath);
+	console.log(
+		`captions: ${groups.length} group(s) → ${textOpCount} text clip(s) on track ${opts.trackIndex}${animNote}`,
+	);
 }
 
 /** One `[start, end)` silence window in SOURCE seconds, from ffmpeg silencedetect. */
@@ -1914,10 +1998,19 @@ Coordinate systems — the one thing to get right:
   { "op": "addText",          "text": "Hello\\nworld", "startSec": 3, "endSec": 5.5,
                               "trackIndex"?: 1, "textStyle"?: { fontSize?: 48, color?: "#FFF",
                               backgroundColor?: "rgba(0,0,0,.55)", anchorV?: "top"|"center"|"bottom",
-                              bold?, italic?, fontFamily? } }
+                              bold?, italic?, fontFamily? },
+                              "textAnimation"?: { preset, rampSec?: 0.25, highlightColor?: "#FFD900" },
+                              "wordTimings"?: [{ "text": "Hello", "startSec": 0, "endSec": 0.4 }, …] }
       // text clips draw ON TOP of the picture (excluded from video sequencing/audio);
       // position with setClip posX/posY relative to the anchorV band. fontSize is px at
       // 1080p height and scales with the export canvas.
+      // textAnimation presets: entrance fadeIn|popIn|slideUp (whole block ramps on at clip
+      // start) and karaoke wordReveal|wordPop|wordCycle|highlightPop|highlightBlock (per
+      // word, driven by wordTimings in CLIP-RELATIVE seconds, half-open per word). A
+      // karaoke preset without wordTimings renders as plain text (warned, never fatal);
+      // prefer \`edit add-captions --animate <preset>\` which writes both in one shot.
+      // splitClip / start-edge trimClip clear wordTimings with a ⚠ (they'd misalign).
+      // Rendered by the GUI export; the live preview and CLI proxy don't draw text.
   { "op": "addImage",         "sourcePath": "/abs.png", "startSec": 0, "endSec": 4,
                               "trackIndex"?: 1, "name"? }
       // a still that IS picture: sequences + composites like a video clip (setClip
@@ -1952,7 +2045,8 @@ Coordinate systems — the one thing to get right:
                                exposure?, contrast?, saturation?, temperature?,
                                crop?: {top?,right?,bottom?,left?} | null, flipH?, flipV?,
                                effects?: {blur?,vignette?,grain?} | null,
-                               text? (text clips only), textStyle? | null } }
+                               text? (text clips only), textStyle? | null,
+                               textAnimation? | null, wordTimings? | null (text clips only) } }
       // speed keeps the source window and rescales the clip's timeline length (right edge moves)
       // crop insets are 0–1 fractions of each SOURCE edge (crop trims in place, no re-fit);
       // crop: null clears. flipH/flipV mirror the picture. Preview renders flips; crop is
@@ -2040,6 +2134,9 @@ Semantic commands built on these ops (prefer them over hand-computing ranges):
       # music clip (rest → duck under speech → rest); honored by GUI export, warns for CLI proxy.
   foxscreen edit inspect-audio  <project> (--clip <id> | --track <N> | --at <sec>)   # LUFS/peak + level hint
   foxscreen edit add-captions   <project> <transcript.json> [--max-words 5] [--track 1]
+      [--animate <preset>] [--highlight "#FFD900"]   # entrance or karaoke captions; karaoke
+      # presets also write per-clip wordTimings mapped through the edited timeline.
+      # --highlight alone implies highlightBlock.
   foxscreen edit link           <project> <clipId> <clipId> [<clipId>…] [--group <id>]   # one linkClips op
   foxscreen edit unlink         <project> (<clipId>… | --group <id>)                     # one unlinkClips op
   foxscreen edit add-markers    <project> <markers.json>    # batch of addMarker specs: a JSON

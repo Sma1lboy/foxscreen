@@ -28,10 +28,15 @@
 import {
 	activeTextClips,
 	animatedValueAt,
+	clipEntryState,
 	hasKeyframes,
 	isTextClip,
+	KARAOKE_PRESETS,
+	matchWordTimings,
 	TEXT_REFERENCE_HEIGHT,
+	textAnimationOf,
 	textStyleOf,
+	wordState,
 } from "@foxscreen/cutti-core/timeline";
 import {
 	buildClipCanvasFilter,
@@ -304,6 +309,8 @@ function drawTextOverlays(
 		const cx = outWidth / 2 + (clip.posX ?? 0);
 		const blockCenterY = outHeight * bandY + (clip.posY ?? 0);
 		const firstLineY = blockCenterY - ((lines.length - 1) * lineHeight) / 2;
+		const anim = textAnimationOf(clip);
+		const tRel = timelineSec - clip.startSec;
 		ctx.save();
 		ctx.globalAlpha = clipOpacity(clip);
 		ctx.globalCompositeOperation = "source-over";
@@ -311,10 +318,51 @@ function drawTextOverlays(
 		ctx.font = `${style.italic ? "italic " : ""}${style.bold ? "bold " : ""}${fontSize}px ${style.fontFamily}`;
 		ctx.textAlign = "center";
 		ctx.textBaseline = "middle";
-		lines.forEach((line, idx) => {
+		if (anim) {
+			// Entrance ramp: fade/scale/slide the WHOLE block about its centre
+			// (identity for karaoke presets — the pure evaluator decides).
+			const entry = clipEntryState(anim, tRel);
+			ctx.globalAlpha *= entry.opacity;
+			if (entry.scale !== 1 || entry.dy !== 0) {
+				ctx.translate(cx, blockCenterY + entry.dy * lineHeight);
+				ctx.scale(entry.scale, entry.scale);
+				ctx.translate(-cx, -blockCenterY);
+			}
+		}
+		// Karaoke = per-word draw pass; without wordTimings it degrades to the
+		// plain line path (karaokeMissingTimings — warned at edit time).
+		const karaoke =
+			anim && KARAOKE_PRESETS.has(anim.preset) && clip.wordTimings && clip.wordTimings.length > 0;
+		if (!karaoke) {
+			lines.forEach((line, idx) => {
+				const y = firstLineY + idx * lineHeight;
+				if (style.backgroundColor) {
+					const w = ctx.measureText(line).width;
+					const padX = fontSize * 0.4;
+					const padY = fontSize * 0.1;
+					ctx.fillStyle = style.backgroundColor;
+					ctx.fillRect(
+						cx - w / 2 - padX,
+						y - lineHeight / 2 - padY,
+						w + padX * 2,
+						lineHeight + padY * 2,
+					);
+				}
+				ctx.fillStyle = style.color;
+				ctx.fillText(line, cx, y);
+			});
+			ctx.restore();
+			continue;
+		}
+		// ponytail: measureText per word per frame; cache per clip if profiling shows it.
+		const lineWords = lines.map((line) => line.split(/\s+/).filter(Boolean));
+		const timings = matchWordTimings(lineWords.flat(), clip.wordTimings ?? []);
+		let wordBase = 0;
+		lineWords.forEach((words, idx) => {
 			const y = firstLineY + idx * lineHeight;
+			if (words.length === 0) return;
 			if (style.backgroundColor) {
-				const w = ctx.measureText(line).width;
+				const w = ctx.measureText(lines[idx] ?? "").width;
 				const padX = fontSize * 0.4;
 				const padY = fontSize * 0.1;
 				ctx.fillStyle = style.backgroundColor;
@@ -325,8 +373,39 @@ function drawTextOverlays(
 					lineHeight + padY * 2,
 				);
 			}
-			ctx.fillStyle = style.color;
-			ctx.fillText(line, cx, y);
+			const spaceW = ctx.measureText(" ").width;
+			const widths = words.map((w) => ctx.measureText(w).width);
+			const totalW = widths.reduce((a, b) => a + b, 0) + spaceW * (words.length - 1);
+			let x = cx - totalW / 2;
+			words.forEach((word, n) => {
+				const w = widths[n];
+				const timing = timings[wordBase + n];
+				// A layout word with no surviving timing (it was cut from the edit)
+				// draws fully-on — the pure evaluator handles everything timed.
+				const st = timing
+					? wordState(anim, timing, tRel, style.color)
+					: { visible: true, opacity: 1, scale: 1, dy: 0, color: style.color, bgColor: null };
+				if (st.visible && st.opacity > 0) {
+					const wcx = x + w / 2;
+					ctx.save();
+					ctx.globalAlpha *= st.opacity;
+					if (st.scale !== 1 || st.dy !== 0) {
+						ctx.translate(wcx, y + st.dy * lineHeight);
+						ctx.scale(st.scale, st.scale);
+						ctx.translate(-wcx, -y);
+					}
+					if (st.bgColor) {
+						const padX = fontSize * 0.18;
+						ctx.fillStyle = st.bgColor;
+						ctx.fillRect(wcx - w / 2 - padX, y - lineHeight / 2, w + padX * 2, lineHeight);
+					}
+					ctx.fillStyle = st.color;
+					ctx.fillText(word, wcx, y);
+					ctx.restore();
+				}
+				x += w + spaceW;
+			});
+			wordBase += words.length;
 		});
 		ctx.restore();
 	}
