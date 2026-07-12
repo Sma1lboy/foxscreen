@@ -1196,3 +1196,283 @@ describe("applyTimelineOps — trimClip ripple + slipClip", () => {
 		).toThrow(TimelineOpError);
 	});
 });
+
+describe("applyTimelineOps — linkClips / unlinkClips", () => {
+	// Why these matter: linking silently corrupts a project if fan-out
+	// mis-targets — an edit either ESCAPES the group (partner left behind →
+	// A/V desync) or LEAKS past it (unrelated clip moved). Each case pins a
+	// membership boundary.
+	function avState(over: Partial<TimelineState> = {}): TimelineState {
+		return state({
+			clips: [
+				clip({ id: "v", trackIndex: 0, startSec: 1, inSec: 0, outSec: 5 }),
+				clip({ id: "a", trackIndex: 1, startSec: 1.5, inSec: 0, outSec: 5 }), // 0.5s J-cut lead
+				clip({ id: "x", trackIndex: 0, startSec: 10, inSec: 0, outSec: 2 }),
+			],
+			...over,
+		});
+	}
+
+	function linked(over: Partial<TimelineState> = {}): TimelineState {
+		return apply(avState(over), { op: "linkClips", clipIds: ["v", "a"], groupId: "g1" }).state;
+	}
+
+	it("linkClips stamps a shared minted id on every member", () => {
+		const { state: next, applied } = apply(avState(), {
+			op: "linkClips",
+			clipIds: ["v", "a"],
+		});
+		const gid = next.clips.find((c) => c.id === "v")?.linkGroupId;
+		expect(typeof gid).toBe("string");
+		expect(next.clips.find((c) => c.id === "a")?.linkGroupId).toBe(gid);
+		expect(next.clips.find((c) => c.id === "x")?.linkGroupId).toBeUndefined();
+		expect(applied[0]).toMatch(/linkClips 2 clips → group /);
+	});
+
+	it("linkClips requires 2+ distinct ids and known ids", () => {
+		expect(() => apply(avState(), { op: "linkClips", clipIds: ["v", "v"] })).toThrow(
+			/at least 2 distinct clip ids/,
+		);
+		expect(() => apply(avState(), { op: "linkClips", clipIds: ["v", "nope"] })).toThrow(
+			/no clip "nope" — existing clip ids: v, a, x/,
+		);
+	});
+
+	it("linkClips rejects an empty-string groupId (would persist as a non-group)", () => {
+		expect(() => apply(avState(), { op: "linkClips", clipIds: ["v", "a"], groupId: "" })).toThrow(
+			/groupId must be a non-empty string/,
+		);
+	});
+
+	it("rippleDeleteRanges that consumes one member dissolves the stranded survivor", () => {
+		// v spans [1,6) on track 0; cut [0,8) scoped to track 0 removes v entirely,
+		// leaving a — its only partner — as a 1-member group that must dissolve.
+		const s = linked();
+		const { state: next } = apply(s, {
+			op: "rippleDeleteRanges",
+			ranges: [[0, 8]],
+			trackIndex: 0,
+		});
+		expect(next.clips.find((c) => c.id === "v")).toBeUndefined();
+		expect(next.clips.find((c) => c.id === "a")?.linkGroupId).toBeUndefined();
+	});
+
+	it("linkClips refuses a member on a locked track, naming it", () => {
+		const s = avState();
+		const lockedState = {
+			...s,
+			tracks: s.tracks.map((t) => (t.index === 1 ? { ...t, locked: true } : t)),
+		};
+		expect(() => apply(lockedState, { op: "linkClips", clipIds: ["v", "a"] })).toThrow(
+			/clip "a" is on locked track 1/,
+		);
+	});
+
+	it("linkClips with an existing groupId extends that group; re-homing dissolves a stranded survivor", () => {
+		const s = linked();
+		const { state: next } = apply(s, { op: "linkClips", clipIds: ["a", "x"], groupId: "g2" });
+		expect(next.clips.find((c) => c.id === "a")?.linkGroupId).toBe("g2");
+		expect(next.clips.find((c) => c.id === "x")?.linkGroupId).toBe("g2");
+		// v was left alone in g1 → auto-dissolved.
+		expect(next.clips.find((c) => c.id === "v")?.linkGroupId).toBeUndefined();
+	});
+
+	it("unlinkClips by ids clears the field; a group dropping to 1 auto-unlinks the survivor", () => {
+		const { state: next, applied } = apply(linked(), { op: "unlinkClips", clipIds: ["a"] });
+		expect(next.clips.every((c) => c.linkGroupId === undefined)).toBe(true);
+		expect(applied[0]).toMatch(/unlinkClips 1 clip \(group g1 dissolved\)/);
+	});
+
+	it("unlinkClips by groupId dissolves the whole group; unknown group lists present groups", () => {
+		const { state: next } = apply(linked(), { op: "unlinkClips", groupId: "g1" });
+		expect(next.clips.every((c) => c.linkGroupId === undefined)).toBe(true);
+		expect(() => apply(linked(), { op: "unlinkClips", groupId: "zzz" })).toThrow(
+			/no link group "zzz" \(present: g1\)/,
+		);
+	});
+
+	it("unlinkClips requires exactly one of clipIds / groupId", () => {
+		expect(() => apply(linked(), { op: "unlinkClips" })).toThrow(/requires clipIds or groupId/);
+		expect(() => apply(linked(), { op: "unlinkClips", clipIds: ["v"], groupId: "g1" })).toThrow(
+			/requires clipIds or groupId/,
+		);
+	});
+
+	it("moveClip fans the startSec delta out to every member, preserving offsets", () => {
+		const { state: next, applied } = apply(linked(), {
+			op: "moveClip",
+			clipId: "v",
+			startSec: 3,
+		});
+		expect(next.clips.find((c) => c.id === "v")?.startSec).toBe(3);
+		expect(next.clips.find((c) => c.id === "a")?.startSec).toBe(3.5); // 0.5s lead preserved
+		expect(next.clips.find((c) => c.id === "x")?.startSec).toBe(10); // no leak
+		expect(applied[0]).toMatch(/moveClip 2 linked clips → \+2\.000s/);
+	});
+
+	it("moveClip linked:false moves only the target", () => {
+		const { state: next } = apply(linked(), {
+			op: "moveClip",
+			clipId: "v",
+			startSec: 3,
+			linked: false,
+		});
+		expect(next.clips.find((c) => c.id === "v")?.startSec).toBe(3);
+		expect(next.clips.find((c) => c.id === "a")?.startSec).toBe(1.5);
+	});
+
+	it("moveClip clamps the group delta so no member goes below 0", () => {
+		// v at 1, a at 1.5 → asking v to 0 is -1; earliest member is v (1) so full
+		// -1 is achievable... instead pin a at 0.2 so the clamp bites.
+		const s = apply(
+			avState({
+				clips: [
+					clip({ id: "v", trackIndex: 0, startSec: 1, inSec: 0, outSec: 5 }),
+					clip({ id: "a", trackIndex: 1, startSec: 0.2, inSec: 0, outSec: 5 }),
+				],
+			}),
+			{ op: "linkClips", clipIds: ["v", "a"], groupId: "g1" },
+		).state;
+		const { state: next } = apply(s, { op: "moveClip", clipId: "v", startSec: 0 });
+		// requested delta -1 clamps to -0.2 (a's left edge hits 0).
+		expect(next.clips.find((c) => c.id === "a")?.startSec).toBe(0);
+		expect(next.clips.find((c) => c.id === "v")?.startSec).toBeCloseTo(0.8, 9);
+	});
+
+	it("moveClip cross-track fan-out refuses when a partner's destination is locked/missing, naming it", () => {
+		const s = linked({ tracks: [makeTrack(0), makeTrack(1), { ...makeTrack(2), locked: true }] });
+		// v track 0 → 1 means a track 1 → 2 (locked).
+		expect(() => apply(s, { op: "moveClip", clipId: "v", trackIndex: 1 })).toThrow(
+			/linked partner "a" would land on locked track 2/,
+		);
+		// and off the end of the lane list entirely:
+		const s2 = linked({ tracks: [makeTrack(0), makeTrack(1)] });
+		expect(() => apply(s2, { op: "moveClip", clipId: "v", trackIndex: 1 })).toThrow(
+			/linked partner "a" would land on missing track 2/,
+		);
+	});
+
+	it("deleteClip removes every member atomically; linked:false dissolves the survivor", () => {
+		const { state: next, applied } = apply(linked(), { op: "deleteClip", clipId: "a" });
+		expect(next.clips.map((c) => c.id)).toEqual(["x"]);
+		expect(applied[0]).toMatch(/deleteClip 2 linked clips \(v, a\)/);
+
+		const { state: solo } = apply(linked(), { op: "deleteClip", clipId: "a", linked: false });
+		expect(solo.clips.map((c) => c.id)).toEqual(["v", "x"]);
+		expect(solo.clips.find((c) => c.id === "v")?.linkGroupId).toBeUndefined();
+	});
+
+	it("rippleDeleteClip fans out per lane: each member's later clips shift left", () => {
+		const s = apply(
+			state({
+				clips: [
+					clip({ id: "v", trackIndex: 0, startSec: 0, inSec: 0, outSec: 2 }),
+					clip({ id: "a", trackIndex: 1, startSec: 0, inSec: 0, outSec: 2 }),
+					clip({ id: "v2", trackIndex: 0, startSec: 2, inSec: 0, outSec: 3 }),
+					clip({ id: "a2", trackIndex: 1, startSec: 2, inSec: 0, outSec: 3 }),
+				],
+			}),
+			{ op: "linkClips", clipIds: ["v", "a"], groupId: "g1" },
+		).state;
+		const { state: next, applied } = apply(s, { op: "rippleDeleteClip", clipId: "v" });
+		expect(next.clips.map((c) => c.id).sort()).toEqual(["a2", "v2"]);
+		expect(next.clips.find((c) => c.id === "v2")?.startSec).toBe(0);
+		expect(next.clips.find((c) => c.id === "a2")?.startSec).toBe(0);
+		expect(applied[0]).toMatch(/rippleDeleteClip 2 linked clips/);
+	});
+
+	it("trimClip end fans out to a partner sharing the edit point; a non-abutting partner is warned, not stretched", () => {
+		// v [1,6) + a [1,6) stacked pair; b [4,5.5) grouped but at neither edge.
+		const s = apply(
+			state({
+				clips: [
+					clip({ id: "v", trackIndex: 0, startSec: 1, inSec: 0, outSec: 5 }),
+					clip({ id: "a", trackIndex: 1, startSec: 1, inSec: 0, outSec: 5 }),
+					clip({ id: "b", trackIndex: 2, startSec: 4, inSec: 0, outSec: 1.5 }),
+				],
+			}),
+			{ op: "linkClips", clipIds: ["v", "a", "b"], groupId: "g1" },
+		).state;
+		const { state: next, applied } = apply(s, {
+			op: "trimClip",
+			clipId: "v",
+			edge: "end",
+			toSec: 4,
+		});
+		expect(next.clips.find((c) => c.id === "v")?.outSec).toBe(3);
+		expect(next.clips.find((c) => c.id === "a")?.outSec).toBe(3); // fanned
+		expect(next.clips.find((c) => c.id === "b")?.outSec).toBe(1.5); // untouched
+		expect(applied[0]).toMatch(/1 linked partner trimmed/);
+		expect(applied[0]).toMatch(/1 linked partner\(s\) not at the edit point/);
+	});
+
+	it("trimClip fan-out aborts the whole op when a partner would underflow MIN_CLIP_LENGTH", () => {
+		// a is a short stinger starting WITH v (spans [1,1.3)): end-trimming v to
+		// 1.5 (valid for v) asks a's end to move by the same −4.5s delta → a underflows.
+		const s = apply(
+			state({
+				clips: [
+					clip({ id: "v", trackIndex: 0, startSec: 1, inSec: 0, outSec: 5 }),
+					clip({ id: "a", trackIndex: 1, startSec: 1, inSec: 0, outSec: 0.3 }),
+				],
+			}),
+			{ op: "linkClips", clipIds: ["v", "a"], groupId: "g1" },
+		).state;
+		expect(() => apply(s, { op: "trimClip", clipId: "v", edge: "end", toSec: 1.5 })).toThrow(
+			/linked partner "a".*leaves it < 0.1s/,
+		);
+	});
+
+	it("trimClip linked:false trims the target alone", () => {
+		const { state: next } = apply(linked(), {
+			op: "trimClip",
+			clipId: "v",
+			edge: "end",
+			toSec: 4,
+			linked: false,
+		});
+		expect(next.clips.find((c) => c.id === "v")?.outSec).toBe(3);
+		expect(next.clips.find((c) => c.id === "a")?.outSec).toBe(5);
+	});
+
+	it("trimClip fan-out refuses a qualifying partner on a locked lane", () => {
+		const s = apply(
+			state({
+				clips: [
+					clip({ id: "v", trackIndex: 0, startSec: 1, inSec: 0, outSec: 5 }),
+					clip({ id: "a", trackIndex: 1, startSec: 1, inSec: 0, outSec: 5 }),
+				],
+			}),
+			{ op: "linkClips", clipIds: ["v", "a"], groupId: "g1" },
+		).state;
+		const lockedState = {
+			...s,
+			tracks: s.tracks.map((t) => (t.index === 1 ? { ...t, locked: true } : t)),
+		};
+		expect(() =>
+			apply(lockedState, { op: "trimClip", clipId: "v", edge: "end", toSec: 4 }),
+		).toThrow(/linked partner "a" is on locked track 1/);
+	});
+
+	it("splitClip on a member keeps BOTH halves in the group; duplicateClip's copy joins it", () => {
+		const s = linked();
+		const { state: split } = apply(s, { op: "splitClip", clipId: "v", atSec: 3 });
+		const halves = split.clips.filter((c) => c.linkGroupId === "g1" && c.trackIndex === 0);
+		expect(halves).toHaveLength(2);
+		const { state: dup } = apply(s, { op: "duplicateClip", clipId: "v" });
+		expect(dup.clips.filter((c) => c.linkGroupId === "g1")).toHaveLength(3);
+	});
+
+	it("markers and transitions survive link-op rebuilds (four-key forwarding)", () => {
+		const s = linked({
+			markers: [{ id: "m1", timeSec: 2, name: "beat" }],
+		});
+		const { state: next } = apply(
+			s,
+			{ op: "moveClip", clipId: "v", startSec: 3 },
+			{ op: "unlinkClips", groupId: "g1" },
+		);
+		expect(next.markers).toHaveLength(1);
+		expect(next.tracks.length).toBeGreaterThan(0);
+	});
+});

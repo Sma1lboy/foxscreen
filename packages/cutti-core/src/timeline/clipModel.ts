@@ -108,6 +108,15 @@ export interface TimelineClip {
 	 * field. See timeline/keyframeModel.ts.
 	 */
 	keyframes?: import("./keyframeModel").ClipKeyframes;
+	/**
+	 * Link-group membership. Clips sharing a non-empty `linkGroupId` move, ripple,
+	 * delete, and trim TOGETHER: an edit op targeting one member fans the SAME
+	 * timeline change out to every sibling (see ops.ts group-aware cases). A clip
+	 * belongs to at most one group; absent/empty = ungrouped (the default). The id
+	 * is an opaque token (a GROUP id, not a clip id) — mint with `genClipId()`.
+	 * See timeline/linkModel.ts for the derived-group helpers.
+	 */
+	linkGroupId?: string;
 }
 
 export type TrackKind = "video" | "audio";

@@ -1139,8 +1139,123 @@ assert(
 	`setTransition must update the kind, got ${xfSetT?.kind}`,
 );
 
+// --- av-linking: linked clips move & delete together, unlink restores independence ---
+const lkProject = join(dir, "link.foxscreen");
+writeFileSync(
+	lkProject,
+	JSON.stringify({
+		version: 2,
+		editor: { zoomRegions: [], trimRegions: [] },
+		mediaLibrary: [{ id: "lm1", name: "a.mp4", path: "/tmp/a.mp4", type: "video" }],
+		timelineClips: [
+			{
+				id: "LV",
+				assetId: "lm1",
+				name: "v",
+				sourcePath: "/tmp/a.mp4",
+				trackIndex: 0,
+				startSec: 1,
+				inSec: 0,
+				outSec: 5,
+			},
+			{
+				id: "LA",
+				assetId: "lm1",
+				name: "a",
+				sourcePath: "/tmp/a.mp4",
+				trackIndex: 1,
+				startSec: 1,
+				inSec: 0,
+				outSec: 5,
+			},
+			{
+				id: "LX",
+				assetId: "lm1",
+				name: "x",
+				sourcePath: "/tmp/a.mp4",
+				trackIndex: 0,
+				startSec: 10,
+				inSec: 0,
+				outSec: 2,
+			},
+		],
+		tracks: [
+			{ index: 0, name: "Track 1", kind: "video", muted: false, locked: false, solo: false },
+			{ index: 1, name: "Track 2", kind: "audio", muted: false, locked: false, solo: false },
+		],
+	}),
+);
+const lkLinked = join(dir, "link-linked.foxscreen");
+run("edit", "link", lkProject, "LV", "LA", "--out", lkLinked);
+const lkAfterLink = JSON.parse(readFileSync(lkLinked, "utf8"));
+const lkGid = lkAfterLink.timelineClips.find((c) => c.id === "LV")?.linkGroupId;
+assert(typeof lkGid === "string" && lkGid.length > 0, "edit link must stamp a linkGroupId");
+assert(
+	lkAfterLink.timelineClips.find((c) => c.id === "LA")?.linkGroupId === lkGid,
+	"both linked clips must share one linkGroupId",
+);
+assert(
+	lkAfterLink.timelineClips.find((c) => c.id === "LX")?.linkGroupId === undefined,
+	"an unlinked clip must stay ungrouped",
+);
+assert(lkAfterLink.mediaLibrary.length === 1, "mediaLibrary must round-trip untouched by edit link");
+const lkInspect = JSON.parse(run("edit", "inspect", lkLinked, "--json"));
+const lkGroup = (lkInspect.linkGroups ?? []).find((g) => g.id === lkGid);
+assert(
+	lkGroup && lkGroup.clipIds.length === 2,
+	"inspect --json must summarize linkGroups when a group exists",
+);
+assert(
+	lkInspect.clips.find((c) => c.id === "LV")?.linkGroupId === lkGid,
+	"inspect --json must emit per-clip linkGroupId when set",
+);
+// moveClip on one member fans out to its partner (delta applied to both).
+const lkMoveOps = join(dir, "link-move-ops.json");
+writeFileSync(lkMoveOps, JSON.stringify({ ops: [{ op: "moveClip", clipId: "LV", startSec: 3 }] }));
+const lkMoved = join(dir, "link-moved.foxscreen");
+run("edit", "apply", lkLinked, lkMoveOps, "--out", lkMoved);
+const lkAfterMove = JSON.parse(readFileSync(lkMoved, "utf8"));
+assert(
+	lkAfterMove.timelineClips.find((c) => c.id === "LV")?.startSec === 3,
+	"moveClip must move the target member",
+);
+assert(
+	lkAfterMove.timelineClips.find((c) => c.id === "LA")?.startSec === 3,
+	"moveClip must fan the delta out to the linked partner",
+);
+assert(
+	lkAfterMove.timelineClips.find((c) => c.id === "LX")?.startSec === 10,
+	"moveClip fan-out must not leak past the group",
+);
+// deleteClip on one member removes the whole group.
+const lkDelOps = join(dir, "link-del-ops.json");
+writeFileSync(lkDelOps, JSON.stringify({ ops: [{ op: "deleteClip", clipId: "LA" }] }));
+const lkDeleted = join(dir, "link-deleted.foxscreen");
+run("edit", "apply", lkMoved, lkDelOps, "--out", lkDeleted);
+const lkAfterDel = JSON.parse(readFileSync(lkDeleted, "utf8"));
+assert(
+	lkAfterDel.timelineClips.map((c) => c.id).join(",") === "LX",
+	`deleteClip on a member must delete every member, got ${lkAfterDel.timelineClips.map((c) => c.id).join(",")}`,
+);
+// unlink → members independent again (moveClip touches only the target).
+const lkUnlinked = join(dir, "link-unlinked.foxscreen");
+run("edit", "unlink", lkLinked, "--group", lkGid, "--out", lkUnlinked);
+const lkAfterUnlink = JSON.parse(readFileSync(lkUnlinked, "utf8"));
+assert(
+	lkAfterUnlink.timelineClips.every((c) => c.linkGroupId === undefined),
+	"edit unlink --group must dissolve the whole group",
+);
+const lkSoloMoved = join(dir, "link-solo-moved.foxscreen");
+run("edit", "apply", lkUnlinked, lkMoveOps, "--out", lkSoloMoved);
+const lkAfterSolo = JSON.parse(readFileSync(lkSoloMoved, "utf8"));
+assert(
+	lkAfterSolo.timelineClips.find((c) => c.id === "LV")?.startSec === 3 &&
+		lkAfterSolo.timelineClips.find((c) => c.id === "LA")?.startSec === 1,
+	"after unlink, moveClip must move only its target",
+);
+
 console.log(
-	"cli edit smoke: inspect/apply/apply-json-delta/inspect-scope/fold-captions/snapshots/add-media/remove-media/atomicity/firstcut-timeline/remove-words/track-ops/markers/chapters/trim-suite/transition-types" +
+	"cli edit smoke: inspect/apply/apply-json-delta/inspect-scope/fold-captions/snapshots/add-media/remove-media/atomicity/firstcut-timeline/remove-words/track-ops/markers/chapters/trim-suite/transition-types/av-linking" +
 		(hasFfmpeg ? "/render/fcpxml" : "") +
 		(hasFfmpeg ? "/remove-silence/duck/inspect-audio/probe/render-presets/frame" : "") +
 		(hasFfmpeg ? "/detect-beats/snap-beats" : "") +

@@ -13,6 +13,7 @@ export * from "./fcpxml";
 export * from "./fromFlat";
 export * from "./keyframeModel";
 export * from "./layouts";
+export * from "./linkModel";
 export * from "./markerModel";
 export * from "./ops";
 export * from "./opsDelta";

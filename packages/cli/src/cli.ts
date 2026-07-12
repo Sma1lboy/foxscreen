@@ -65,6 +65,7 @@ import {
 	cmdEditInspect,
 	cmdEditInspectAudio,
 	cmdEditInspectColor,
+	cmdEditLink,
 	cmdEditMediaStatus,
 	cmdEditProbe,
 	cmdEditRemoveMedia,
@@ -74,6 +75,7 @@ import {
 	cmdEditRender,
 	cmdEditReorderTracks,
 	cmdEditSync,
+	cmdEditUnlink,
 	EDIT_OPS_HELP,
 	parseDuckAmount,
 	writeFreshEditorProject,
@@ -278,6 +280,8 @@ Usage:
   foxscreen edit insert-gap     <project.foxscreen> --track N --at S --dur S [--out p]   # 单轨插入空隙,右移
   foxscreen edit reorder-tracks <project.foxscreen> --order "2,0,1" [--out p]   # 重排轨道(order[k]=旧序→新序 k)
   foxscreen edit rename-track   <project.foxscreen> --track N (--name "A-roll" | --clear) [--out p]   # 轨道命名
+  foxscreen edit link           <project.foxscreen> <clipId> <clipId> [<clipId>…] [--group <id>] [--out p]   # 成组:move/trim/删除联动
+  foxscreen edit unlink         <project.foxscreen> (<clipId>… | --group <id>) [--out p]   # 解组(剩 1 员自动解)
   foxscreen edit add-captions   <project.foxscreen> <transcript.json>
       [--max-words 5] [--track 1] [--font-size 48] [--color "#FFF"] [--source <path>] [--out p]
   foxscreen edit render         <project.foxscreen> [--out render.mp4] [--width 1280] [--height 720] [--fps 30]
@@ -707,6 +711,33 @@ async function main(): Promise<void> {
 					trackIndex,
 					name,
 					outPath: flag(args, "--out", args[0]),
+				});
+			}
+			if ((sub === "link" || sub === "unlink") && args[0]) {
+				// positional clip ids run until the first --flag.
+				const ids: string[] = [];
+				for (let k = 1; k < args.length; k++) {
+					const a = args[k];
+					if (a.startsWith("--")) break;
+					ids.push(a);
+				}
+				const groupId = flagOpt(args, "--group");
+				const outPath = flag(args, "--out", args[0]);
+				if (sub === "link") {
+					if (ids.length < 2) {
+						throw new Error(
+							"edit link needs at least 2 clip ids (foxscreen edit link <p> <idA> <idB>)",
+						);
+					}
+					return cmdEditLink(args[0], ids, { groupId, outPath });
+				}
+				if (ids.length === 0 && groupId === undefined) {
+					throw new Error("edit unlink needs clip ids or --group <id>");
+				}
+				return cmdEditUnlink(args[0], {
+					clipIds: ids.length > 0 ? ids : undefined,
+					groupId,
+					outPath,
 				});
 			}
 			usage();

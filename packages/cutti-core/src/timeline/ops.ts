@@ -51,6 +51,7 @@ import {
 	layoutPatchForSlot,
 	type SlotRect,
 } from "./layouts";
+import { dissolveSingletons, linkedClips, linkGroupIds, setLinkGroup } from "./linkModel";
 import {
 	MARKER_COLORS,
 	MARKER_KINDS,
@@ -234,6 +235,11 @@ export type TimelineOp =
 			edge: "start" | "end";
 			toSec: number;
 			ripple?: boolean;
+			/**
+			 * Fan the trim out to link partners sharing the edit point (default
+			 * true); false = trim this member alone. See linkClips.
+			 */
+			linked?: boolean;
 	  }
 	| {
 			/**
@@ -250,9 +256,36 @@ export type TimelineOp =
 			clipId: string;
 			bySec: number;
 	  }
-	| { op: "moveClip"; clipId: string; startSec?: number; trackIndex?: number }
-	| { op: "deleteClip"; clipId: string }
-	| { op: "rippleDeleteClip"; clipId: string }
+	| {
+			/**
+			 * Reposition a clip. When the clip is in a link group (linkClips) the
+			 * `startSec` DELTA (and, with `trackIndex`, the track delta) fans out
+			 * to every member — offsets between members are preserved, and the
+			 * delta clamps so no member's left edge goes below 0. Pass
+			 * `linked: false` to move this member alone.
+			 */
+			op: "moveClip";
+			clipId: string;
+			startSec?: number;
+			trackIndex?: number;
+			linked?: boolean;
+	  }
+	| {
+			/** Delete a clip — and every link partner (default; `linked: false` = just this one). */
+			op: "deleteClip";
+			clipId: string;
+			linked?: boolean;
+	  }
+	| {
+			/**
+			 * Delete a clip and close its gap (same-track later clips shift left).
+			 * Link partners ripple-delete too, each within its own lane (default;
+			 * `linked: false` = just this one).
+			 */
+			op: "rippleDeleteClip";
+			clipId: string;
+			linked?: boolean;
+	  }
 	| {
 			/**
 			 * Delete TIMELINE time ranges (half-open `[startSec, endSec)`, absolute
@@ -401,7 +434,30 @@ export type TimelineOp =
 			color?: MarkerColor;
 			kind?: MarkerKind;
 	  }
-	| { op: "removeMarker"; id: string };
+	| { op: "removeMarker"; id: string }
+	| {
+			/**
+			 * Bind `clipIds` (2+) into ONE link group. Grouped clips MOVE, TRIM,
+			 * RIPPLE-DELETE and DELETE together: any later op targeting one member
+			 * fans the same timeline change out to its partners. A clip is in at
+			 * most one group — members already grouped elsewhere are moved into
+			 * this group. Pass `groupId` to join/extend an existing group; omit to
+			 * mint a fresh one. Idempotent.
+			 */
+			op: "linkClips";
+			clipIds: string[];
+			groupId?: string;
+	  }
+	| {
+			/**
+			 * Remove clips from their link group. Give `clipIds` to unlink specific
+			 * members, OR `groupId` to dissolve a whole group at once. If unlinking
+			 * leaves a group with a single member, that member is auto-unlinked too.
+			 */
+			op: "unlinkClips";
+			clipIds?: string[];
+			groupId?: string;
+	  };
 
 /** Validation failure for one op in a batch; the batch is not applied. */
 export class TimelineOpError extends Error {
@@ -466,6 +522,43 @@ function assertFinite(opIndex: number, label: string, value: number): void {
 
 function replaceClip(clips: TimelineClip[], next: TimelineClip): TimelineClip[] {
 	return clips.map((c) => (c.id === next.id ? next : c));
+}
+
+/** Edit-point tolerance for trimClip's link fan-out (TIMELINE seconds). */
+const LINK_EDIT_POINT_EPS = 1e-4;
+
+/**
+ * Trim one edge of a link PARTNER to an absolute TIMELINE second — the fan-out
+ * half of trimClip. Same per-edge math as the target's inline trim; every
+ * error names the partner so an atomic abort points at the blocking member.
+ */
+function trimLinkedPartner(
+	i: number,
+	partner: TimelineClip,
+	edge: "start" | "end",
+	toSec: number,
+	ripple: boolean,
+): TimelineClip {
+	let next: TimelineClip;
+	if (edge === "start") {
+		const inSec = clipSourceTimeAt(partner, toSec);
+		if (inSec < 0 || toSec < 0) {
+			throw new TimelineOpError(
+				i,
+				`trimClip fan-out: linked partner "${partner.id}" start → ${toSec}s is out of bounds (inSec ${inSec.toFixed(3)}) — pass linked:false to trim the target alone`,
+			);
+		}
+		next = ripple ? { ...partner, inSec } : { ...partner, startSec: toSec, inSec };
+	} else {
+		next = { ...partner, outSec: clipSourceTimeAt(partner, toSec) };
+	}
+	if (clipDuration(next) < MIN_CLIP_LENGTH) {
+		throw new TimelineOpError(
+			i,
+			`trimClip fan-out: trimming linked partner "${partner.id}" ${edge} → ${toSec}s leaves it < ${MIN_CLIP_LENGTH}s — pass linked:false to trim the target alone`,
+		);
+	}
+	return next;
 }
 
 /** basename without directories, for a default clip display name. */
@@ -714,10 +807,49 @@ function applyOne(
 			} else {
 				throw new TimelineOpError(i, `trimClip edge must be "start" or "end"`);
 			}
+			// Link fan-out (§linkClips): a partner sharing the OLD edit point (same
+			// start or same end within EPS — a stacked/abutting A/V pair) gets the
+			// same-edge trim by the same TIMELINE delta; a partner elsewhere is left
+			// alone with a warning, never silently stretched.
+			const partners =
+				op.linked === false
+					? []
+					: linkedClips(state.clips, clip.id).filter((c) => c.id !== clip.id);
+			const trimmedPartners: TimelineClip[] = [];
+			let skippedPartners = 0;
+			if (partners.length > 0) {
+				const trimDelta = op.edge === "end" ? op.toSec - oldEnd : op.toSec - clip.startSec;
+				for (const p of partners) {
+					const aligned =
+						Math.abs(p.startSec - clip.startSec) < LINK_EDIT_POINT_EPS ||
+						Math.abs(clipEndSec(p) - oldEnd) < LINK_EDIT_POINT_EPS;
+					if (!aligned) {
+						skippedPartners++;
+						continue;
+					}
+					if (isTrackLocked(state.tracks, p.trackIndex)) {
+						throw new TimelineOpError(
+							i,
+							`trimClip fan-out: linked partner "${p.id}" is on locked track ${p.trackIndex} — unlock it first (setTrack) or pass linked:false`,
+						);
+					}
+					const pTo = op.edge === "end" ? clipEndSec(p) + trimDelta : p.startSec + trimDelta;
+					trimmedPartners.push(trimLinkedPartner(i, p, op.edge, pTo, op.ripple === true));
+				}
+			}
+			const fanNote =
+				(trimmedPartners.length > 0
+					? ` (+${trimmedPartners.length} linked partner${trimmedPartners.length === 1 ? "" : "s"} trimmed)`
+					: "") +
+				(skippedPartners > 0
+					? ` ⚠ trimClip: ${skippedPartners} linked partner(s) not at the edit point — trimmed target only`
+					: "");
 			if (!op.ripple) {
+				let clips = replaceClip(state.clips, next);
+				for (const p of trimmedPartners) clips = replaceClip(clips, p);
 				return {
-					state: { ...state, clips: replaceClip(state.clips, next) },
-					note: `trimClip ${clip.id} ${op.edge} → ${op.toSec}s`,
+					state: { ...state, clips },
+					note: `trimClip ${clip.id} ${op.edge} → ${op.toSec}s${fanNote}`,
 				};
 			}
 			// Ripple: later material on every unlocked lane closes up / pushes out
@@ -748,13 +880,17 @@ function applyOne(
 					: state.clips.filter(
 							(c) => c.id !== clip.id && lanes.has(c.trackIndex) && c.startSec >= oldEnd,
 						).length;
+			// Trimmed partners share the target's edit point, so their startSec is
+			// always < oldEnd — never in the shift set; replacing after the shift is safe.
+			let clips = replaceClip(shifted, next);
+			for (const p of trimmedPartners) clips = replaceClip(clips, p);
 			return {
-				state: { ...state, clips: replaceClip(shifted, next) },
+				state: { ...state, clips },
 				note: `trimClip ${clip.id} ${op.edge} → ${op.toSec}s (ripple: ${shiftedCount} clip${
 					shiftedCount === 1 ? "" : "s"
 				} shifted ${delta >= 0 ? "+" : ""}${delta.toFixed(3)}s, ${oldDuration.toFixed(
 					3,
-				)}s→${clipDuration(next).toFixed(3)}s)`,
+				)}s→${clipDuration(next).toFixed(3)}s)${fanNote}`,
 			};
 		}
 		case "slipClip": {
@@ -783,12 +919,10 @@ function applyOne(
 		case "moveClip": {
 			const clip = findClip(state, i, op.clipId);
 			assertUnlocked(state, i, clip);
-			let next = clip;
 			if (op.startSec !== undefined) {
 				assertFinite(i, "startSec", op.startSec);
 				if (op.startSec < 0)
 					throw new TimelineOpError(i, `startSec must be >= 0, got ${op.startSec}`);
-				next = { ...next, startSec: op.startSec };
 			}
 			if (op.trackIndex !== undefined) {
 				if (!trackAtIndex(state.tracks, op.trackIndex)) {
@@ -797,27 +931,103 @@ function applyOne(
 				if (isTrackLocked(state.tracks, op.trackIndex)) {
 					throw new TimelineOpError(i, `target track ${op.trackIndex} is locked`);
 				}
-				next = { ...next, trackIndex: op.trackIndex };
 			}
+			const members = op.linked === false ? [clip] : linkedClips(state.clips, clip.id);
+			if (members.length <= 1) {
+				let next = clip;
+				if (op.startSec !== undefined) next = { ...next, startSec: op.startSec };
+				if (op.trackIndex !== undefined) next = { ...next, trackIndex: op.trackIndex };
+				return {
+					state: { ...state, clips: replaceClip(state.clips, next) },
+					note: `moveClip ${clip.id} → track ${next.trackIndex} @ ${next.startSec}s`,
+				};
+			}
+			// Link fan-out: the same TIMELINE delta (and track delta) applies to
+			// every member so offsets between them (a J-cut's audio lead) survive.
+			for (const m of members) assertUnlocked(state, i, m);
+			let delta = 0;
+			if (op.startSec !== undefined) {
+				// Clamp so NO member's left edge goes below 0 — the whole group
+				// shifts by the achievable delta (offsetClips' earliest-clamp).
+				const earliest = members.reduce(
+					(min, c) => Math.min(min, c.startSec),
+					Number.POSITIVE_INFINITY,
+				);
+				delta = Math.max(op.startSec - clip.startSec, -earliest);
+			}
+			let trackDelta = 0;
+			if (op.trackIndex !== undefined) {
+				trackDelta = op.trackIndex - clip.trackIndex;
+				for (const m of members) {
+					const dest = m.trackIndex + trackDelta;
+					if (!trackAtIndex(state.tracks, dest)) {
+						throw new TimelineOpError(
+							i,
+							`moveClip fan-out: linked partner "${m.id}" would land on missing track ${dest} (use addTrack first, or pass linked:false)`,
+						);
+					}
+					if (isTrackLocked(state.tracks, dest)) {
+						throw new TimelineOpError(
+							i,
+							`moveClip fan-out: linked partner "${m.id}" would land on locked track ${dest} — unlock it first (setTrack) or pass linked:false`,
+						);
+					}
+				}
+			}
+			const memberIds = new Set(members.map((m) => m.id));
+			const clips = state.clips.map((c) =>
+				memberIds.has(c.id)
+					? { ...c, startSec: c.startSec + delta, trackIndex: c.trackIndex + trackDelta }
+					: c,
+			);
+			const parts: string[] = [];
+			if (op.startSec !== undefined) parts.push(`${delta >= 0 ? "+" : ""}${delta.toFixed(3)}s`);
+			if (op.trackIndex !== undefined)
+				parts.push(`track ${trackDelta >= 0 ? "+" : ""}${trackDelta}`);
 			return {
-				state: { ...state, clips: replaceClip(state.clips, next) },
-				note: `moveClip ${clip.id} → track ${next.trackIndex} @ ${next.startSec}s`,
+				state: { ...state, clips },
+				note: `moveClip ${members.length} linked clips${parts.length > 0 ? ` → ${parts.join(", ")}` : ": no change (neither startSec nor trackIndex given)"}`,
 			};
 		}
 		case "deleteClip": {
 			const clip = findClip(state, i, op.clipId);
 			assertUnlocked(state, i, clip);
+			const members = op.linked === false ? [clip] : linkedClips(state.clips, clip.id);
+			for (const m of members) assertUnlocked(state, i, m);
+			const gone = new Set(members.map((m) => m.id));
+			// dissolveSingletons: a linked:false delete can strand a 1-member group.
+			const clips = dissolveSingletons(state.clips.filter((c) => !gone.has(c.id)));
 			return {
-				state: { ...state, clips: state.clips.filter((c) => c.id !== clip.id) },
-				note: `deleteClip ${clip.id}`,
+				state: { ...state, clips },
+				note:
+					members.length === 1
+						? `deleteClip ${clip.id}`
+						: `deleteClip ${members.length} linked clips (${members.map((m) => m.id).join(", ")})`,
 			};
 		}
 		case "rippleDeleteClip": {
 			const clip = findClip(state, i, op.clipId);
 			assertUnlocked(state, i, clip);
+			const members = op.linked === false ? [clip] : linkedClips(state.clips, clip.id);
+			if (members.length <= 1) {
+				return {
+					state: { ...state, clips: dissolveSingletons(rippleDeleteClip(state.clips, clip.id)) },
+					note: `rippleDeleteClip ${clip.id} (later clips on track ${clip.trackIndex} shifted left ${clipDuration(clip)}s)`,
+				};
+			}
+			// Link fan-out: members may sit on different lanes, so compose one
+			// per-lane ripple per member, back-to-front by startSec so an earlier
+			// member's shift never invalidates a later target's position.
+			for (const m of members) assertUnlocked(state, i, m);
+			let clips = state.clips;
+			const shifts: string[] = [];
+			for (const m of [...members].sort((a, b) => b.startSec - a.startSec)) {
+				clips = rippleDeleteClip(clips, m.id);
+				shifts.push(`${m.id} (track ${m.trackIndex} −${clipDuration(m).toFixed(3)}s)`);
+			}
 			return {
-				state: { ...state, clips: rippleDeleteClip(state.clips, clip.id) },
-				note: `rippleDeleteClip ${clip.id} (later clips on track ${clip.trackIndex} shifted left ${clipDuration(clip)}s)`,
+				state: { ...state, clips: dissolveSingletons(clips) },
+				note: `rippleDeleteClip ${members.length} linked clips: ${shifts.join(", ")}`,
 			};
 		}
 		case "rippleDeleteRanges": {
@@ -874,7 +1084,10 @@ function applyOne(
 					? shiftMarkersForDeletedRanges(state.markers, merged)
 					: { markers: state.markers, removed: [] as TimelineMarker[] };
 			return {
-				state: { ...state, clips: result.clips, transitions, markers },
+				// dissolveSingletons: a range cut can consume one member of a link
+				// group, and a stranded 1-member group would silently regrow on the
+				// next duplicateClip.
+				state: { ...state, clips: dissolveSingletons(result.clips), transitions, markers },
 				note:
 					`rippleDeleteRanges removed ${result.removedSec.toFixed(3)}s across ${merged.length} range(s)` +
 					`${op.trackIndex === undefined ? " (all tracks)" : ` (track ${op.trackIndex})`}` +
@@ -1497,6 +1710,63 @@ function applyOne(
 			return {
 				state: { ...state, markers: state.markers.filter((m) => m.id !== op.id) },
 				note: `removeMarker ${op.id}`,
+			};
+		}
+		case "linkClips": {
+			const ids = [...new Set(op.clipIds ?? [])];
+			if (ids.length < 2) {
+				throw new TimelineOpError(i, "linkClips requires at least 2 distinct clip ids");
+			}
+			for (const id of ids) {
+				const c = findClip(state, i, id);
+				assertUnlocked(state, i, c);
+			}
+			if (op.groupId !== undefined && (typeof op.groupId !== "string" || op.groupId === "")) {
+				// "" would persist as linkGroupId:"" — which every link helper treats
+				// as UNGROUPED — so the op would "succeed" while forming no group.
+				throw new TimelineOpError(i, "groupId must be a non-empty string (or omit it to mint one)");
+			}
+			const groupId = op.groupId ?? makeId();
+			// Re-homing may strand a lone survivor in a member's OLD group — dissolve it.
+			const clips = dissolveSingletons(setLinkGroup(state.clips, ids, groupId));
+			return {
+				state: { ...state, clips },
+				note: `linkClips ${ids.length} clips → group ${groupId}`,
+			};
+		}
+		case "unlinkClips": {
+			const wantIds = Array.isArray(op.clipIds) && op.clipIds.length > 0;
+			const wantGroup = typeof op.groupId === "string" && op.groupId.length > 0;
+			if (wantIds === wantGroup) {
+				throw new TimelineOpError(i, "unlinkClips requires clipIds or groupId");
+			}
+			let ids: string[];
+			if (wantGroup && op.groupId !== undefined) {
+				const present = linkGroupIds(state.clips);
+				if (!present.includes(op.groupId)) {
+					throw new TimelineOpError(
+						i,
+						`no link group "${op.groupId}" (present: ${present.join(", ") || "none"})`,
+					);
+				}
+				const groupId = op.groupId;
+				ids = state.clips.filter((c) => c.linkGroupId === groupId).map((c) => c.id);
+			} else {
+				ids = [...new Set(op.clipIds ?? [])];
+			}
+			for (const id of ids) {
+				const c = findClip(state, i, id);
+				assertUnlocked(state, i, c);
+			}
+			const before = linkGroupIds(state.clips);
+			const clips = dissolveSingletons(setLinkGroup(state.clips, ids, null));
+			const after = new Set(linkGroupIds(clips));
+			const dissolved = before.filter((g) => !after.has(g));
+			return {
+				state: { ...state, clips },
+				note: `unlinkClips ${ids.length} clip${ids.length === 1 ? "" : "s"}${
+					dissolved.length > 0 ? ` (group ${dissolved.join(", ")} dissolved)` : ""
+				}`,
 			};
 		}
 		default:

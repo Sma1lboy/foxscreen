@@ -26,6 +26,7 @@ import {
 	defaultTracksForClips,
 	diffClips,
 	foldCaptionGroups,
+	linkGroupIds,
 	MAX_CLIP_VOLUME,
 	markerEndSec,
 	padRanges,
@@ -243,6 +244,7 @@ function slimClip(
 	if (c.saturation) out.saturation = c.saturation;
 	if (c.temperature) out.temperature = c.temperature;
 	if (c.keyframes && Object.keys(c.keyframes).length > 0) out.keyframes = c.keyframes;
+	if (c.linkGroupId) out.linkGroupId = c.linkGroupId;
 	// Source handles (SOURCE seconds of unused media each side) so the agent can
 	// plan any extend/slip in one inspect→apply cycle. Omit the whole object when
 	// there's nothing to say (headSec 0 and tail unknown); omit tailSec alone when
@@ -329,6 +331,12 @@ export async function cmdEditInspect(
 	const fold = opts.foldCaptions
 		? foldCaptionGroups(filtered, opts.foldGap ?? 0.5)
 		: { groups: [] as CaptionGroup[], ungrouped: filtered };
+	// Link groups summarized once (whole project, not the filtered view) so the
+	// agent sees every grouping in one read instead of scanning per-clip fields.
+	const linkGroups = linkGroupIds(state.clips).map((id) => ({
+		id,
+		clipIds: state.clips.filter((c) => c.linkGroupId === id).map((c) => c.id),
+	}));
 
 	if (asJson) {
 		console.log(
@@ -356,6 +364,7 @@ export async function cmdEditInspect(
 						return out;
 					}),
 					clips: fold.ungrouped.map((c) => slimClip(c, durationOf)),
+					...(linkGroups.length > 0 ? { linkGroups } : {}),
 					...(opts.foldCaptions ? { captionGroups: fold.groups } : {}),
 					transitions: live.map((t) => ({ ...t.transition, window: t.window })),
 					markers: [...state.markers].sort((a, b) => a.timeSec - b.timeSec).map(slimMarker),
@@ -398,12 +407,17 @@ export async function cmdEditInspect(
 		if (c.rotationDeg) extras.push(`rot=${c.rotationDeg}°`);
 		if (c.posX || c.posY) extras.push(`pos=(${c.posX ?? 0},${c.posY ?? 0})`);
 		if (c.exposure || c.contrast || c.saturation || c.temperature) extras.push("graded");
+		if (c.linkGroupId) extras.push(`link=${c.linkGroupId}`);
 		console.log(
 			`  ${c.id}  track ${c.trackIndex}  [${fmt(c.startSec)}→${fmt(clipEndSec(c))}]s ` +
 				`src[${fmt(c.inSec)}→${fmt(c.outSec)}]  ${JSON.stringify(c.name)}${
 					extras.length > 0 ? `  (${extras.join(", ")})` : ""
 				}`,
 		);
+	}
+	if (linkGroups.length > 0) {
+		console.log(`link groups: ${linkGroups.length}`);
+		for (const g of linkGroups) console.log(`  ${g.id}  [${g.clipIds.join(", ")}]`);
 	}
 	console.log(`transitions: ${live.length} live / ${state.transitions.length} stored`);
 	for (const t of live) {
@@ -1622,6 +1636,49 @@ export async function cmdEditRenameTrack(
 }
 
 /**
+ * `edit link` — bind 2+ clips into one link group (a single `linkClips` op):
+ * later moveClip/deleteClip/rippleDeleteClip/trimClip on any member fans out
+ * to its partners. `--group` joins/extends an existing group; omit = fresh id.
+ */
+export async function cmdEditLink(
+	projectPath: string,
+	clipIds: string[],
+	opts: { groupId?: string; outPath: string },
+): Promise<void> {
+	const data = await loadEditorProject(projectPath);
+	await applyOpsAndSave(
+		data,
+		[
+			{
+				op: "linkClips",
+				clipIds,
+				...(opts.groupId !== undefined ? { groupId: opts.groupId } : {}),
+			},
+		],
+		opts.outPath,
+	);
+}
+
+/** `edit unlink` — remove clips from their link group (ids) or dissolve a whole group (`--group`). */
+export async function cmdEditUnlink(
+	projectPath: string,
+	opts: { clipIds?: string[]; groupId?: string; outPath: string },
+): Promise<void> {
+	const data = await loadEditorProject(projectPath);
+	await applyOpsAndSave(
+		data,
+		[
+			{
+				op: "unlinkClips",
+				...(opts.clipIds !== undefined && opts.clipIds.length > 0 ? { clipIds: opts.clipIds } : {}),
+				...(opts.groupId !== undefined ? { groupId: opts.groupId } : {}),
+			},
+		],
+		opts.outPath,
+	);
+}
+
+/**
  * Register a source file into the project's media bin (`mediaLibrary`), the
  * same list `MediaBin.tsx` renders and `addClip`'s `assetId` can reference.
  * Re-adding an existing `sourcePath` updates its `name`/`duration` in place
@@ -1883,6 +1940,9 @@ Coordinate systems — the one thing to get right:
   { "op": "moveClip",         "clipId": "…", "startSec"?: 8, "trackIndex"?: 1 }
   { "op": "deleteClip",       "clipId": "…" }
   { "op": "rippleDeleteClip", "clipId": "…" }                                        // later clips close the gap
+      // moveClip/deleteClip/rippleDeleteClip/trimClip FAN OUT to link partners (see linkClips):
+      // targeting one member applies the same delta to / deletes every member; pass "linked": false
+      // on any of the four to edit one member alone (FCP's ⌥-drag).
   { "op": "rippleDeleteRanges", "ranges": [[3.0, 4.5], …], "trackIndex"?: 0 }
       // cut TIMELINE ranges out and close the gaps; omit trackIndex = all tracks stay in sync
       // (the talking-head case). Overlapping ranges merge; straddled clips are trimmed/split.
@@ -1935,6 +1995,14 @@ Coordinate systems — the one thing to get right:
   { "op": "setMarker",        "id": "mk-1", "timeSec"?, "durationSec"?, "name"?, "note"?,
                               "color"?, "kind"? }                                     // patch listed fields; durationSec:0 → point
   { "op": "removeMarker",     "id": "mk-1" }
+  { "op": "linkClips",        "clipIds": ["idA","idB"], "groupId"? }
+      // bind 2+ clips into ONE link group (A/V pair, title stack): moveClip keeps their offsets
+      // (a J-cut's audio lead survives), deleteClip/rippleDeleteClip remove all members, trimClip
+      // fans to partners sharing the edit point. A clip is in at most one group — already-grouped
+      // members are re-homed. groupId joins/extends an existing group; omit = mint a fresh one.
+  { "op": "unlinkClips",      "clipIds"?: ["idA"], "groupId"? }
+      // give clipIds to unlink specific members OR groupId to dissolve a whole group;
+      // a group left with one member auto-unlinks it (no meaningless singleton groups).
 
 Trim recipes (built from the atomic ops above — no dedicated op, so batch rollback covers half-failure):
   // ROLL — move the boundary between two adjacent clips A|B; program duration unchanged:
@@ -1972,6 +2040,8 @@ Semantic commands built on these ops (prefer them over hand-computing ranges):
       # music clip (rest → duck under speech → rest); honored by GUI export, warns for CLI proxy.
   foxscreen edit inspect-audio  <project> (--clip <id> | --track <N> | --at <sec>)   # LUFS/peak + level hint
   foxscreen edit add-captions   <project> <transcript.json> [--max-words 5] [--track 1]
+  foxscreen edit link           <project> <clipId> <clipId> [<clipId>…] [--group <id>]   # one linkClips op
+  foxscreen edit unlink         <project> (<clipId>… | --group <id>)                     # one unlinkClips op
   foxscreen edit add-markers    <project> <markers.json>    # batch of addMarker specs: a JSON
       # array (or { "markers": [...] }) of { timeSec, durationSec?, name?, note?, color?, kind?, id? }
   foxscreen edit export-chapters <project> [--format youtube|ffmpeg] [--out FILE]
