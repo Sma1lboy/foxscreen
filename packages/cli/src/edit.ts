@@ -40,6 +40,7 @@ import {
 	timelineToFcpxml,
 	trackGaps,
 } from "@foxscreen/cutti-core/timeline";
+import { loadBeatAnalysis, snapRangesToBeats } from "./beats";
 import { extractPeaks, probeMedia } from "./probe";
 import {
 	probeAudioStats,
@@ -610,6 +611,8 @@ export async function cmdEditRemoveWords(
 		indices?: string;
 		source?: string;
 		pad: string;
+		snapBeats?: string;
+		snapTol: number;
 		outPath: string;
 	},
 ): Promise<void> {
@@ -657,17 +660,23 @@ export async function cmdEditRemoveWords(
 		return;
 	}
 
-	const sourceRanges = padRanges(
+	let sourceRanges = padRanges(
 		picked.map((s) => [s.startSec, s.endSec] as [number, number]),
 		WORD_PAD_SEC[opts.pad] ?? 0,
 	);
-	const timelineRanges = sourceRangesToTimeline(state.clips, sourceRanges, sourcePath);
-
 	console.log(`matched ${picked.length} segment(s):`);
 	for (const s of picked.slice(0, 12)) {
 		console.log(`  ✂ #${s.index} [${fmt(s.startSec)}→${fmt(s.endSec)}]s ${JSON.stringify(s.text)}`);
 	}
 	if (picked.length > 12) console.log(`  … ${picked.length - 12} more`);
+	if (opts.snapBeats) {
+		sourceRanges = snapRangesToBeats(
+			sourceRanges,
+			await loadBeatAnalysis(opts.snapBeats),
+			opts.snapTol,
+		);
+	}
+	const timelineRanges = sourceRangesToTimeline(state.clips, sourceRanges, sourcePath);
 	if (timelineRanges.length === 0) {
 		console.log("all matched words were already cut from the timeline — nothing removed");
 		await writeFile(opts.outPath, JSON.stringify(data, null, 2), "utf8");
@@ -1287,6 +1296,8 @@ export async function cmdEditRemoveSilence(
 		noiseDb: number;
 		minDurSec: number;
 		keepPadSec: number;
+		snapBeats?: string;
+		snapTol: number;
 		outPath: string;
 	},
 ): Promise<void> {
@@ -1299,7 +1310,10 @@ export async function cmdEditRemoveSilence(
 		`silencedetect (${opts.noiseDb}dB, ≥${opts.minDurSec}s): ${silences.length} window(s) in source`,
 	);
 	// Shrink each window by the keep-pad so cuts don't feel clipped.
-	const trimmed = padRanges(silences, -opts.keepPadSec).filter(([a, b]) => b > a);
+	let trimmed = padRanges(silences, -opts.keepPadSec).filter(([a, b]) => b > a);
+	if (opts.snapBeats) {
+		trimmed = snapRangesToBeats(trimmed, await loadBeatAnalysis(opts.snapBeats), opts.snapTol);
+	}
 	const timelineRanges = sourceRangesToTimeline(state.clips, trimmed, sourcePath);
 	if (timelineRanges.length === 0) {
 		console.log("no removable silence survives on the timeline — nothing removed");

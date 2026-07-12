@@ -6,6 +6,7 @@
  * (not the root index — `TrackKind`/`makeTrack` would collide with the
  * segment-engine model).
  */
+export * from "./beats";
 export * from "./clipModel";
 export * from "./diff";
 export * from "./fcpxml";

@@ -140,6 +140,14 @@ $CLI edit apply <project.foxscreen> <ops.json> [--out <edited.foxscreen>]
 - Effects: `setClip { effects: { blur, vignette, grain } }` (export-applied).
 - Multicam: `$CLI edit sync <project> <refClipId> <targetClipId> [--apply]`
   aligns by audio cross-correlation (offset + confidence; refuses weak locks).
+- Beats by numbers: `$CLI edit detect-beats <media> [--out beats.json] [--json]`
+  writes a beats.json sidecar (next to the media, like transcript.json) with
+  `{ bpm, beats[], downbeats[], meter }` — all times SOURCE seconds; `bpm: 0` +
+  empty beats just means no rhythm (normal for speech). Cut on `downbeats` for
+  musical edits, on `beats` for fast montage. To snap cuts: pass `--snap-beats
+  beats.json [--snap-tol 0.12]` to remove-silence / remove-words (edges within
+  tolerance move onto the nearest beat before the ripple), or read beats.json
+  yourself and place move/trim/split at beat times — there is no snap op.
 - Colour by numbers: `$CLI edit inspect-color <project> --at <sec>` returns
   luma/RGB/saturation/warm-cool stats + the clip's current grade + hints —
   judge and fix exposure/balance with setClip without needing to see frames.

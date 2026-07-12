@@ -991,6 +991,54 @@ if (hasFfmpeg) {
 	} else {
 		console.log("  (drawtext filter not found — labelled frame smoke skipped)");
 	}
+
+	// beat-detect: detect-beats on a synthetic 120 BPM click track (30ms 1kHz
+	// bursts every 0.5s) must lock ~120 bpm and ~8 beats; --snap-beats on
+	// remove-silence must move the cut edge onto the detected tone onset and
+	// still produce a valid project.
+	const click = join(dir, "click-120.wav");
+	execSync(
+		`ffmpeg -v error -f lavfi -i "aevalsrc='if(lt(mod(t,0.5),0.03),sin(2*PI*1000*t)*exp(-mod(t,0.5)*150),0)':s=16000:d=4" ${JSON.stringify(click)}`,
+		{ stdio: "ignore" },
+	);
+	const beatsJson = join(dir, "beats.json");
+	const detectOut = run("edit", "detect-beats", click, "--out", beatsJson, "--json");
+	const beats = JSON.parse(readFileSync(beatsJson, "utf8"));
+	assert(Math.abs(beats.bpm - 120) < 8, `click track must read ~120 bpm, got ${beats.bpm}`);
+	assert(
+		beats.beats.length >= 6 && beats.beats.length <= 10,
+		`4s @120bpm must find ~8 beats, got ${beats.beats.length}`,
+	);
+	const detectJson = JSON.parse(detectOut);
+	assert(
+		typeof detectJson.bpm === "number" && Array.isArray(detectJson.beats),
+		"detect-beats --json must emit numeric bpm + a beats array",
+	);
+
+	// tone-gap.wav onsets: silence ends at the second tone's attack (~1.6s), so
+	// the keep-padded cut edge (1.55) snaps forward onto the beat.
+	const toneBeats = join(dir, "tone-beats.json");
+	run("edit", "detect-beats", wav, "--out", toneBeats, "--sensitivity", "1.2");
+	const snappedSilence = join(dir, "snapped-silence.foxscreen");
+	const snapOut = run(
+		"edit",
+		"remove-silence",
+		silenceProject,
+		"--min-dur",
+		"0.3",
+		"--keep",
+		"0.05",
+		"--snap-beats",
+		toneBeats,
+		"--out",
+		snappedSilence,
+	);
+	assert(/↳ snapped cut/.test(snapOut), "snap-beats must print a delta line for the moved edge");
+	const snappedInspect = JSON.parse(run("edit", "inspect", snappedSilence, "--json"));
+	assert(
+		Array.isArray(snappedInspect.clips) && snappedInspect.clips.length >= 2,
+		"snap-beats remove-silence must still produce a valid, split timeline",
+	);
 }
 
 // transition-types: kind + explicit durationSec on an overlapping pair. addTransition
@@ -1095,5 +1143,6 @@ console.log(
 	"cli edit smoke: inspect/apply/apply-json-delta/inspect-scope/fold-captions/snapshots/add-media/remove-media/atomicity/firstcut-timeline/remove-words/track-ops/markers/chapters/trim-suite/transition-types" +
 		(hasFfmpeg ? "/render/fcpxml" : "") +
 		(hasFfmpeg ? "/remove-silence/duck/inspect-audio/probe/render-presets/frame" : "") +
+		(hasFfmpeg ? "/detect-beats/snap-beats" : "") +
 		" all OK",
 );

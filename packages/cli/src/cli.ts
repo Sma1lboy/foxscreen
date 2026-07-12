@@ -50,6 +50,7 @@ import {
 	serializeProject,
 } from "@foxscreen/cutti-core";
 import { clipsTotalDuration, timelineFromFlat } from "@foxscreen/cutti-core/timeline";
+import { cmdEditDetectBeats } from "./beats";
 import {
 	cmdEditAddCaptions,
 	cmdEditAddMarkers,
@@ -263,9 +264,13 @@ Usage:
 
   foxscreen edit remove-words   <project.foxscreen> <transcript.json>
       (--match "um,uh,so" | --indices "3,7,12-18") [--pad tight|balanced|loose]
+      [--snap-beats beats.json] [--snap-tol 0.12]
       [--source <path>] [--out p]      # transcript is SOURCE-time (from \`transcribe\`)
   foxscreen edit remove-silence <project.foxscreen>
-      [--noise -30] [--min-dur 0.35] [--keep 0.08] [--source <path>] [--out p]
+      [--noise -30] [--min-dur 0.35] [--keep 0.08] [--snap-beats beats.json] [--snap-tol 0.12]
+      [--source <path>] [--out p]
+  foxscreen edit detect-beats   <media> [--out beats.json] [--from S] [--to S]
+      [--meter 4] [--sensitivity 1.5] [--json]   # 节拍检测 → beats.json sidecar(SOURCE 秒)
   foxscreen edit duck           <project.foxscreen> --music-track <N>   # 音乐自动闪避人声(音乐台垫底)
       [--voice-track 0] [--amount -12dB] [--attack 0.3] [--release 0.8] [--hold 1.0] [--source <path>] [--out p]
   foxscreen edit inspect-audio  <project.foxscreen> (--clip <id> | --track <N> | --at <timelineSec>)   # 量化读响度(LUFS/峰值)
@@ -490,6 +495,8 @@ async function main(): Promise<void> {
 					indices: flagOpt(args, "--indices"),
 					source: flagOpt(args, "--source"),
 					pad: flag(args, "--pad", "balanced"),
+					snapBeats: flagOpt(args, "--snap-beats"),
+					snapTol: flagNum(args, "--snap-tol") ?? 0.12,
 					outPath: flag(args, "--out", args[0]),
 				});
 			}
@@ -615,7 +622,25 @@ async function main(): Promise<void> {
 					noiseDb,
 					minDurSec,
 					keepPadSec,
+					snapBeats: flagOpt(args, "--snap-beats"),
+					snapTol: flagNum(args, "--snap-tol") ?? 0.12,
 					outPath: flag(args, "--out", args[0]),
+				});
+			}
+			if (sub === "detect-beats" && args[0]) {
+				const meter = flagNum(args, "--meter") ?? 4;
+				if (!Number.isInteger(meter) || meter < 1) {
+					throw new Error(`--meter must be a positive integer, got ${meter}`);
+				}
+				const sensitivity = flagNum(args, "--sensitivity") ?? 1.5;
+				if (sensitivity <= 0) throw new Error(`--sensitivity must be > 0, got ${sensitivity}`);
+				return cmdEditDetectBeats(args[0], {
+					outPath: flagOpt(args, "--out"),
+					from: flagNum(args, "--from"),
+					to: flagNum(args, "--to"),
+					meter,
+					sensitivity,
+					json: args.includes("--json"),
 				});
 			}
 			if (sub === "duck" && args[0]) {
