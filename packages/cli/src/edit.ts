@@ -14,6 +14,7 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFile, stat, writeFile } from "node:fs/promises";
+import type { CaptionSegment } from "@foxscreen/cutti-core";
 import {
 	activeTransitions,
 	applyTimelineOps,
@@ -116,6 +117,15 @@ export interface EditorProjectFile {
 	transitions?: Transition[];
 	markers?: TimelineMarker[];
 	mediaLibrary?: MediaAssetEntry[];
+	/**
+	 * Optional output-frame HINT (round-tripped like `editor`/`mediaLibrary`,
+	 * NOT a timeline-model type). `edit highlights --make` stamps `{1080,1920}`
+	 * so a downstream render/GUI export knows the intended 9:16 frame. Absent =
+	 * today's behavior (the exporter's own default/flag wins); wave-3's exporter
+	 * does not yet consume it — the honest forward seam for a first-class
+	 * `setCanvas` op.
+	 */
+	canvas?: { width: number; height: number };
 	[key: string]: unknown;
 }
 
@@ -640,7 +650,7 @@ export async function cmdEditApply(
  * The single source file a transcript/silence pass runs against. Explicit
  * `--source` wins; otherwise the project must use exactly one source.
  */
-function resolveSourcePath(clips: TimelineClip[], explicit?: string): string {
+export function resolveSourcePath(clips: TimelineClip[], explicit?: string): string {
 	if (explicit) return explicit;
 	const paths = [...new Set(clips.map((c) => c.sourcePath))];
 	if (paths.length === 1 && paths[0]) return paths[0];
@@ -1220,6 +1230,67 @@ export async function cmdEditMediaStatus(projectPath: string): Promise<void> {
 /** Break between caption groups when the source gap between segments exceeds this. */
 const CAPTION_GAP_BREAK_SEC = 1.0;
 
+/** One grouped caption line: joined text + its source span + per-word source spans. */
+export interface CaptionWordGroup {
+	text: string[];
+	startSec: number;
+	endSec: number;
+	words: Array<{ text: string; startSec: number; endSec: number }>;
+}
+
+/** Subdivide a segment's source span evenly across its words (for karaoke timings). */
+function segToWords(seg: {
+	text: string;
+	startSec: number;
+	endSec: number;
+}): CaptionWordGroup["words"] {
+	const words = seg.text.trim().split(/\s+/).filter(Boolean);
+	const span = (seg.endSec - seg.startSec) / Math.max(1, words.length);
+	return words.map((text, k) => ({
+		text,
+		startSec: seg.startSec + k * span,
+		endSec: seg.startSec + (k + 1) * span,
+	}));
+}
+
+/**
+ * Group consecutive transcript segments into caption-line groups: append up to
+ * `maxWords` words, breaking early when the SOURCE gap to the previous segment
+ * exceeds `gapBreakSec`. Shared by `add-captions` (max ~5 words/line) and
+ * `highlights` (large maxWords → sentence-ish segments for cleaner snap
+ * boundaries). All times are SOURCE seconds.
+ */
+export function groupCaptionSegments(
+	segments: CaptionSegment[],
+	maxWords: number,
+	gapBreakSec: number = CAPTION_GAP_BREAK_SEC,
+): CaptionWordGroup[] {
+	const groups: CaptionWordGroup[] = [];
+	for (const seg of segments) {
+		const word = seg.text.trim();
+		if (!word) continue;
+		const prev = groups[groups.length - 1];
+		const wordsIn = word.split(/\s+/).length;
+		if (
+			prev &&
+			prev.text.reduce((n, w) => n + w.split(/\s+/).length, 0) + wordsIn <= maxWords &&
+			seg.startSec - prev.endSec < gapBreakSec
+		) {
+			prev.text.push(word);
+			prev.endSec = Math.max(prev.endSec, seg.endSec);
+			prev.words.push(...segToWords(seg));
+		} else {
+			groups.push({
+				text: [word],
+				startSec: seg.startSec,
+				endSec: seg.endSec,
+				words: segToWords(seg),
+			});
+		}
+	}
+	return groups;
+}
+
 /**
  * `edit add-captions` — bake the transcript into text-clip captions that
  * follow the EDITED timeline.
@@ -1286,46 +1357,9 @@ export async function cmdEditAddCaptions(
 	const segments = parseCaptions(await readFile(transcriptPath, "utf8"), transcriptPath);
 	if (segments.length === 0) throw new Error(`${transcriptPath}: transcript has no segments`);
 
-	// Group source segments into caption lines. `words` keeps per-word SOURCE
-	// spans for karaoke timings (a multi-word segment subdivides its span evenly).
-	interface Group {
-		text: string[];
-		startSec: number;
-		endSec: number;
-		words: Array<{ text: string; startSec: number; endSec: number }>;
-	}
-	const segToWords = (seg: { text: string; startSec: number; endSec: number }) => {
-		const words = seg.text.trim().split(/\s+/).filter(Boolean);
-		const span = (seg.endSec - seg.startSec) / Math.max(1, words.length);
-		return words.map((text, k) => ({
-			text,
-			startSec: seg.startSec + k * span,
-			endSec: seg.startSec + (k + 1) * span,
-		}));
-	};
-	const groups: Group[] = [];
-	for (const seg of segments) {
-		const word = seg.text.trim();
-		if (!word) continue;
-		const prev = groups[groups.length - 1];
-		const wordsIn = word.split(/\s+/).length;
-		if (
-			prev &&
-			prev.text.reduce((n, w) => n + w.split(/\s+/).length, 0) + wordsIn <= opts.maxWords &&
-			seg.startSec - prev.endSec < CAPTION_GAP_BREAK_SEC
-		) {
-			prev.text.push(word);
-			prev.endSec = Math.max(prev.endSec, seg.endSec);
-			prev.words.push(...segToWords(seg));
-		} else {
-			groups.push({
-				text: [word],
-				startSec: seg.startSec,
-				endSec: seg.endSec,
-				words: segToWords(seg),
-			});
-		}
-	}
+	// Group source segments into caption lines (per-word SOURCE spans kept for
+	// karaoke timings). Shared with `edit highlights`.
+	const groups = groupCaptionSegments(segments, opts.maxWords);
 
 	const textStyle = {
 		...(opts.fontSize !== undefined ? { fontSize: opts.fontSize } : {}),
@@ -2208,6 +2242,14 @@ Semantic commands built on these ops (prefer them over hand-computing ranges):
       [--animate <preset>] [--highlight "#FFD900"]   # entrance or karaoke captions; karaoke
       # presets also write per-clip wordTimings mapped through the edited timeline.
       # --highlight alone implies highlightBlock.
+  foxscreen edit highlights     <transcript.json> [--project <p>] [--count 5] [--min 20] [--max 60]
+      [--json]                            # rank clippable moments (SOURCE seconds, half-open;
+      # scores ORDER candidates, they are not calibrated truth — ~40% discard is normal).
+      [--make <n> --out <short.foxscreen>] [--anchor-x 0.5] [--anchor-y 0.5] [--source <video>]
+      # --make bakes candidate n into a standalone 9:16 short — no new op: it composes an
+      # atomic complement-range rippleDeleteRanges (--project) or timelineFromFlat (raw) plus a
+      # static anchored reframe (setClip crop). Stamps a canvas hint; warns (no captions →
+      # chain add-captions, static crop only, canvas hint not yet consumed by export).
   foxscreen edit link           <project> <clipId> <clipId> [<clipId>…] [--group <id>]   # one linkClips op
   foxscreen edit unlink         <project> (<clipId>… | --group <id>)                     # one unlinkClips op
   foxscreen edit add-markers    <project> <markers.json>    # batch of addMarker specs: a JSON

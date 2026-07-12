@@ -14,6 +14,7 @@ export * from "./engine/actions/executor";
 export * from "./engine/actions/transcriptLookup";
 export * from "./engine/model";
 export * from "./engine/persistence/projectFile";
+export * from "./highlights";
 export * from "./llm";
 export * from "./pipeline";
 export * from "./transcribe";

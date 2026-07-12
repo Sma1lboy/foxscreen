@@ -86,6 +86,32 @@ $CLI edit remove-words   <project.foxscreen> <transcript.json> \
   the word (tight = snappiest). remove-silence needs no transcript at all —
   it's real audio-level detection (ffmpeg silencedetect on the source).
 
+## AI auto-highlights / shorts (Opus-Clip lineage)
+
+```bash
+$CLI edit highlights <transcript.json> [--project p.foxscreen] --json   # rank clippable moments
+$CLI edit highlights <transcript.json> --make 1 --source talk.mp4 --out short.foxscreen \
+    [--anchor-x 0.5] [--anchor-y 0.5]                                   # bake candidate 1 → 9:16
+```
+
+- `highlights` is an LLM scoring verb (env config shared with `ai`:
+  `CUTTI_LLM_API_KEY`/`CUTTI_LLM_BASE_URL`/`CUTTI_LLM_MODEL`). It returns ranked
+  candidate ranges in **SOURCE seconds, half-open [start,end)**. **Scores ORDER
+  the list — they are not calibrated truth; ~40% discard is normal, veto with
+  the `reason`/`hook` fields.** Model timestamps are snapped to segment
+  boundaries server-side, so ranges land on real sentence edges.
+- `--make N` bakes candidate N (1-indexed) into a standalone **9:16** short by
+  composing existing primitives (no new op): a `timelineFromFlat` slice
+  (raw-transcript mode; needs `--source <video>`) or a complement-range
+  `rippleDeleteRanges` (`--project` mode), then a static anchored reframe
+  (`--anchor-x/--anchor-y` bias the crop). It stamps a `canvas:{1080,1920}` hint
+  and **warns**: the short has NO captions (chain `edit add-captions`), the crop
+  is static (no subject tracking), and the canvas hint is not yet consumed by
+  export (final size is a render/GUI concern).
+- The full Opus pipeline out of primitives:
+  `highlights --json` → pick a candidate → `--make N` → `add-captions --animate
+  wordReveal` → (`inspect-color` + anchor tune) → `render`.
+
 ## NLE clip-timeline editing (the general lineage)
 
 ```bash

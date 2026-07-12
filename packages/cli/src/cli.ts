@@ -81,6 +81,7 @@ import {
 	parseDuckAmount,
 	writeFreshEditorProject,
 } from "./edit";
+import { cmdEditHighlights } from "./highlights";
 import { resolvePreset } from "./render";
 import {
 	cmdEditSnapshotDelete,
@@ -105,16 +106,21 @@ async function saveProject(path: string, project: Project): Promise<void> {
 	await writeFile(path, serializeProject(project), "utf8");
 }
 
-function llmConfigFromEnv(): CuttiLlmConfig {
+/** Resolve the shared LLM config from env, or null when no api key is set. */
+function llmConfigFromEnvOrNull(): CuttiLlmConfig | null {
 	const apiKey = process.env.CUTTI_LLM_API_KEY ?? process.env.OPENAI_API_KEY;
-	if (!apiKey) {
-		throw new Error("set CUTTI_LLM_API_KEY (or OPENAI_API_KEY) for `foxscreen ai`");
-	}
+	if (!apiKey) return null;
 	return {
 		apiKey,
 		baseUrl: process.env.CUTTI_LLM_BASE_URL ?? "https://api.openai.com/v1",
 		model: process.env.CUTTI_LLM_MODEL ?? "gpt-4o-mini",
 	};
+}
+
+function llmConfigFromEnv(): CuttiLlmConfig {
+	const config = llmConfigFromEnvOrNull();
+	if (!config) throw new Error("set CUTTI_LLM_API_KEY (or OPENAI_API_KEY) for `foxscreen ai`");
+	return config;
 }
 
 /** firstcut/ai shared: turn a core result into a saved project.json + a printed summary. */
@@ -289,6 +295,10 @@ Usage:
       [--animate fadeIn|popIn|slideUp|wordReveal|wordPop|wordCycle|highlightPop|highlightBlock]
       [--highlight "#FFD900"] [--out p]   # karaoke presets also write per-word timings;
       # --highlight alone implies highlightBlock
+  foxscreen edit highlights     <transcript.json> [--project p.foxscreen]
+      [--count 5] [--min 20] [--max 60] [--json]   # rank clippable moments (SOURCE秒;分数只排序)
+      [--make N --out short.foxscreen] [--anchor-x 0.5] [--anchor-y 0.5] [--source <video>]
+      # --make bakes candidate N into a 9:16 短片(rippleDelete + 静态裁切;无字幕/无追踪,打 warning)
   foxscreen edit render         <project.foxscreen> [--out render.mp4] [--width 1280] [--height 720] [--fps 30]
       [--preset h264-web|youtube-1080p|yt-shorts|preview-proxy|hevc-4k|master-prores|./p.json]
       [--codec h264|hevc|prores] [--crf 0-51 | --bitrate 12M] [--prores-profile hq]
@@ -534,6 +544,41 @@ async function main(): Promise<void> {
 					animate: flagOpt(args, "--animate"),
 					highlight: flagOpt(args, "--highlight"),
 					outPath: flag(args, "--out", args[0]),
+				});
+			}
+			if (sub === "highlights" && args[0]) {
+				const count = flagNum(args, "--count") ?? 5;
+				if (!Number.isInteger(count) || count < 1 || count > 50) {
+					throw new Error("--count must be an integer in 1..50");
+				}
+				const minSec = flagNum(args, "--min") ?? 20;
+				if (!(minSec > 0)) throw new Error("--min must be > 0");
+				const maxSec = flagNum(args, "--max") ?? 60;
+				if (!(maxSec > minSec)) throw new Error("--max must be greater than --min");
+				const make = flagNum(args, "--make");
+				if (make !== undefined && (!Number.isInteger(make) || make < 1)) {
+					throw new Error("--make must be a 1-indexed candidate number");
+				}
+				const anchorX = flagNum(args, "--anchor-x") ?? 0.5;
+				const anchorY = flagNum(args, "--anchor-y") ?? 0.5;
+				for (const [label, v] of [
+					["--anchor-x", anchorX],
+					["--anchor-y", anchorY],
+				] as const) {
+					if (v < 0 || v > 1) throw new Error(`${label} must be within [0, 1], got ${v}`);
+				}
+				return cmdEditHighlights(args[0], llmConfigFromEnvOrNull(), {
+					count,
+					minSec,
+					maxSec,
+					project: flagOpt(args, "--project"),
+					json: args.includes("--json"),
+					make,
+					outPath:
+						make !== undefined ? flag(args, "--out", `highlight-${make}.foxscreen`) : undefined,
+					anchorX,
+					anchorY,
+					source: flagOpt(args, "--source"),
 				});
 			}
 			if (sub === "export-fcpxml" && args[0]) {

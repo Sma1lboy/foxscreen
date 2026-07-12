@@ -91,6 +91,14 @@ keep/cut 初剪(启发式去口头禅 / 自带 key LLM)→ 标准 NLE 多轨时�
    `timeline/validateProjectFile.ts` 纯校验器(精确 path+message)统一 loadEditorProject 的门 + `edit validate [--strict]`。
    fuzzer 实战战果:挖出并修掉 setClip{speed} 可压穿 MIN_CLIP_LENGTH、addTransition 默认 id 用 Date.now() 破坏
    executor 确定性(改走批 makeId)、removeTrack 孤儿化 link 组三个真 bug。
+   **pro NLE wave-3**:
+   ① **auto-shorts**(Opus-Clip 对标,**零新 op、零新 clip 字段**)core `highlights.ts`(在包根,挨着 `llm.ts`)
+   = 纯 `buildHighlightMessages`/`parseHighlights`(容错 JSON + 服务端 SNAP:模型秒吸到 segment 边界、start-0.15/end+0.25
+   夹紧、丢过短/过长、丢 >50% IoU 重叠留高分、按分降序取 count)/`findHighlights`(注入 fetchImpl,同 aiKeepCut)+
+   `reframePatch`(16:9→9:16 静态锚定裁切,anchorX/Y 偏置,超 2× clamp+警告)。`edit highlights <transcript>` 打分动词
+   → 排名候选(**SOURCE 秒,分数只排序不是真相**);`--make <n>` 把候选烘成 9:16 短片 = timelineFromFlat(raw)或
+   补集 rippleDeleteRanges(--project)+ reframe setClip,盖 `canvas` hint,大声 warn(无字幕/静态裁切/canvas 未被导出消费)。
+   env 同 `ai`;`EditorProjectFile.canvas?` 是 round-trip 的 hint(本波导出不读),`groupCaptionSegments` 从 add-captions 提出复用。
    **文本/字幕 clip**:`kind:"text"` 的 clip 是画在画面之上的 overlay(不参与视频排序/音频,无需跨轨
    合成)——`addText` op 放置、`setClip {text,textStyle}` 改写;`textStyle` 有 fontSize(1080p 基准随
    canvas 缩放)/color/背景 pill/anchorV(top|center|bottom 带)/bold/italic,位置用 posX/posY 相对带偏移。
@@ -291,6 +299,10 @@ bun run packages/cli/src/cli.ts edit remove-silence <p> --snap-beats beats.json 
 bun run packages/cli/src/cli.ts edit link <p> <clipA> <clipB> --out linked.foxscreen   # A-V 编组(move/delete/trim 整组联动)
 bun run packages/cli/src/cli.ts edit add-captions <p> t.json --animate wordReveal --out karaoke.foxscreen  # 卡拉OK字幕
 bun run packages/cli/src/cli.ts edit validate <p> --strict --json               # 项目文件 schema 校验(精确 path+message)
+
+# wave-3 pro NLE
+bun run packages/cli/src/cli.ts edit highlights t.json --json                   # AI 自动切片:排名候选(SOURCE秒,分数只排序)
+bun run packages/cli/src/cli.ts edit highlights t.json --make 1 --source talk.mp4 --out short.foxscreen  # 烘成 9:16 短片(零新 op)
 
 # 出片(headless):代理渲染真 mp4(顶轨剪切+变速+音量;transform/字幕/多层要 GUI 导出)+ Resolve/FCP 互通
 bun run packages/cli/src/cli.ts edit render final.foxscreen --out final.mp4

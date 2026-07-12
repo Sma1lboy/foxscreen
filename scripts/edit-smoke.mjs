@@ -5,7 +5,7 @@
 // result each step, so a regression in the ops executor or the CLI's IO
 // wrapper fails selftest instead of surfacing only when an agent hits it live.
 
-import { execSync, spawnSync } from "node:child_process";
+import { execSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -146,17 +146,41 @@ writeFileSync(
 		version: 2,
 		editor: { zoomRegions: [], trimRegions: [] },
 		timelineClips: [
-			{ id: "c1", assetId: "a", name: "a", sourcePath: "/a.mp4", trackIndex: 0, startSec: 0, inSec: 5, outSec: 2 },
-			{ id: "c1", assetId: "a", name: "a", sourcePath: "/a.mp4", trackIndex: 0, startSec: 10, inSec: 0, outSec: 3 },
+			{
+				id: "c1",
+				assetId: "a",
+				name: "a",
+				sourcePath: "/a.mp4",
+				trackIndex: 0,
+				startSec: 0,
+				inSec: 5,
+				outSec: 2,
+			},
+			{
+				id: "c1",
+				assetId: "a",
+				name: "a",
+				sourcePath: "/a.mp4",
+				trackIndex: 0,
+				startSec: 10,
+				inSec: 0,
+				outSec: 3,
+			},
 		],
 	}),
 );
 const corruptRun = spawnSync("bun", [...CLI, "edit", "validate", corrupt], { encoding: "utf8" });
 assert(corruptRun.status !== 0, "validate must exit non-zero on a corrupt project");
 const corruptText = corruptRun.stdout + corruptRun.stderr;
-assert(/outSec \(2\) must be > inSec \(5\)/.test(corruptText), "validate must report the inverted window");
+assert(
+	/outSec \(2\) must be > inSec \(5\)/.test(corruptText),
+	"validate must report the inverted window",
+);
 assert(/duplicate clip id "c1"/.test(corruptText), "validate must report the duplicate id");
-assert(/timelineClips\[0\]\.outSec/.test(corruptText), "the issue path must name the offending clip");
+assert(
+	/timelineClips\[0\]\.outSec/.test(corruptText),
+	"the issue path must name the offending clip",
+);
 const corruptJsonRun = spawnSync("bun", [...CLI, "edit", "validate", corrupt, "--json"], {
 	encoding: "utf8",
 });
@@ -406,13 +430,22 @@ writeFileSync(
 const marked = join(dir, "marked.foxscreen");
 run("edit", "add-markers", project, markersFile, "--out", marked);
 const markedJson = JSON.parse(run("edit", "inspect", marked, "--json"));
-assert(Array.isArray(markedJson.markers) && markedJson.markers.length === 5, "inspect must list 5 markers");
+assert(
+	Array.isArray(markedJson.markers) && markedJson.markers.length === 5,
+	"inspect must list 5 markers",
+);
 const mk2 = markedJson.markers.find((m) => m.id === "mk-2");
 assert(mk2 && mk2.color === "orange" && mk2.kind === "beat", "mk-2 keeps non-default color/kind");
 const mk1 = markedJson.markers.find((m) => m.id === "mk-1");
-assert(mk1 && mk1.durationSec === undefined && mk1.color === undefined && mk1.kind === "chapter", "defaults omitted (durationSec 0 / color blue), kind chapter kept");
+assert(
+	mk1 && mk1.durationSec === undefined && mk1.color === undefined && mk1.kind === "chapter",
+	"defaults omitted (durationSec 0 / color blue), kind chapter kept",
+);
 const mk3 = markedJson.markers.find((m) => m.id === "mk-3");
-assert(mk3 && mk3.durationSec === 8 && mk3.note === "cleanest read", "ranged marker keeps durationSec + note");
+assert(
+	mk3 && mk3.durationSec === 8 && mk3.note === "cleanest read",
+	"ranged marker keeps durationSec + note",
+);
 
 // export-chapters youtube: 3 chapter markers at 0/90/120 → 00:00 / 01:30 / 02:00.
 const ytBlock = run("edit", "export-chapters", marked, "--format", "youtube");
@@ -443,20 +476,26 @@ const chapterCount = (ffOut.match(/\[CHAPTER\]/g) || []).length;
 assert(chapterCount === 3, `ffmpeg export must have 3 [CHAPTER] blocks, got ${chapterCount}`);
 const starts = [...ffOut.matchAll(/START=(\d+)/g)].map((m) => Number(m[1]));
 const ends = [...ffOut.matchAll(/END=(\d+)/g)].map((m) => Number(m[1]));
-assert(starts.length === 3 && starts.every((v, k) => k === 0 || v > starts[k - 1]), "ffmpeg START values must be monotonic");
-assert(ends.every((e, k) => e >= starts[k]), "each ffmpeg END must be >= its START");
+assert(
+	starts.length === 3 && starts.every((v, k) => k === 0 || v > starts[k - 1]),
+	"ffmpeg START values must be monotonic",
+);
+assert(
+	ends.every((e, k) => e >= starts[k]),
+	"each ffmpeg END must be >= its START",
+);
 
 // a marker inside a rippled cut is dropped; a later one shifts left.
 const rippleMk = join(dir, "ripple-markers.json");
-writeFileSync(
-	rippleMk,
-	JSON.stringify({ ops: [{ op: "rippleDeleteRanges", ranges: [[1, 2]] }] }),
-);
+writeFileSync(rippleMk, JSON.stringify({ ops: [{ op: "rippleDeleteRanges", ranges: [[1, 2]] }] }));
 const rippled = join(dir, "rippled-markers.foxscreen");
 run("edit", "apply", marked, rippleMk, "--out", rippled);
 const rippledJson = JSON.parse(readFileSync(rippled, "utf8"));
 const mk2After = rippledJson.markers.find((m) => m.id === "mk-2");
-assert(mk2After && Math.abs(mk2After.timeSec - 41.1) < 1e-6, "marker after the cut shifts left by 1s");
+assert(
+	mk2After && Math.abs(mk2After.timeSec - 41.1) < 1e-6,
+	"marker after the cut shifts left by 1s",
+);
 
 // trim-suite: ripple flag on trimClip shifts downstream clips; slipClip moves
 // the source window while startSec stays byte-identical; inspect --json reports
@@ -484,7 +523,9 @@ const slipped = join(dir, "slipped.foxscreen");
 run("edit", "apply", trackProject, slipOps, "--out", slipped);
 const afterSlip = JSON.parse(readFileSync(slipped, "utf8"));
 const slipA = afterSlip.timelineClips.find((c) => c.id === "A");
-const baseA = JSON.parse(readFileSync(trackProject, "utf8")).timelineClips.find((c) => c.id === "A");
+const baseA = JSON.parse(readFileSync(trackProject, "utf8")).timelineClips.find(
+	(c) => c.id === "A",
+);
 assert(
 	slipA.inSec === baseA.inSec + 1 && slipA.outSec === baseA.outSec + 1,
 	"slipClip must shift inSec/outSec by bySec",
@@ -501,7 +542,16 @@ writeFileSync(
 		editor: { zoomRegions: [], trimRegions: [] },
 		mediaLibrary: [{ id: "h1", name: "h.mp4", path: "/tmp/h.mp4", type: "video", duration: 12 }],
 		timelineClips: [
-			{ id: "hc", assetId: "h1", name: "h", sourcePath: "/tmp/h.mp4", trackIndex: 0, startSec: 0, inSec: 3, outSec: 8 },
+			{
+				id: "hc",
+				assetId: "h1",
+				name: "h",
+				sourcePath: "/tmp/h.mp4",
+				trackIndex: 0,
+				startSec: 0,
+				inSec: 3,
+				outSec: 8,
+			},
 		],
 	}),
 );
@@ -1313,7 +1363,10 @@ assert(
 	lkAfterLink.timelineClips.find((c) => c.id === "LX")?.linkGroupId === undefined,
 	"an unlinked clip must stay ungrouped",
 );
-assert(lkAfterLink.mediaLibrary.length === 1, "mediaLibrary must round-trip untouched by edit link");
+assert(
+	lkAfterLink.mediaLibrary.length === 1,
+	"mediaLibrary must round-trip untouched by edit link",
+);
 const lkInspect = JSON.parse(run("edit", "inspect", lkLinked, "--json"));
 const lkGroup = (lkInspect.linkGroups ?? []).find((g) => g.id === lkGid);
 assert(
@@ -1369,8 +1422,219 @@ assert(
 	"after unlink, moveClip must move only its target",
 );
 
+// --- auto-shorts: `edit highlights` scoring + `--make` (OFFLINE: local LLM stub) ---
+// No network in smoke — spin a tiny http server returning a canned
+// chat/completions reply, point CUTTI_LLM_BASE_URL at it, and assert the short
+// `--make` bakes. The candidate window [4,28) lives inside the fixture pricing
+// block; after snap+pad it becomes ~[3.85, 28.25) (24.4s, within [20,60]).
+const asTranscript = "packages/cli/fixtures/sample-highlights-transcript.json";
+const asCanned = JSON.stringify([
+	{
+		startSec: 4,
+		endSec: 28,
+		score: 91,
+		title: "Price against value, not cost",
+		hook: "Here's the mistake almost everyone makes when they set a price.",
+		reason: "self-contained setup→payoff on pricing; strong opening claim",
+	},
+	{
+		startSec: 45,
+		endSec: 63,
+		score: 78,
+		title: "Why we killed the free tier",
+		hook: "Why did we kill the free tier after two years?",
+		reason: "clear question→answer arc",
+	},
+]);
+// The stub MUST run in a SEPARATE process: the CLI runs via blocking spawnSync,
+// which would freeze an in-process http server's event loop → deadlock. Write a
+// tiny server script that prints "LISTEN <port>" and spawn it detached.
+const asStubScript = join(dir, "llm-stub.mjs");
+writeFileSync(
+	asStubScript,
+	`import { createServer } from "node:http";\n` +
+		`const canned = ${JSON.stringify(asCanned)};\n` +
+		`const srv = createServer((req, res) => { let b = ""; req.on("data", (c) => { b += c; }); req.on("end", () => { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify({ choices: [{ message: { content: canned } }] })); }); });\n` +
+		`srv.listen(0, "127.0.0.1", () => { process.stdout.write("LISTEN " + srv.address().port + "\\n"); });\n`,
+);
+const asStub = spawn("node", [asStubScript], { stdio: ["ignore", "pipe", "ignore"] });
+const asPort = await new Promise((resolve, reject) => {
+	let buf = "";
+	const t = setTimeout(() => reject(new Error("llm stub did not start")), 10000);
+	asStub.stdout.on("data", (c) => {
+		buf += c;
+		const m = buf.match(/LISTEN (\d+)/);
+		if (m) {
+			clearTimeout(t);
+			resolve(Number(m[1]));
+		}
+	});
+	asStub.on("error", reject);
+});
+const asEnv = {
+	...process.env,
+	CUTTI_LLM_API_KEY: "sk-smoke",
+	CUTTI_LLM_BASE_URL: `http://127.0.0.1:${asPort}/v1`,
+	CUTTI_LLM_MODEL: "stub-model",
+};
+/** Run the CLI with the stub-LLM env wired in. */
+function runLlm(...args) {
+	const r = spawnSync("bun", [...CLI, ...args], { encoding: "utf8", env: asEnv });
+	if (r.status !== 0) {
+		console.error(r.stdout);
+		console.error(r.stderr);
+		throw new Error(`foxscreen ${args.join(" ")} exited ${r.status}`);
+	}
+	return r.stdout;
+}
+try {
+	// (1) --make 1 from the raw transcript → a 9:16 short whose only clips fall
+	// inside the candidate window, with an applyLayout-equivalent crop set and
+	// the canvas hint stamped.
+	const asShort = join(dir, "auto-short.foxscreen");
+	runLlm(
+		"edit",
+		"highlights",
+		asTranscript,
+		"--make",
+		"1",
+		"--source",
+		"/tmp/talk.mp4",
+		"--out",
+		asShort,
+	);
+	const asShortProj = JSON.parse(readFileSync(asShort, "utf8"));
+	assert(
+		asShortProj.canvas && asShortProj.canvas.width === 1080 && asShortProj.canvas.height === 1920,
+		`auto-shorts --make must stamp canvas 1080×1920, got ${JSON.stringify(asShortProj.canvas)}`,
+	);
+	assert(asShortProj.timelineClips.length >= 1, "auto-shorts --make must write at least one clip");
+	// Raw mode rebases the window to t=0; the clip's SOURCE window must sit inside
+	// the (snapped/padded) candidate [3.85, 28.25).
+	for (const c of asShortProj.timelineClips) {
+		assert(
+			c.inSec >= 3.8 - 1e-6 && c.outSec <= 28.3 + 1e-6,
+			`auto-shorts clip source window [${c.inSec},${c.outSec}) must fall inside the candidate, got out of range`,
+		);
+		assert(
+			c.crop && (c.crop.left > 0 || c.crop.top > 0),
+			"auto-shorts --make must set a reframe crop on the clip",
+		);
+	}
+	// (2) round-trip: the short re-loads via loadEditorProject (inspect --json)
+	// and preserves the crop + non-timeline canvas key.
+	const asInspect = JSON.parse(runLlm("edit", "inspect", asShort, "--json"));
+	assert(
+		Array.isArray(asInspect.clips) && asInspect.clips.length >= 1,
+		"auto-shorts short must inspect cleanly",
+	);
+
+	// (3) a candidate that maps to an EMPTY timeline still writes a file. Build a
+	// tiny project whose one clip's source window is far from the candidate, so
+	// the mapped keep-range is empty — --project mode writes an unchanged copy.
+	const asProj = join(dir, "auto-proj.foxscreen");
+	writeFileSync(
+		asProj,
+		JSON.stringify({
+			version: 2,
+			editor: { zoomRegions: [], trimRegions: [] },
+			timelineClips: [
+				{
+					id: "ac1",
+					assetId: "a1",
+					name: "talk.mp4",
+					sourcePath: "/tmp/talk.mp4",
+					trackIndex: 0,
+					startSec: 0,
+					inSec: 200,
+					outSec: 210,
+				},
+			],
+			tracks: [{ index: 0, kind: "video", muted: false, locked: false, solo: false }],
+			transitions: [],
+			markers: [],
+		}),
+	);
+	const asEmptyOut = join(dir, "auto-empty.foxscreen");
+	runLlm(
+		"edit",
+		"highlights",
+		asTranscript,
+		"--project",
+		asProj,
+		"--make",
+		"1",
+		"--out",
+		asEmptyOut,
+	);
+	assert(
+		existsSync(asEmptyOut),
+		"auto-shorts --make on an empty-mapping candidate must still write a file",
+	);
+	const asEmptyProj = JSON.parse(readFileSync(asEmptyOut, "utf8"));
+	assert(
+		asEmptyProj.canvas && asEmptyProj.canvas.height === 1920,
+		"auto-shorts empty-mapping output must still stamp the canvas hint",
+	);
+
+	// (4) --project mode keeping a MIDDLE window: the complement includes an
+	// INTERIOR range → rippleDeleteRanges splits the source clip. Reframe must
+	// still land on the survivors (ids resolved AFTER the split, not before).
+	const asMidProj = join(dir, "auto-mid.foxscreen");
+	writeFileSync(
+		asMidProj,
+		JSON.stringify({
+			version: 2,
+			editor: { zoomRegions: [], trimRegions: [] },
+			timelineClips: [
+				{
+					id: "am1",
+					assetId: "a1",
+					name: "talk.mp4",
+					sourcePath: "/tmp/talk.mp4",
+					trackIndex: 0,
+					startSec: 0,
+					inSec: 0,
+					outSec: 72,
+				},
+			],
+			tracks: [{ index: 0, kind: "video", muted: false, locked: false, solo: false }],
+			transitions: [],
+			markers: [],
+		}),
+	);
+	const asMidOut = join(dir, "auto-mid-short.foxscreen");
+	runLlm(
+		"edit",
+		"highlights",
+		asTranscript,
+		"--project",
+		asMidProj,
+		"--make",
+		"1",
+		"--out",
+		asMidOut,
+	);
+	const asMidShort = JSON.parse(readFileSync(asMidOut, "utf8"));
+	assert(
+		asMidShort.timelineClips.length >= 1,
+		"auto-shorts --project middle-window --make must keep the candidate slice",
+	);
+	assert(
+		asMidShort.timelineClips.every((c) => c.crop && (c.crop.left > 0 || c.crop.top > 0)),
+		"auto-shorts --project --make must reframe every surviving clip (ids resolved post-split)",
+	);
+	// The kept slice is the candidate window [3.85, 28.25) in source seconds.
+	assert(
+		asMidShort.timelineClips.every((c) => c.inSec >= 3.8 - 1e-6 && c.outSec <= 28.3 + 1e-6),
+		"auto-shorts --project --make survivors must all fall inside the candidate window",
+	);
+} finally {
+	asStub.kill();
+}
+
 console.log(
-	"cli edit smoke: inspect/apply/apply-json-delta/inspect-scope/fold-captions/snapshots/add-media/remove-media/atomicity/validate/firstcut-timeline/remove-words/track-ops/markers/chapters/trim-suite/transition-types/av-linking/text-animations" +
+	"cli edit smoke: inspect/apply/apply-json-delta/inspect-scope/fold-captions/snapshots/add-media/remove-media/atomicity/validate/firstcut-timeline/remove-words/track-ops/markers/chapters/trim-suite/transition-types/av-linking/text-animations/auto-shorts" +
 		(hasFfmpeg ? "/render/fcpxml" : "") +
 		(hasFfmpeg ? "/remove-silence/duck/inspect-audio/probe/render-presets/frame" : "") +
 		(hasFfmpeg ? "/detect-beats/snap-beats" : "") +
