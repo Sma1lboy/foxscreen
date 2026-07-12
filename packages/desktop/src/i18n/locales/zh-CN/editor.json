@@ -31,7 +31,22 @@
 		"savedTo": "项目已保存至 {{path}}",
 		"failedToLoad": "加载项目失败",
 		"invalidFormat": "无效的项目文件格式",
-		"loadedFrom": "项目已从 {{path}} 加载"
+		"loadedFrom": "项目已从 {{path}} 加载",
+		"reloadedFromDisk": "已从磁盘重新载入项目",
+		"externalChangeBar": "该项目文件在磁盘上已被外部更改。",
+		"reload": "重新载入",
+		"keepMine": "保留我的"
+	},
+	"agentDock": {
+		"title": "剪辑 agent",
+		"skillHint": "video-edit skill",
+		"restart": "重启会话",
+		"collapse": "收起面板",
+		"expand": "展开面板",
+		"needsTauri": "终端需要 Tauri 外壳",
+		"needsTauriHint": "请在桌面应用中运行以使用 agent 终端。",
+		"spawnFailed": "无法启动 claude 会话",
+		"installHint": "请先安装 Claude Code："
 	},
 	"recording": {
 		"failedCameraAccess": "请求摄像头权限失败。",

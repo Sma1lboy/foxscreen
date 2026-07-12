@@ -31,7 +31,22 @@
 		"savedTo": "プロジェクトを保存しました: {{path}}",
 		"failedToLoad": "プロジェクトの読み込みに失敗しました",
 		"invalidFormat": "無効なプロジェクトファイル形式です",
-		"loadedFrom": "プロジェクトを読み込みました: {{path}}"
+		"loadedFrom": "プロジェクトを読み込みました: {{path}}",
+		"reloadedFromDisk": "プロジェクトをディスクから再読み込みしました",
+		"externalChangeBar": "このプロジェクトファイルはエディター外でディスク上で変更されました。",
+		"reload": "再読み込み",
+		"keepMine": "自分の変更を保持"
+	},
+	"agentDock": {
+		"title": "編集エージェント",
+		"skillHint": "video-edit skill",
+		"restart": "セッションを再起動",
+		"collapse": "パネルを折りたたむ",
+		"expand": "パネルを展開",
+		"needsTauri": "ターミナルには Tauri シェルが必要です",
+		"needsTauriHint": "エージェントターミナルを使うにはデスクトップアプリを起動してください。",
+		"spawnFailed": "claude セッションを開始できませんでした",
+		"installHint": "まず Claude Code をインストールしてください："
 	},
 	"recording": {
 		"failedCameraAccess": "カメラのアクセス要求に失敗しました。",

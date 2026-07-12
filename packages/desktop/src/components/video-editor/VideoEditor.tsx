@@ -92,6 +92,7 @@ import { BackgroundLoadError } from "@/lib/wallpaper";
 import { nativeBridgeClient, useCursorRecordingData, useCursorTelemetry } from "@/native";
 import type { NativePlatform } from "@/native/contracts";
 import { getAspectRatioValue, getNativeAspectRatioValue } from "@/utils/aspectRatioUtils";
+import { AgentDock } from "./AgentDock";
 import { EditorEmptyState } from "./EditorEmptyState";
 import { ExportDialog } from "./ExportDialog";
 import {
@@ -105,7 +106,6 @@ import { PermissionsDialog } from "./PermissionsDialog";
 import PlaybackControls from "./PlaybackControls";
 import {
 	createProjectData,
-	createProjectSnapshot,
 	deriveNextId,
 	fromFileUrl,
 	hasProjectUnsavedChanges,
@@ -174,6 +174,7 @@ import {
 	type ZoomRegion,
 } from "./types";
 import { UnsavedChangesDialog } from "./UnsavedChangesDialog";
+import { useProjectFileWatcher } from "./useProjectFileWatcher";
 import VideoPlayback, { VideoPlaybackRef } from "./VideoPlayback";
 
 /** m:ss timecode for the status bar's total-duration readout. */
@@ -668,6 +669,34 @@ export default function VideoEditor() {
 	);
 	const [exportedFilePath, setExportedFilePath] = useState<string | null>(null);
 	const [lastSavedSnapshot, setLastSavedSnapshot] = useState<string | null>(null);
+	// Non-editor keys of the loaded project file (markers/sequences/canvas/…):
+	// the GUI never edits them, but Save must round-trip them untouched — the
+	// same contract the CLI honors, so an agent's markers survive a GUI save.
+	const loadedProjectExtrasRef = useRef<Record<string, unknown>>({});
+	// Full-fidelity project snapshot: openscreen editor state + the NLE timeline
+	// (clips/tracks/transitions) + the loaded file's preserved foreign keys, so
+	// hasUnsavedChanges — and the external-change reload guard built on it —
+	// sees timeline edits too. mediaLibrary is deliberately EXCLUDED from the
+	// dirty comparison (asset enrichment like lazily-decoded peaks is not a user
+	// edit) but IS written on save.
+	const buildProjectSnapshot = useCallback(
+		(
+			media: Parameters<typeof createProjectData>[0],
+			editor: Parameters<typeof normalizeProjectEditor>[0],
+			timeline: { clips: TimelineClip[]; tracks: TimelineTrack[]; transitions: Transition[] },
+		) =>
+			JSON.stringify({
+				...loadedProjectExtrasRef.current,
+				...createProjectData(media, normalizeProjectEditor(editor)),
+				timelineClips: timeline.clips,
+				tracks: timeline.tracks,
+				transitions: timeline.transitions,
+			}),
+		[],
+	);
+	// The loaded project file changed on disk (e.g. the agent's `foxscreen edit`
+	// in the dock terminal) while the editor has unsaved edits — offer a reload.
+	const [externalChangePending, setExternalChangePending] = useState(false);
 	const [unsavedExport, setUnsavedExport] = useState<{
 		arrayBuffer: ArrayBuffer;
 		fileName: string;
@@ -810,6 +839,23 @@ export default function VideoEditor() {
 			}
 
 			const project = candidate;
+			// Preserve every key the editor doesn't own (markers/sequences/canvas/…)
+			// so Save round-trips them — the CLI's own contract for foreign keys.
+			const ownedKeys = new Set([
+				"version",
+				"media",
+				"editor",
+				"videoPath",
+				"mediaLibrary",
+				"timelineClips",
+				"tracks",
+				"transitions",
+			]);
+			loadedProjectExtrasRef.current = Object.fromEntries(
+				Object.entries(project as unknown as Record<string, unknown>).filter(
+					([k]) => !ownedKeys.has(k),
+				),
+			);
 			// A project is video-decoupled: it may have no media yet (a saved empty
 			// project, or one whose source isn't attached). Open it either way.
 			const projectMedia = resolveProjectMedia(project);
@@ -841,6 +887,7 @@ export default function VideoEditor() {
 			setWebcamVideoPath(webcamSourcePath ? toFileUrl(webcamSourcePath) : null);
 			setRecordingCursorCaptureMode(projectCursorCaptureMode);
 			setCurrentProjectPath(path ?? null);
+			setExternalChangePending(false);
 			setProjectOpen(true);
 			if (sourcePath) addMediaAsset(sourcePath);
 
@@ -928,7 +975,7 @@ export default function VideoEditor() {
 
 			setLastSavedSnapshot(
 				sourcePath
-					? createProjectSnapshot(
+					? buildProjectSnapshot(
 							{
 								screenVideoPath: sourcePath,
 								...(webcamSourcePath ? { webcamVideoPath: webcamSourcePath } : {}),
@@ -937,6 +984,7 @@ export default function VideoEditor() {
 									: {}),
 							},
 							normalizedEditor,
+							{ clips: restoredClips, tracks: restoredTracks, transitions: restoredTransitions },
 						)
 					: null,
 			);
@@ -950,7 +998,7 @@ export default function VideoEditor() {
 			}
 			return true;
 		},
-		[addMediaAsset, pushState],
+		[addMediaAsset, pushState, buildProjectSnapshot],
 	);
 
 	// Attach a video source into the currently-open project (from the no-source view).
@@ -1367,36 +1415,44 @@ export default function VideoEditor() {
 		if (!currentProjectMedia) {
 			return null;
 		}
-		return createProjectSnapshot(currentProjectMedia, {
-			wallpaper,
-			shadowIntensity,
-			showBlur,
-			showTrimWaveform,
-			motionBlurAmount,
-			borderRadius,
-			padding,
-			cropRegion,
-			zoomRegions,
-			autoZoomEnabled,
-			autoFocusAll,
-			trimRegions,
-			speedRegions,
-			annotationRegions,
-			aspectRatio,
-			webcamLayoutPreset,
-			webcamMaskShape,
-			webcamMirrored,
-			webcamReactiveZoom,
-			webcamSizePreset,
-			webcamPosition,
-			exportQuality,
-			exportFormat,
-			gifFrameRate,
-			gifLoop,
-			gifSizePreset,
-			cursorTheme,
-		});
+		return buildProjectSnapshot(
+			currentProjectMedia,
+			{
+				wallpaper,
+				shadowIntensity,
+				showBlur,
+				showTrimWaveform,
+				motionBlurAmount,
+				borderRadius,
+				padding,
+				cropRegion,
+				zoomRegions,
+				autoZoomEnabled,
+				autoFocusAll,
+				trimRegions,
+				speedRegions,
+				annotationRegions,
+				aspectRatio,
+				webcamLayoutPreset,
+				webcamMaskShape,
+				webcamMirrored,
+				webcamReactiveZoom,
+				webcamSizePreset,
+				webcamPosition,
+				exportQuality,
+				exportFormat,
+				gifFrameRate,
+				gifLoop,
+				gifSizePreset,
+				cursorTheme,
+			},
+			{ clips, tracks, transitions },
+		);
 	}, [
+		buildProjectSnapshot,
+		clips,
+		tracks,
+		transitions,
 		currentProjectMedia,
 		cursorTheme,
 		wallpaper,
@@ -1457,8 +1513,9 @@ export default function VideoEditor() {
 					setRecordingCursorCaptureMode(session.cursorCaptureMode ?? null);
 					setCurrentProjectPath(null);
 					addMediaAsset(sourcePath);
+					loadedProjectExtrasRef.current = {};
 					setLastSavedSnapshot(
-						createProjectSnapshot(
+						buildProjectSnapshot(
 							{
 								screenVideoPath: sourcePath,
 								...(webcamSourcePath ? { webcamVideoPath: webcamSourcePath } : {}),
@@ -1467,6 +1524,7 @@ export default function VideoEditor() {
 									: {}),
 							},
 							INITIAL_EDITOR_STATE,
+							{ clips: [], tracks: DEFAULT_TRACKS, transitions: [] },
 						),
 					);
 					return;
@@ -1478,8 +1536,13 @@ export default function VideoEditor() {
 					setVideoPath(toFileUrl(result.path));
 					setRecordingCursorCaptureMode(null);
 					setCurrentProjectPath(null);
+					loadedProjectExtrasRef.current = {};
 					setLastSavedSnapshot(
-						createProjectSnapshot({ screenVideoPath: result.path }, INITIAL_EDITOR_STATE),
+						buildProjectSnapshot({ screenVideoPath: result.path }, INITIAL_EDITOR_STATE, {
+							clips: [],
+							tracks: DEFAULT_TRACKS,
+							transitions: [],
+						}),
 					);
 					addMediaAsset(result.path);
 				}
@@ -1557,7 +1620,17 @@ export default function VideoEditor() {
 				gifSizePreset,
 				cursorTheme,
 			};
-			const projectData = createProjectData(currentProjectMedia, editorState);
+			// The FULL project document: preserved foreign keys (markers/sequences/…)
+			// + openscreen editor state + media library + the NLE timeline. Dropping
+			// the timeline keys here silently emptied clip projects on save.
+			const projectData = {
+				...loadedProjectExtrasRef.current,
+				...createProjectData(currentProjectMedia, editorState),
+				mediaLibrary: mediaAssets,
+				timelineClips: clips,
+				tracks,
+				transitions,
+			};
 
 			const fileNameBase =
 				currentProjectMedia.screenVideoPath
@@ -1566,7 +1639,11 @@ export default function VideoEditor() {
 					?.replace(/\.[^.]+$/, "") || `project-${Date.now()}`;
 			// Normalize the same way as currentProjectSnapshot so the post-save
 			// baseline compares equal and hasUnsavedChanges clears.
-			const projectSnapshot = createProjectSnapshot(currentProjectMedia, editorState);
+			const projectSnapshot = buildProjectSnapshot(currentProjectMedia, editorState, {
+				clips,
+				tracks,
+				transitions,
+			});
 			const result = await nativeBridgeClient.project.saveProjectFile(
 				projectData,
 				fileNameBase,
@@ -1587,6 +1664,8 @@ export default function VideoEditor() {
 				setCurrentProjectPath(result.path);
 			}
 			setLastSavedSnapshot(projectSnapshot);
+			// Suppress the external-change watcher for our own write.
+			markSelfWriteRef.current();
 
 			toast.success(t("project.savedTo", { path: result.path ?? "" }));
 			return true;
@@ -1623,12 +1702,51 @@ export default function VideoEditor() {
 			cursorTheme,
 			videoPath,
 			t,
+			buildProjectSnapshot,
+			mediaAssets,
+			clips,
+			tracks,
+			transitions,
 		],
 	);
 
 	useEffect(() => {
 		window.electronAPI.setHasUnsavedChanges(hasUnsavedChanges);
 	}, [hasUnsavedChanges]);
+
+	// Reload the open project from disk (external edit by the agent), folding the
+	// clips/tracks into ONE history push via applyLoadedProject.
+	const reloadFromDisk = useCallback(async () => {
+		if (!currentProjectPath) return;
+		setExternalChangePending(false);
+		const result = await nativeBridgeClient.project.loadProjectFileFromPath(currentProjectPath);
+		if (!result.success || !result.project) {
+			toast.error(result.message || t("project.failedToLoad"));
+			return;
+		}
+		const restored = await applyLoadedProject(result.project, result.path ?? currentProjectPath);
+		if (restored) toast.success(t("project.reloadedFromDisk"));
+		else toast.error(t("project.invalidFormat"), { id: "invalid-project" });
+	}, [currentProjectPath, applyLoadedProject, t]);
+
+	// Watch the loaded file for external changes. No unsaved edits → auto-reload;
+	// otherwise raise the confirm bar (reload / keep mine). Never fires for the
+	// editor's own saves (markSelfWrite re-baselines the poll after each save).
+	const hasUnsavedRef = useRef(hasUnsavedChanges);
+	hasUnsavedRef.current = hasUnsavedChanges;
+	const { markSelfWrite } = useProjectFileWatcher(currentProjectPath, () => {
+		if (hasUnsavedRef.current) setExternalChangePending(true);
+		else void reloadFromDisk();
+	});
+	const markSelfWriteRef = useRef(markSelfWrite);
+	markSelfWriteRef.current = markSelfWrite;
+
+	// The open project's directory — the dock terminal's cwd (so `claude` + the
+	// video-edit skill operate on the project's files). Null until saved.
+	const currentProjectDir = useMemo(
+		() => (currentProjectPath ? parentDirectoryOf(currentProjectPath) : null),
+		[currentProjectPath],
+	);
 
 	useEffect(() => {
 		const cleanup = window.electronAPI.onRequestSaveBeforeClose(async () => {
@@ -1863,6 +1981,7 @@ export default function VideoEditor() {
 		setWebcamVideoSourcePath(null);
 		setCurrentProjectPath(null);
 		setLastSavedSnapshot(null);
+		loadedProjectExtrasRef.current = {};
 		// Reset undoable editor state + undo/redo history to a clean slate.
 		resetState();
 		// Reset non-undoable selection state.
@@ -3995,238 +4114,175 @@ export default function VideoEditor() {
 
 			{/* A project is the document: show the real editor (timeline + tracks) even
 			    with no video source yet. The preview slot shows an import prompt until a
-			    source is attached; the timeline/tracks render from the (possibly empty) project. */}
+			    source is attached; the timeline/tracks render from the (possibly empty) project.
+			    v4: left agent dock (pty `claude` session) + right editor column + status bar. */}
 			{(videoPath || projectOpen) && (
-				<div className="editor-workspace flex-1 min-h-0 relative">
-					<PanelGroup direction="vertical" className="gap-0 min-h-0">
-						{/* Top section: preview and contextual settings */}
-						<Panel defaultSize={67} maxSize={76} minSize={46} className="min-h-[300px]">
-							<PanelGroup
-								direction="horizontal"
-								className="h-full min-h-0"
-								autoSaveId="foxscreen.topDeck.v3"
-							>
-								<Panel defaultSize={26} minSize={18} maxSize={40} className="min-h-0">
-									<div className="editor-inspector-shell h-full w-full overflow-y-auto custom-scrollbar">
-										<SettingsPanel
-											selected={wallpaper}
-											onWallpaperChange={(w) => pushState({ wallpaper: w })}
-											mediaAssets={mediaAssets}
-											mediaActivePath={videoSourcePath}
-											onMediaImport={handleImportVideoSource}
-											onMediaSelect={selectMediaAsset}
-											onMediaRemove={removeMediaAsset}
-											onMediaImportPaths={importMediaPaths}
-											hasTextClipSelected={hasTextClipSelected}
-											selectedTextAnimation={selectedTextAnimation}
-											sessionCaptionAnimation={sessionCaptionAnimation}
-											onApplyTextAnimation={handleApplyTextAnimation}
-											onSetSessionCaptionAnimation={setSessionCaptionAnimation}
-											onApplyMotionGraphics={handleApplyMotionGraphics}
-											selectedZoomDepth={
-												selectedZoomId
-													? zoomRegions.find((z) => z.id === selectedZoomId)?.depth
-													: null
-											}
-											onZoomDepthChange={(depth) => selectedZoomId && handleZoomDepthChange(depth)}
-											selectedZoomCustomScale={
-												selectedZoomId
-													? (zoomRegions.find((z) => z.id === selectedZoomId)?.customScale ?? null)
-													: null
-											}
-											onZoomCustomScaleChange={handleZoomCustomScaleChange}
-											onZoomCustomScaleCommit={handleZoomCustomScaleCommit}
-											onZoomPreviewStart={() => setIsPreviewingZoom(true)}
-											onZoomPreviewEnd={() => setIsPreviewingZoom(false)}
-											selectedZoomFocusMode={
-												selectedZoomId
-													? (zoomRegions.find((z) => z.id === selectedZoomId)?.focusMode ??
-														"manual")
-													: null
-											}
-											onZoomFocusModeChange={(mode) =>
-												selectedZoomId && handleZoomFocusModeChange(mode)
-											}
-											focusModeLocked={autoFocusAll}
-											selectedZoomFocus={
-												selectedZoomId
-													? (zoomRegions.find((z) => z.id === selectedZoomId)?.focus ?? null)
-													: null
-											}
-											onZoomFocusCoordinateChange={(focus) =>
-												selectedZoomId && handleZoomFocusChange(selectedZoomId, focus)
-											}
-											onZoomFocusCoordinateCommit={commitState}
-											hasCursorTelemetry={cursorTelemetry.length > 0}
-											selectedZoomId={selectedZoomId}
-											onZoomDelete={handleZoomDelete}
-											selectedZoomRotationPreset={
-												selectedZoomId
-													? (zoomRegions.find((z) => z.id === selectedZoomId)?.rotationPreset ??
-														null)
-													: null
-											}
-											onZoomRotationPresetChange={handleZoomRotationPresetChange}
-											selectedTrimId={selectedTrimId}
-											onTrimDelete={handleTrimDelete}
-											shadowIntensity={shadowIntensity}
-											onShadowChange={(v) => updateState({ shadowIntensity: v })}
-											onShadowCommit={commitState}
-											showBlur={showBlur}
-											onBlurChange={(v) => pushState({ showBlur: v })}
-											showTrimWaveform={showTrimWaveform}
-											onTrimWaveformChange={(v) => pushState({ showTrimWaveform: v })}
-											motionBlurAmount={motionBlurAmount}
-											onMotionBlurChange={(v) => updateState({ motionBlurAmount: v })}
-											onMotionBlurCommit={commitState}
-											borderRadius={borderRadius}
-											onBorderRadiusChange={(v) => updateState({ borderRadius: v })}
-											onBorderRadiusCommit={commitState}
-											padding={padding}
-											onPaddingChange={(v) => updateState({ padding: v })}
-											onPaddingCommit={commitState}
-											cropRegion={cropRegion}
-											onCropChange={(r) => pushState({ cropRegion: r })}
-											aspectRatio={aspectRatio}
-											hasWebcam={Boolean(webcamVideoPath)}
-											webcamLayoutPreset={webcamLayoutPreset}
-											onWebcamLayoutPresetChange={(preset) =>
-												pushState({
-													webcamLayoutPreset: preset,
-													webcamPosition: preset === "picture-in-picture" ? webcamPosition : null,
-												})
-											}
-											webcamMaskShape={webcamMaskShape}
-											onWebcamMaskShapeChange={(shape) => pushState({ webcamMaskShape: shape })}
-											webcamMirrored={webcamMirrored}
-											webcamReactiveZoom={webcamReactiveZoom}
-											onWebcamMirroredChange={(mirrored) => pushState({ webcamMirrored: mirrored })}
-											onWebcamReactiveZoomChange={(reactive) =>
-												pushState({ webcamReactiveZoom: reactive })
-											}
-											webcamSizePreset={webcamSizePreset}
-											onWebcamSizePresetChange={(v) => updateState({ webcamSizePreset: v })}
-											onWebcamSizePresetCommit={commitState}
-											videoElement={videoPlaybackRef.current?.video || null}
-											exportQuality={exportQuality}
-											onExportQualityChange={setExportQuality}
-											exportFormat={exportFormat}
-											onExportFormatChange={setExportFormat}
-											gifFrameRate={gifFrameRate}
-											onGifFrameRateChange={setGifFrameRate}
-											gifLoop={gifLoop}
-											onGifLoopChange={setGifLoop}
-											gifSizePreset={gifSizePreset}
-											onGifSizePresetChange={setGifSizePreset}
-											gifOutputDimensions={calculateOutputDimensions(
-												calculateEffectiveSourceDimensions(
-													videoPlaybackRef.current?.video?.videoWidth ||
-														DEFAULT_SOURCE_DIMENSIONS.width,
-													videoPlaybackRef.current?.video?.videoHeight ||
-														DEFAULT_SOURCE_DIMENSIONS.height,
-													cropRegion,
-												).width,
-												calculateEffectiveSourceDimensions(
-													videoPlaybackRef.current?.video?.videoWidth ||
-														DEFAULT_SOURCE_DIMENSIONS.width,
-													videoPlaybackRef.current?.video?.videoHeight ||
-														DEFAULT_SOURCE_DIMENSIONS.height,
-													cropRegion,
-												).height,
-												gifSizePreset,
-												GIF_SIZE_PRESETS,
-												aspectRatio === "native"
-													? getNativeAspectRatioValue(
+				<div className="flex flex-1 min-h-0">
+					<AgentDock projectDir={currentProjectDir} />
+					<div className="flex min-w-0 flex-1 flex-col min-h-0">
+						{externalChangePending && (
+							<div className="flex flex-none items-center gap-3 border-b border-border bg-[hsl(40_80%_60%/0.12)] px-4 py-2 text-[12px]">
+								<span className="flex-1 text-foreground">{t("project.externalChangeBar")}</span>
+								<button
+									type="button"
+									onClick={() => void reloadFromDisk()}
+									className="rounded-md bg-primary px-2.5 py-1 text-[11px] font-semibold text-primary-foreground transition-colors hover:bg-primary/90"
+								>
+									{t("project.reload")}
+								</button>
+								<button
+									type="button"
+									onClick={() => setExternalChangePending(false)}
+									className="rounded-md px-2.5 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+								>
+									{t("project.keepMine")}
+								</button>
+							</div>
+						)}
+						<div className="editor-workspace flex-1 min-h-0 relative">
+							<PanelGroup direction="vertical" className="gap-0 min-h-0">
+								{/* Top section: preview and contextual settings */}
+								<Panel defaultSize={67} maxSize={76} minSize={46} className="min-h-[300px]">
+									<PanelGroup
+										direction="horizontal"
+										className="h-full min-h-0"
+										autoSaveId="foxscreen.topDeck.v3"
+									>
+										<Panel defaultSize={26} minSize={18} maxSize={40} className="min-h-0">
+											<div className="editor-inspector-shell h-full w-full overflow-y-auto custom-scrollbar">
+												<SettingsPanel
+													selected={wallpaper}
+													onWallpaperChange={(w) => pushState({ wallpaper: w })}
+													mediaAssets={mediaAssets}
+													mediaActivePath={videoSourcePath}
+													onMediaImport={handleImportVideoSource}
+													onMediaSelect={selectMediaAsset}
+													onMediaRemove={removeMediaAsset}
+													onMediaImportPaths={importMediaPaths}
+													hasTextClipSelected={hasTextClipSelected}
+													selectedTextAnimation={selectedTextAnimation}
+													sessionCaptionAnimation={sessionCaptionAnimation}
+													onApplyTextAnimation={handleApplyTextAnimation}
+													onSetSessionCaptionAnimation={setSessionCaptionAnimation}
+													onApplyMotionGraphics={handleApplyMotionGraphics}
+													selectedZoomDepth={
+														selectedZoomId
+															? zoomRegions.find((z) => z.id === selectedZoomId)?.depth
+															: null
+													}
+													onZoomDepthChange={(depth) =>
+														selectedZoomId && handleZoomDepthChange(depth)
+													}
+													selectedZoomCustomScale={
+														selectedZoomId
+															? (zoomRegions.find((z) => z.id === selectedZoomId)?.customScale ??
+																null)
+															: null
+													}
+													onZoomCustomScaleChange={handleZoomCustomScaleChange}
+													onZoomCustomScaleCommit={handleZoomCustomScaleCommit}
+													onZoomPreviewStart={() => setIsPreviewingZoom(true)}
+													onZoomPreviewEnd={() => setIsPreviewingZoom(false)}
+													selectedZoomFocusMode={
+														selectedZoomId
+															? (zoomRegions.find((z) => z.id === selectedZoomId)?.focusMode ??
+																"manual")
+															: null
+													}
+													onZoomFocusModeChange={(mode) =>
+														selectedZoomId && handleZoomFocusModeChange(mode)
+													}
+													focusModeLocked={autoFocusAll}
+													selectedZoomFocus={
+														selectedZoomId
+															? (zoomRegions.find((z) => z.id === selectedZoomId)?.focus ?? null)
+															: null
+													}
+													onZoomFocusCoordinateChange={(focus) =>
+														selectedZoomId && handleZoomFocusChange(selectedZoomId, focus)
+													}
+													onZoomFocusCoordinateCommit={commitState}
+													hasCursorTelemetry={cursorTelemetry.length > 0}
+													selectedZoomId={selectedZoomId}
+													onZoomDelete={handleZoomDelete}
+													selectedZoomRotationPreset={
+														selectedZoomId
+															? (zoomRegions.find((z) => z.id === selectedZoomId)?.rotationPreset ??
+																null)
+															: null
+													}
+													onZoomRotationPresetChange={handleZoomRotationPresetChange}
+													selectedTrimId={selectedTrimId}
+													onTrimDelete={handleTrimDelete}
+													shadowIntensity={shadowIntensity}
+													onShadowChange={(v) => updateState({ shadowIntensity: v })}
+													onShadowCommit={commitState}
+													showBlur={showBlur}
+													onBlurChange={(v) => pushState({ showBlur: v })}
+													showTrimWaveform={showTrimWaveform}
+													onTrimWaveformChange={(v) => pushState({ showTrimWaveform: v })}
+													motionBlurAmount={motionBlurAmount}
+													onMotionBlurChange={(v) => updateState({ motionBlurAmount: v })}
+													onMotionBlurCommit={commitState}
+													borderRadius={borderRadius}
+													onBorderRadiusChange={(v) => updateState({ borderRadius: v })}
+													onBorderRadiusCommit={commitState}
+													padding={padding}
+													onPaddingChange={(v) => updateState({ padding: v })}
+													onPaddingCommit={commitState}
+													cropRegion={cropRegion}
+													onCropChange={(r) => pushState({ cropRegion: r })}
+													aspectRatio={aspectRatio}
+													hasWebcam={Boolean(webcamVideoPath)}
+													webcamLayoutPreset={webcamLayoutPreset}
+													onWebcamLayoutPresetChange={(preset) =>
+														pushState({
+															webcamLayoutPreset: preset,
+															webcamPosition:
+																preset === "picture-in-picture" ? webcamPosition : null,
+														})
+													}
+													webcamMaskShape={webcamMaskShape}
+													onWebcamMaskShapeChange={(shape) => pushState({ webcamMaskShape: shape })}
+													webcamMirrored={webcamMirrored}
+													webcamReactiveZoom={webcamReactiveZoom}
+													onWebcamMirroredChange={(mirrored) =>
+														pushState({ webcamMirrored: mirrored })
+													}
+													onWebcamReactiveZoomChange={(reactive) =>
+														pushState({ webcamReactiveZoom: reactive })
+													}
+													webcamSizePreset={webcamSizePreset}
+													onWebcamSizePresetChange={(v) => updateState({ webcamSizePreset: v })}
+													onWebcamSizePresetCommit={commitState}
+													videoElement={videoPlaybackRef.current?.video || null}
+													exportQuality={exportQuality}
+													onExportQualityChange={setExportQuality}
+													exportFormat={exportFormat}
+													onExportFormatChange={setExportFormat}
+													gifFrameRate={gifFrameRate}
+													onGifFrameRateChange={setGifFrameRate}
+													gifLoop={gifLoop}
+													onGifLoopChange={setGifLoop}
+													gifSizePreset={gifSizePreset}
+													onGifSizePresetChange={setGifSizePreset}
+													gifOutputDimensions={calculateOutputDimensions(
+														calculateEffectiveSourceDimensions(
 															videoPlaybackRef.current?.video?.videoWidth ||
 																DEFAULT_SOURCE_DIMENSIONS.width,
 															videoPlaybackRef.current?.video?.videoHeight ||
 																DEFAULT_SOURCE_DIMENSIONS.height,
 															cropRegion,
-														)
-													: getAspectRatioValue(aspectRatio),
-											)}
-											onExport={handleOpenExportDialog}
-											onExportPanelOpen={() => {
-												setSelectedZoomId(null);
-												setSelectedTrimId(null);
-												setSelectedSpeedId(null);
-											}}
-											selectedAnnotationId={selectedAnnotationId}
-											annotationRegions={annotationOnlyRegions}
-											onAnnotationContentChange={handleAnnotationContentChange}
-											onAnnotationTypeChange={handleAnnotationTypeChange}
-											onAnnotationStyleChange={handleAnnotationStyleChange}
-											onAnnotationFigureDataChange={handleAnnotationFigureDataChange}
-											onAnnotationDuplicate={handleAnnotationDuplicate}
-											onAnnotationDelete={handleAnnotationDelete}
-											selectedBlurId={selectedBlurId}
-											blurRegions={blurRegions}
-											onBlurDataChange={handleBlurDataPanelChange}
-											onBlurDataCommit={commitState}
-											onBlurDelete={handleAnnotationDelete}
-											selectedSpeedId={selectedSpeedId}
-											selectedSpeedValue={
-												selectedSpeedId
-													? (speedRegions.find((r) => r.id === selectedSpeedId)?.speed ?? null)
-													: null
-											}
-											onSpeedChange={handleSpeedChange}
-											onSpeedDelete={handleSpeedDelete}
-											unsavedExport={unsavedExport}
-											onSaveUnsavedExport={handleSaveUnsavedExport}
-											onSaveDiagnostic={handleSaveDiagnostic}
-											showCursor={showCursor}
-											onShowCursorChange={setShowCursor}
-											cursorSize={cursorSize}
-											onCursorSizeChange={setCursorSize}
-											cursorSmoothing={cursorSmoothing}
-											onCursorSmoothingChange={setCursorSmoothing}
-											cursorMotionBlur={cursorMotionBlur}
-											onCursorMotionBlurChange={setCursorMotionBlur}
-											cursorClickBounce={cursorClickBounce}
-											onCursorClickBounceChange={setCursorClickBounce}
-											cursorClipToBounds={cursorClipToBounds}
-											onCursorClipToBoundsChange={setCursorClipToBounds}
-											cursorTheme={cursorTheme}
-											onCursorThemeChange={setCursorTheme}
-											hasCursorData={
-												cursorTelemetry.length > 0 ||
-												hasNativeCursorRecordingData(cursorRecordingData)
-											}
-											showCursorSettings={showCursorSettings}
-											selectedClip={selectedClip}
-											onClipChange={handleClipChange}
-											onClipChangePreview={handleClipChangePreview}
-											onClipCommit={handleClipsDragCommit}
-											selectedClipCount={selectedClipIds.length}
-											onSelectedClipsChange={handleSelectedClipsChange}
-											onSelectedClipsDelete={handleDeleteSelectedClips}
-											timelineClips={clips}
-											projectPath={currentProjectPath}
-											onRemoveTimelineRanges={handleRemoveTimelineRanges}
-										/>
-									</div>
-								</Panel>
-
-								<PanelResizeHandle className="editor-resize-handle-h group">
-									<div className="h-10 w-1 rounded-full bg-foreground/20 transition-colors group-hover:bg-primary/70" />
-								</PanelResizeHandle>
-
-								<Panel defaultSize={74} minSize={40} className="min-h-0">
-									<div
-										ref={playerContainerRef}
-										className={
-											isFullscreen
-												? "fixed inset-0 z-[99999] w-full h-full flex flex-col items-center justify-center bg-card"
-												: "editor-preview-panel w-full h-full flex flex-col items-center justify-center overflow-hidden relative"
-										}
-									>
-										{/* Video preview */}
-										<div className="w-full min-h-0 flex justify-center items-center flex-auto px-4 pt-4">
-											<div
-												className="relative flex justify-center items-center w-auto h-full max-w-full box-border"
-												style={{
-													aspectRatio:
+														).width,
+														calculateEffectiveSourceDimensions(
+															videoPlaybackRef.current?.video?.videoWidth ||
+																DEFAULT_SOURCE_DIMENSIONS.width,
+															videoPlaybackRef.current?.video?.videoHeight ||
+																DEFAULT_SOURCE_DIMENSIONS.height,
+															cropRegion,
+														).height,
+														gifSizePreset,
+														GIF_SIZE_PRESETS,
 														aspectRatio === "native"
 															? getNativeAspectRatioValue(
 																	videoPlaybackRef.current?.video?.videoWidth ||
@@ -4236,177 +4292,274 @@ export default function VideoEditor() {
 																	cropRegion,
 																)
 															: getAspectRatioValue(aspectRatio),
-												}}
-											>
-												{videoPath && !error ? (
-													<VideoPlayback
-														// Only the webcam layer remounts on change; the main source swaps
-														// IN PLACE (VideoPlayback's [videoPath] effect reloads the <video>
-														// and rebinds the Pixi texture). Keeping videoPath out of the key
-														// stops a full Pixi/WebGL teardown at every clip boundary — that
-														// teardown was the multi-hundred-ms freeze on playback.
-														key={webcamVideoPath || "no-webcam"}
-														aspectRatio={aspectRatio}
-														ref={videoPlaybackRef}
-														videoPath={videoPath || ""}
-														webcamVideoPath={webcamVideoPath || undefined}
-														webcamLayoutPreset={webcamLayoutPreset}
-														webcamMaskShape={webcamMaskShape}
-														webcamMirrored={webcamMirrored}
-														webcamReactiveZoom={webcamReactiveZoom}
-														webcamSizePreset={webcamSizePreset}
-														webcamPosition={webcamPosition}
-														onWebcamPositionChange={(pos) => updateState({ webcamPosition: pos })}
-														onWebcamPositionDragEnd={commitState}
-														onDurationChange={setDuration}
-														onTimeUpdate={handleVideoTime}
-														currentTime={currentTime}
-														onPlayStateChange={setIsPlaying}
-														onError={setError}
-														wallpaper={wallpaper}
-														zoomRegions={zoomRegions}
-														selectedZoomId={selectedZoomId}
-														onSelectZoom={handleSelectZoom}
-														onZoomFocusChange={handleZoomFocusChange}
-														onZoomFocusDragEnd={commitState}
-														isPlaying={isPlaying}
-														showShadow={shadowIntensity > 0}
-														shadowIntensity={shadowIntensity}
-														showBlur={showBlur}
-														motionBlurAmount={motionBlurAmount}
-														borderRadius={borderRadius}
-														padding={padding}
-														cropRegion={cropRegion}
-														cursorRecordingData={cursorRecordingData}
-														trimRegions={trimRegions}
-														speedRegions={speedRegions}
-														activeClip={activeClip}
-														backgroundImageSrc={backgroundImageSrc}
-														annotationRegions={annotationOnlyRegions}
-														selectedAnnotationId={selectedAnnotationId}
-														onSelectAnnotation={handleSelectAnnotation}
-														onAnnotationPositionChange={handleAnnotationPositionChange}
-														onAnnotationSizeChange={handleAnnotationSizeChange}
-														blurRegions={blurRegions}
-														selectedBlurId={selectedBlurId}
-														onSelectBlur={handleSelectBlur}
-														onBlurPositionChange={handleAnnotationPositionChange}
-														onBlurSizeChange={handleAnnotationSizeChange}
-														onBlurDataChange={handleBlurDataPreviewChange}
-														onBlurDataCommit={commitState}
-														cursorTelemetry={cursorTelemetry}
-														cursorClickTimestamps={cursorClickTimestamps}
-														showCursor={effectiveShowCursor}
-														cursorSize={cursorSize}
-														cursorSmoothing={cursorSmoothing}
-														cursorMotionBlur={cursorMotionBlur}
-														cursorClickBounce={cursorClickBounce}
-														cursorClipToBounds={cursorClipToBounds}
-														cursorTheme={cursorTheme}
-														isPreviewingZoom={isPreviewingZoom}
-													/>
-												) : (
-													<div className="flex flex-col items-center justify-center gap-4 text-center px-6 w-full h-full">
-														{/* A missing/failed video source is treated as an empty state, not a
-														   scary load error — show the neutral "no video yet" message + the
-														   import CTA. The underlying error is still kept in state for guards. */}
-														<p className="text-sm max-w-xs text-muted-foreground">
-															{t("emptyState.noSourceTitle")}
-														</p>
-														<button
-															type="button"
-															onClick={handleImportVideoSource}
-															className="flex items-center justify-center gap-2.5 rounded-lg bg-[hsl(16_65%_51%)] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[hsl(16_65%_56%)]"
-														>
-															<Video className="h-4 w-4" />
-															{t("emptyState.importVideoButton")}
-														</button>
-													</div>
-												)}
-											</div>
-										</div>
-										{/* Playback controls */}
-										<div className="w-full flex justify-center items-center h-14 flex-shrink-0 px-4 py-2">
-											<div className="w-full max-w-[760px]">
-												<PlaybackControls
-													isPlaying={isPlaying}
-													currentTime={currentTime}
-													duration={timelineDuration}
-													isFullscreen={isFullscreen}
-													onToggleFullscreen={toggleFullscreen}
-													onTogglePlayPause={togglePlayPause}
-													onSeek={handleSeek}
+													)}
+													onExport={handleOpenExportDialog}
+													onExportPanelOpen={() => {
+														setSelectedZoomId(null);
+														setSelectedTrimId(null);
+														setSelectedSpeedId(null);
+													}}
+													selectedAnnotationId={selectedAnnotationId}
+													annotationRegions={annotationOnlyRegions}
+													onAnnotationContentChange={handleAnnotationContentChange}
+													onAnnotationTypeChange={handleAnnotationTypeChange}
+													onAnnotationStyleChange={handleAnnotationStyleChange}
+													onAnnotationFigureDataChange={handleAnnotationFigureDataChange}
+													onAnnotationDuplicate={handleAnnotationDuplicate}
+													onAnnotationDelete={handleAnnotationDelete}
+													selectedBlurId={selectedBlurId}
+													blurRegions={blurRegions}
+													onBlurDataChange={handleBlurDataPanelChange}
+													onBlurDataCommit={commitState}
+													onBlurDelete={handleAnnotationDelete}
+													selectedSpeedId={selectedSpeedId}
+													selectedSpeedValue={
+														selectedSpeedId
+															? (speedRegions.find((r) => r.id === selectedSpeedId)?.speed ?? null)
+															: null
+													}
+													onSpeedChange={handleSpeedChange}
+													onSpeedDelete={handleSpeedDelete}
+													unsavedExport={unsavedExport}
+													onSaveUnsavedExport={handleSaveUnsavedExport}
+													onSaveDiagnostic={handleSaveDiagnostic}
+													showCursor={showCursor}
+													onShowCursorChange={setShowCursor}
+													cursorSize={cursorSize}
+													onCursorSizeChange={setCursorSize}
+													cursorSmoothing={cursorSmoothing}
+													onCursorSmoothingChange={setCursorSmoothing}
+													cursorMotionBlur={cursorMotionBlur}
+													onCursorMotionBlurChange={setCursorMotionBlur}
+													cursorClickBounce={cursorClickBounce}
+													onCursorClickBounceChange={setCursorClickBounce}
+													cursorClipToBounds={cursorClipToBounds}
+													onCursorClipToBoundsChange={setCursorClipToBounds}
+													cursorTheme={cursorTheme}
+													onCursorThemeChange={setCursorTheme}
+													hasCursorData={
+														cursorTelemetry.length > 0 ||
+														hasNativeCursorRecordingData(cursorRecordingData)
+													}
+													showCursorSettings={showCursorSettings}
+													selectedClip={selectedClip}
+													onClipChange={handleClipChange}
+													onClipChangePreview={handleClipChangePreview}
+													onClipCommit={handleClipsDragCommit}
+													selectedClipCount={selectedClipIds.length}
+													onSelectedClipsChange={handleSelectedClipsChange}
+													onSelectedClipsDelete={handleDeleteSelectedClips}
+													timelineClips={clips}
+													projectPath={currentProjectPath}
+													onRemoveTimelineRanges={handleRemoveTimelineRanges}
 												/>
 											</div>
-										</div>
+										</Panel>
+
+										<PanelResizeHandle className="editor-resize-handle-h group">
+											<div className="h-10 w-1 rounded-full bg-foreground/20 transition-colors group-hover:bg-primary/70" />
+										</PanelResizeHandle>
+
+										<Panel defaultSize={74} minSize={40} className="min-h-0">
+											<div
+												ref={playerContainerRef}
+												className={
+													isFullscreen
+														? "fixed inset-0 z-[99999] w-full h-full flex flex-col items-center justify-center bg-card"
+														: "editor-preview-panel w-full h-full flex flex-col items-center justify-center overflow-hidden relative"
+												}
+											>
+												{/* Video preview */}
+												<div className="w-full min-h-0 flex justify-center items-center flex-auto px-4 pt-4">
+													<div
+														className="relative flex justify-center items-center w-auto h-full max-w-full box-border"
+														style={{
+															aspectRatio:
+																aspectRatio === "native"
+																	? getNativeAspectRatioValue(
+																			videoPlaybackRef.current?.video?.videoWidth ||
+																				DEFAULT_SOURCE_DIMENSIONS.width,
+																			videoPlaybackRef.current?.video?.videoHeight ||
+																				DEFAULT_SOURCE_DIMENSIONS.height,
+																			cropRegion,
+																		)
+																	: getAspectRatioValue(aspectRatio),
+														}}
+													>
+														{videoPath && !error ? (
+															<VideoPlayback
+																// Only the webcam layer remounts on change; the main source swaps
+																// IN PLACE (VideoPlayback's [videoPath] effect reloads the <video>
+																// and rebinds the Pixi texture). Keeping videoPath out of the key
+																// stops a full Pixi/WebGL teardown at every clip boundary — that
+																// teardown was the multi-hundred-ms freeze on playback.
+																key={webcamVideoPath || "no-webcam"}
+																aspectRatio={aspectRatio}
+																ref={videoPlaybackRef}
+																videoPath={videoPath || ""}
+																webcamVideoPath={webcamVideoPath || undefined}
+																webcamLayoutPreset={webcamLayoutPreset}
+																webcamMaskShape={webcamMaskShape}
+																webcamMirrored={webcamMirrored}
+																webcamReactiveZoom={webcamReactiveZoom}
+																webcamSizePreset={webcamSizePreset}
+																webcamPosition={webcamPosition}
+																onWebcamPositionChange={(pos) =>
+																	updateState({ webcamPosition: pos })
+																}
+																onWebcamPositionDragEnd={commitState}
+																onDurationChange={setDuration}
+																onTimeUpdate={handleVideoTime}
+																currentTime={currentTime}
+																onPlayStateChange={setIsPlaying}
+																onError={setError}
+																wallpaper={wallpaper}
+																zoomRegions={zoomRegions}
+																selectedZoomId={selectedZoomId}
+																onSelectZoom={handleSelectZoom}
+																onZoomFocusChange={handleZoomFocusChange}
+																onZoomFocusDragEnd={commitState}
+																isPlaying={isPlaying}
+																showShadow={shadowIntensity > 0}
+																shadowIntensity={shadowIntensity}
+																showBlur={showBlur}
+																motionBlurAmount={motionBlurAmount}
+																borderRadius={borderRadius}
+																padding={padding}
+																cropRegion={cropRegion}
+																cursorRecordingData={cursorRecordingData}
+																trimRegions={trimRegions}
+																speedRegions={speedRegions}
+																activeClip={activeClip}
+																backgroundImageSrc={backgroundImageSrc}
+																annotationRegions={annotationOnlyRegions}
+																selectedAnnotationId={selectedAnnotationId}
+																onSelectAnnotation={handleSelectAnnotation}
+																onAnnotationPositionChange={handleAnnotationPositionChange}
+																onAnnotationSizeChange={handleAnnotationSizeChange}
+																blurRegions={blurRegions}
+																selectedBlurId={selectedBlurId}
+																onSelectBlur={handleSelectBlur}
+																onBlurPositionChange={handleAnnotationPositionChange}
+																onBlurSizeChange={handleAnnotationSizeChange}
+																onBlurDataChange={handleBlurDataPreviewChange}
+																onBlurDataCommit={commitState}
+																cursorTelemetry={cursorTelemetry}
+																cursorClickTimestamps={cursorClickTimestamps}
+																showCursor={effectiveShowCursor}
+																cursorSize={cursorSize}
+																cursorSmoothing={cursorSmoothing}
+																cursorMotionBlur={cursorMotionBlur}
+																cursorClickBounce={cursorClickBounce}
+																cursorClipToBounds={cursorClipToBounds}
+																cursorTheme={cursorTheme}
+																isPreviewingZoom={isPreviewingZoom}
+															/>
+														) : (
+															<div className="flex flex-col items-center justify-center gap-4 text-center px-6 w-full h-full">
+																{/* A missing/failed video source is treated as an empty state, not a
+														   scary load error — show the neutral "no video yet" message + the
+														   import CTA. The underlying error is still kept in state for guards. */}
+																<p className="text-sm max-w-xs text-muted-foreground">
+																	{t("emptyState.noSourceTitle")}
+																</p>
+																<button
+																	type="button"
+																	onClick={handleImportVideoSource}
+																	className="flex items-center justify-center gap-2.5 rounded-lg bg-[hsl(16_65%_51%)] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[hsl(16_65%_56%)]"
+																>
+																	<Video className="h-4 w-4" />
+																	{t("emptyState.importVideoButton")}
+																</button>
+															</div>
+														)}
+													</div>
+												</div>
+												{/* Playback controls */}
+												<div className="w-full flex justify-center items-center h-14 flex-shrink-0 px-4 py-2">
+													<div className="w-full max-w-[760px]">
+														<PlaybackControls
+															isPlaying={isPlaying}
+															currentTime={currentTime}
+															duration={timelineDuration}
+															isFullscreen={isFullscreen}
+															onToggleFullscreen={toggleFullscreen}
+															onTogglePlayPause={togglePlayPause}
+															onSeek={handleSeek}
+														/>
+													</div>
+												</div>
+											</div>
+										</Panel>
+									</PanelGroup>
+								</Panel>
+
+								<PanelResizeHandle className="editor-resize-handle group">
+									<div className="w-10 h-1 bg-muted rounded-full transition-colors group-hover:bg-primary/70"></div>
+								</PanelResizeHandle>
+
+								{/* Full-width timeline */}
+								<Panel defaultSize={33} maxSize={54} minSize={24} className="min-h-[210px]">
+									<div className="editor-timeline-panel h-full overflow-hidden flex flex-col">
+										<ClipTimeline
+											ref={clipTimelineRef}
+											clips={clips}
+											transitions={transitions}
+											snapEnabled={snapEnabled}
+											onToggleSnap={toggleSnapEnabled}
+											onAddTransition={handleAddTransition}
+											onRemoveTransition={handleRemoveTransition}
+											onClipsChange={handleClipsChange}
+											onClipsDragPreview={handleClipsDragPreview}
+											onClipsDragCommit={handleClipsDragCommit}
+											tracks={tracks}
+											onToggleTrackMuted={handleToggleTrackMuted}
+											onToggleTrackSolo={handleToggleTrackSolo}
+											onToggleTrackLocked={handleToggleTrackLocked}
+											onAddTrack={handleAddTrack}
+											onRemoveTrack={handleRemoveTrack}
+											currentTime={currentTime}
+											videoDuration={duration}
+											onSeek={handleSeek}
+											selectedClipIds={selectedClipIds}
+											onSelectClip={handleSelectClip}
+											onToggleClip={handleToggleClipSelection}
+											onMarqueeSelect={handleSelectClipIds}
+											onAddClip={handleAddClipFromBin}
+											mediaAssets={mediaAssets}
+											onAssetPeaks={handleAssetPeaks}
+										/>
 									</div>
 								</Panel>
 							</PanelGroup>
-						</Panel>
+						</div>
 
-						<PanelResizeHandle className="editor-resize-handle group">
-							<div className="w-10 h-1 bg-muted rounded-full transition-colors group-hover:bg-primary/70"></div>
-						</PanelResizeHandle>
-
-						{/* Full-width timeline */}
-						<Panel defaultSize={33} maxSize={54} minSize={24} className="min-h-[210px]">
-							<div className="editor-timeline-panel h-full overflow-hidden flex flex-col">
-								<ClipTimeline
-									ref={clipTimelineRef}
-									clips={clips}
-									transitions={transitions}
-									snapEnabled={snapEnabled}
-									onToggleSnap={toggleSnapEnabled}
-									onAddTransition={handleAddTransition}
-									onRemoveTransition={handleRemoveTransition}
-									onClipsChange={handleClipsChange}
-									onClipsDragPreview={handleClipsDragPreview}
-									onClipsDragCommit={handleClipsDragCommit}
-									tracks={tracks}
-									onToggleTrackMuted={handleToggleTrackMuted}
-									onToggleTrackSolo={handleToggleTrackSolo}
-									onToggleTrackLocked={handleToggleTrackLocked}
-									onAddTrack={handleAddTrack}
-									onRemoveTrack={handleRemoveTrack}
-									currentTime={currentTime}
-									videoDuration={duration}
-									onSeek={handleSeek}
-									selectedClipIds={selectedClipIds}
-									onSelectClip={handleSelectClip}
-									onToggleClip={handleToggleClipSelection}
-									onMarqueeSelect={handleSelectClipIds}
-									onAddClip={handleAddClipFromBin}
-									mediaAssets={mediaAssets}
-									onAssetPeaks={handleAssetPeaks}
-								/>
-							</div>
-						</Panel>
-					</PanelGroup>
-				</div>
-			)}
-
-			{/* Full-width status bar: live track/clip counts + project output metrics. */}
-			{(videoPath || projectOpen) && (
-				<div className="flex h-7 flex-none items-center gap-3 border-t border-border bg-chrome px-4 font-mono text-[11px] text-muted-foreground">
-					<span className="inline-flex items-center gap-1.5">
-						<span className="h-1.5 w-1.5 rounded-full bg-primary" />
-						{sbT("ready")}
-					</span>
-					<span>
-						{sbT("tracksClips", { tracks: String(tracks.length), clips: String(clips.length) })}
-					</span>
-					<span className="flex-1" />
-					<span>
-						{outputWidth} × {outputHeight}
-					</span>
-					<span className="text-border">·</span>
-					<span>{statusFps} fps</span>
-					<span className="text-border">·</span>
-					<span>{statusCodec}</span>
-					<span className="text-border">·</span>
-					<span className="text-foreground/70">
-						{sbT("duration", { time: formatTimecode(timelineDuration) })}
-					</span>
+						{/* Status bar: live track/clip counts + project output metrics. */}
+						<div className="flex h-7 flex-none items-center gap-3 border-t border-border bg-chrome px-4 font-mono text-[11px] text-muted-foreground">
+							<span className="inline-flex items-center gap-1.5">
+								<span className="h-1.5 w-1.5 rounded-full bg-primary" />
+								{sbT("ready")}
+							</span>
+							<span>
+								{sbT("tracksClips", {
+									tracks: String(tracks.length),
+									clips: String(clips.length),
+								})}
+							</span>
+							<span className="flex-1" />
+							<span>
+								{outputWidth} × {outputHeight}
+							</span>
+							<span className="text-border">·</span>
+							<span>{statusFps} fps</span>
+							<span className="text-border">·</span>
+							<span>{statusCodec}</span>
+							<span className="text-border">·</span>
+							<span className="text-foreground/70">
+								{sbT("duration", { time: formatTimecode(timelineDuration) })}
+							</span>
+						</div>
+					</div>
 				</div>
 			)}
 

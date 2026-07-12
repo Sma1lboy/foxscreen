@@ -23,7 +23,22 @@
 		"savedTo": "Proje şuraya kaydedildi: {{path}}",
 		"failedToLoad": "Proje yüklenemedi",
 		"invalidFormat": "Geçersiz proje dosyası biçimi",
-		"loadedFrom": "Proje şuradan yüklendi: {{path}}"
+		"loadedFrom": "Proje şuradan yüklendi: {{path}}",
+		"reloadedFromDisk": "Proje diskten yeniden yüklendi",
+		"externalChangeBar": "Bu proje dosyası düzenleyici dışında diskte değişti.",
+		"reload": "Yeniden yükle",
+		"keepMine": "Benimkini koru"
+	},
+	"agentDock": {
+		"title": "Düzenleme aracı",
+		"skillHint": "video-edit skill",
+		"restart": "Oturumu yeniden başlat",
+		"collapse": "Paneli daralt",
+		"expand": "Paneli genişlet",
+		"needsTauri": "Terminal, Tauri kabuğunu gerektirir",
+		"needsTauriHint": "Aracı terminalini kullanmak için masaüstü uygulamasını çalıştırın.",
+		"spawnFailed": "claude oturumu başlatılamadı",
+		"installHint": "Önce Claude Code'u yükleyin:"
 	},
 	"recording": {
 		"failedCameraAccess": "Kamera erişimi istenemedi.",

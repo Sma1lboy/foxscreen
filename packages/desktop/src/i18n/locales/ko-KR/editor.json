@@ -31,7 +31,22 @@
 		"savedTo": "프로젝트가 {{path}}에 저장되었습니다",
 		"failedToLoad": "프로젝트 불러오기에 실패했습니다",
 		"invalidFormat": "유효하지 않은 프로젝트 파일 형식입니다",
-		"loadedFrom": "{{path}}에서 프로젝트를 불러왔습니다"
+		"loadedFrom": "{{path}}에서 프로젝트를 불러왔습니다",
+		"reloadedFromDisk": "프로젝트를 디스크에서 다시 불러왔습니다",
+		"externalChangeBar": "이 프로젝트 파일이 편집기 외부에서 디스크에서 변경되었습니다.",
+		"reload": "다시 불러오기",
+		"keepMine": "내 것 유지"
+	},
+	"agentDock": {
+		"title": "편집 에이전트",
+		"skillHint": "video-edit skill",
+		"restart": "세션 재시작",
+		"collapse": "패널 접기",
+		"expand": "패널 펼치기",
+		"needsTauri": "터미널에는 Tauri 셸이 필요합니다",
+		"needsTauriHint": "에이전트 터미널을 사용하려면 데스크톱 앱에서 실행하세요.",
+		"spawnFailed": "claude 세션을 시작할 수 없습니다",
+		"installHint": "먼저 Claude Code를 설치하세요:"
 	},
 	"recording": {
 		"failedCameraAccess": "카메라 접근 권한 요청에 실패했습니다.",

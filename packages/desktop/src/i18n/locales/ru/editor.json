@@ -31,7 +31,22 @@
 		"savedTo": "Проект сохранён в {{path}}",
 		"failedToLoad": "Не удалось загрузить проект",
 		"invalidFormat": "Неверный формат файла проекта",
-		"loadedFrom": "Проект загружен из {{path}}"
+		"loadedFrom": "Проект загружен из {{path}}",
+		"reloadedFromDisk": "Проект перезагружен с диска",
+		"externalChangeBar": "Этот файл проекта был изменён на диске вне редактора.",
+		"reload": "Перезагрузить",
+		"keepMine": "Оставить мои"
+	},
+	"agentDock": {
+		"title": "Агент монтажа",
+		"skillHint": "video-edit skill",
+		"restart": "Перезапустить сессию",
+		"collapse": "Свернуть панель",
+		"expand": "Развернуть панель",
+		"needsTauri": "Терминалу нужна оболочка Tauri",
+		"needsTauriHint": "Запустите десктопное приложение, чтобы использовать терминал агента.",
+		"spawnFailed": "Не удалось запустить сессию claude",
+		"installHint": "Сначала установите Claude Code:"
 	},
 	"recording": {
 		"failedCameraAccess": "Не удалось запросить доступ к камере.",

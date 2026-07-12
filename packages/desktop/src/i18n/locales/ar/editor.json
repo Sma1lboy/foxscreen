@@ -31,7 +31,22 @@
 		"savedTo": "تم حفظ المشروع في {{path}}",
 		"failedToLoad": "فشل تحميل المشروع",
 		"invalidFormat": "تنسيق ملف المشروع غير صالح",
-		"loadedFrom": "تم تحميل المشروع من {{path}}"
+		"loadedFrom": "تم تحميل المشروع من {{path}}",
+		"reloadedFromDisk": "تمت إعادة تحميل المشروع من القرص",
+		"externalChangeBar": "تغيّر ملف المشروع هذا على القرص خارج المحرر.",
+		"reload": "إعادة تحميل",
+		"keepMine": "الاحتفاظ بنسختي"
+	},
+	"agentDock": {
+		"title": "وكيل التحرير",
+		"skillHint": "video-edit skill",
+		"restart": "إعادة تشغيل الجلسة",
+		"collapse": "طيّ اللوحة",
+		"expand": "توسيع اللوحة",
+		"needsTauri": "تحتاج الطرفية إلى غلاف Tauri",
+		"needsTauriHint": "شغّل تطبيق سطح المكتب لاستخدام طرفية الوكيل.",
+		"spawnFailed": "تعذّر بدء جلسة claude",
+		"installHint": "ثبّت Claude Code أولاً:"
 	},
 	"recording": {
 		"failedCameraAccess": "فشل طلب الوصول إلى الكاميرا.",

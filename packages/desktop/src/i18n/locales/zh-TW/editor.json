@@ -31,7 +31,22 @@
 		"savedTo": "專案已儲存至 {{path}}",
 		"failedToLoad": "載入專案失敗",
 		"invalidFormat": "無效的專案檔案格式",
-		"loadedFrom": "專案已從 {{path}} 載入"
+		"loadedFrom": "專案已從 {{path}} 載入",
+		"reloadedFromDisk": "已從磁碟重新載入專案",
+		"externalChangeBar": "此專案檔案在磁碟上已被外部變更。",
+		"reload": "重新載入",
+		"keepMine": "保留我的"
+	},
+	"agentDock": {
+		"title": "剪輯 agent",
+		"skillHint": "video-edit skill",
+		"restart": "重新啟動工作階段",
+		"collapse": "收合面板",
+		"expand": "展開面板",
+		"needsTauri": "終端機需要 Tauri 外殼",
+		"needsTauriHint": "請在桌面應用程式中執行以使用 agent 終端機。",
+		"spawnFailed": "無法啟動 claude 工作階段",
+		"installHint": "請先安裝 Claude Code："
 	},
 	"recording": {
 		"failedCameraAccess": "請求攝影機權限失敗。",

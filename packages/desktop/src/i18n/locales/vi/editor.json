@@ -31,7 +31,22 @@
 		"savedTo": "Đã lưu dự án vào {{path}}",
 		"failedToLoad": "Tải dự án thất bại",
 		"invalidFormat": "Định dạng tệp dự án không hợp lệ",
-		"loadedFrom": "Đã tải dự án từ {{path}}"
+		"loadedFrom": "Đã tải dự án từ {{path}}",
+		"reloadedFromDisk": "Đã tải lại dự án từ đĩa",
+		"externalChangeBar": "Tệp dự án này đã thay đổi trên đĩa bên ngoài trình chỉnh sửa.",
+		"reload": "Tải lại",
+		"keepMine": "Giữ của tôi"
+	},
+	"agentDock": {
+		"title": "Tác nhân chỉnh sửa",
+		"skillHint": "video-edit skill",
+		"restart": "Khởi động lại phiên",
+		"collapse": "Thu gọn bảng",
+		"expand": "Mở rộng bảng",
+		"needsTauri": "Terminal cần lớp vỏ Tauri",
+		"needsTauriHint": "Chạy ứng dụng máy tính để dùng terminal của tác nhân.",
+		"spawnFailed": "Không thể khởi động phiên claude",
+		"installHint": "Cài đặt Claude Code trước:"
 	},
 	"recording": {
 		"failedCameraAccess": "Yêu cầu quyền truy cập máy ảnh thất bại.",

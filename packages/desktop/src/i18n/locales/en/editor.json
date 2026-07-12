@@ -31,7 +31,22 @@
 		"savedTo": "Project saved to {{path}}",
 		"failedToLoad": "Failed to load project",
 		"invalidFormat": "Invalid project file format",
-		"loadedFrom": "Project loaded from {{path}}"
+		"loadedFrom": "Project loaded from {{path}}",
+		"reloadedFromDisk": "Reloaded project from disk",
+		"externalChangeBar": "This project file changed on disk outside the editor.",
+		"reload": "Reload",
+		"keepMine": "Keep mine"
+	},
+	"agentDock": {
+		"title": "Edit agent",
+		"skillHint": "video-edit skill",
+		"restart": "Restart session",
+		"collapse": "Collapse panel",
+		"expand": "Expand panel",
+		"needsTauri": "Terminal needs the Tauri shell",
+		"needsTauriHint": "Run the desktop app to use the agent terminal.",
+		"spawnFailed": "Couldn't start the claude session",
+		"installHint": "Install Claude Code first:"
 	},
 	"recording": {
 		"failedCameraAccess": "Failed to request camera access.",

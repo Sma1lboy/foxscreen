@@ -30,7 +30,22 @@
 		"savedTo": "Progetto salvato in {{path}}",
 		"failedToLoad": "Impossibile caricare il progetto",
 		"invalidFormat": "Formato file progetto non valido",
-		"loadedFrom": "Progetto caricato da {{path}}"
+		"loadedFrom": "Progetto caricato da {{path}}",
+		"reloadedFromDisk": "Progetto ricaricato dal disco",
+		"externalChangeBar": "Questo file di progetto è cambiato sul disco al di fuori dell'editor.",
+		"reload": "Ricarica",
+		"keepMine": "Mantieni le mie"
+	},
+	"agentDock": {
+		"title": "Agente di montaggio",
+		"skillHint": "video-edit skill",
+		"restart": "Riavvia sessione",
+		"collapse": "Comprimi pannello",
+		"expand": "Espandi pannello",
+		"needsTauri": "Il terminale richiede la shell Tauri",
+		"needsTauriHint": "Avvia l'app desktop per usare il terminale dell'agente.",
+		"spawnFailed": "Impossibile avviare la sessione claude",
+		"installHint": "Installa prima Claude Code:"
 	},
 	"recording": {
 		"failedCameraAccess": "Impossibile richiedere l'accesso alla fotocamera.",

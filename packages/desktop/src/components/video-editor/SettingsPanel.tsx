@@ -14,7 +14,6 @@ import {
 	Palette,
 	SlidersHorizontal,
 	Sparkles,
-	Terminal,
 	Trash2,
 	Unlock,
 	Upload,
@@ -59,7 +58,6 @@ import ColorPicker from "../ui/color-picker";
 import { AnnotationSettingsPanel } from "./AnnotationSettingsPanel";
 import { BlurSettingsPanel } from "./BlurSettingsPanel";
 import { BACKGROUND_IMAGE_ACCEPT, isSupportedBackgroundImageType } from "./backgroundImageUpload";
-import { ClaudeTerminal } from "./ClaudeTerminal";
 import { ClipInspector } from "./ClipInspector";
 import { CropControl } from "./CropControl";
 import { parseCustomPlaybackSpeedInput } from "./customPlaybackSpeed";
@@ -409,7 +407,6 @@ type SettingsPanelMode =
 	| "cursor"
 	| "export"
 	| "timeline"
-	| "terminal"
 	| "transcript";
 
 const MP4_EXPORT_SHORT_SIDES = {
@@ -729,7 +726,6 @@ export function SettingsPanel({
 		{ id: "layout", label: t("layout.title"), icon: LayoutPanelTop, disabled: !hasWebcam },
 		{ id: "timeline", label: t("timeline.title"), icon: Brackets },
 		{ id: "transcript", label: tEditor("transcript.title"), icon: FileText },
-		{ id: "terminal", label: tEditor("terminal.title"), icon: Terminal },
 		...(hasCursorPanel
 			? [
 					{
@@ -1031,15 +1027,6 @@ export function SettingsPanel({
 							projectPath={projectPath}
 							onRemoveRanges={onRemoveTimelineRanges ?? (() => null)}
 						/>
-					</div>
-				) : activePanelMode === "terminal" && !hasTimelineSelection ? (
-					<div className="flex min-h-0 flex-1 flex-col">
-						<div className="flex items-center justify-between border-b border-border px-3 py-2.5">
-							<span className="text-sm font-semibold text-foreground">{activeModeLabel}</span>
-						</div>
-						<div className="min-h-0 flex-1 p-1.5">
-							<ClaudeTerminal />
-						</div>
 					</div>
 				) : (
 					<div className="flex-1 overflow-y-auto custom-scrollbar p-3 pb-0">
