@@ -134,6 +134,53 @@ assert(
 	"the error must name the failing op and hint valid ids",
 );
 
+// ops-fuzz: `edit validate` — the shared schema gate. Fixture validates clean;
+// a corrupt file (duplicate id + inverted source window) fails with precise,
+// path-addressed messages; the SAME validator fronts every other subcommand.
+const validateOut = run("edit", "validate", project);
+assert(/0 errors/.test(validateOut), "the fixture project must validate with 0 errors");
+const corrupt = join(dir, "corrupt.foxscreen");
+writeFileSync(
+	corrupt,
+	JSON.stringify({
+		version: 2,
+		editor: { zoomRegions: [], trimRegions: [] },
+		timelineClips: [
+			{ id: "c1", assetId: "a", name: "a", sourcePath: "/a.mp4", trackIndex: 0, startSec: 0, inSec: 5, outSec: 2 },
+			{ id: "c1", assetId: "a", name: "a", sourcePath: "/a.mp4", trackIndex: 0, startSec: 10, inSec: 0, outSec: 3 },
+		],
+	}),
+);
+const corruptRun = spawnSync("bun", [...CLI, "edit", "validate", corrupt], { encoding: "utf8" });
+assert(corruptRun.status !== 0, "validate must exit non-zero on a corrupt project");
+const corruptText = corruptRun.stdout + corruptRun.stderr;
+assert(/outSec \(2\) must be > inSec \(5\)/.test(corruptText), "validate must report the inverted window");
+assert(/duplicate clip id "c1"/.test(corruptText), "validate must report the duplicate id");
+assert(/timelineClips\[0\]\.outSec/.test(corruptText), "the issue path must name the offending clip");
+const corruptJsonRun = spawnSync("bun", [...CLI, "edit", "validate", corrupt, "--json"], {
+	encoding: "utf8",
+});
+assert(corruptJsonRun.status !== 0, "validate --json must exit non-zero on errors");
+const corruptJson = JSON.parse(corruptJsonRun.stdout);
+assert(
+	corruptJson.ok === false && corruptJson.errors.length >= 2,
+	`validate --json must report ok:false with >=2 errors, got ${corruptJsonRun.stdout}`,
+);
+// The refactored loadEditorProject means EVERY subcommand rejects the corrupt
+// file at load with the same precise message — and writes nothing.
+const corruptApplyOut = join(dir, "corrupt-apply-should-not-exist.foxscreen");
+const corruptApply = spawnSync(
+	"bun",
+	[...CLI, "edit", "apply", corrupt, ops, "--out", corruptApplyOut],
+	{ encoding: "utf8" },
+);
+assert(corruptApply.status !== 0, "edit apply on a corrupt project must exit non-zero");
+assert(
+	/duplicate clip id "c1"/.test(corruptApply.stderr),
+	"edit apply must fail at load with the validator's precise message",
+);
+assert(!existsSync(corruptApplyOut), "edit apply on a corrupt project must write nothing");
+
 // firstcut --timeline: the keep/cut → clip-timeline bridge must write a valid
 // editor project (contiguous clips from t=0, source windows preserved).
 const tlProject = join(dir, "firstcut-timeline.foxscreen");
@@ -1323,7 +1370,7 @@ assert(
 );
 
 console.log(
-	"cli edit smoke: inspect/apply/apply-json-delta/inspect-scope/fold-captions/snapshots/add-media/remove-media/atomicity/firstcut-timeline/remove-words/track-ops/markers/chapters/trim-suite/transition-types/av-linking/text-animations" +
+	"cli edit smoke: inspect/apply/apply-json-delta/inspect-scope/fold-captions/snapshots/add-media/remove-media/atomicity/validate/firstcut-timeline/remove-words/track-ops/markers/chapters/trim-suite/transition-types/av-linking/text-animations" +
 		(hasFfmpeg ? "/render/fcpxml" : "") +
 		(hasFfmpeg ? "/remove-silence/duck/inspect-audio/probe/render-presets/frame" : "") +
 		(hasFfmpeg ? "/detect-beats/snap-beats" : "") +

@@ -87,7 +87,6 @@ import {
 } from "./trackModel";
 import {
 	clipsOverlap,
-	genTransitionId,
 	overlapWindow,
 	TRANSITION_KINDS,
 	type Transition,
@@ -1259,6 +1258,15 @@ function applyOne(
 					`speed must be within [${MIN_CLIP_SPEED}, ${MAX_CLIP_SPEED}], got ${patch.speed}`,
 				);
 			}
+			// Speed rescales the TIMELINE span ((outSec−inSec)/speed) — the same
+			// MIN_CLIP_LENGTH floor trim/split enforce must hold here too, or a
+			// fast clip silently degenerates below the model's minimum span.
+			if (patch.speed !== undefined && (clip.outSec - clip.inSec) / patch.speed < MIN_CLIP_LENGTH) {
+				throw new TimelineOpError(
+					i,
+					`speed ${patch.speed} leaves clip "${clip.id}" ${((clip.outSec - clip.inSec) / patch.speed).toFixed(3)}s on the timeline — below the ${MIN_CLIP_LENGTH}s minimum (trim less or slow down)`,
+				);
+			}
 			if (patch.effects !== undefined && patch.effects !== null) {
 				const FX_MAX: Record<string, number> = { blur: 100, vignette: 1, grain: 1 };
 				for (const [k, v] of Object.entries(patch.effects) as Array<[string, number | undefined]>) {
@@ -1467,7 +1475,9 @@ function applyOne(
 			const removedClipIds = state.clips
 				.filter((c) => c.trackIndex === op.trackIndex)
 				.map((c) => c.id);
-			const clips = reindexClipsForRemovedTrack(state.clips, op.trackIndex);
+			// dissolveSingletons: dropping a lane can consume one member of a link
+			// group, stranding the survivor (found by the fuzz harness).
+			const clips = dissolveSingletons(reindexClipsForRemovedTrack(state.clips, op.trackIndex));
 			const tracks = removeTrack(state.tracks, op.trackIndex);
 			const transitions = state.transitions.filter(
 				(t) => !removedClipIds.includes(t.fromClipId) && !removedClipIds.includes(t.toClipId),
@@ -1663,7 +1673,11 @@ function applyOne(
 				throw new TimelineOpError(i, `durationSec must be > 0 (got ${op.durationSec})`);
 			}
 			const transition: Transition = {
-				id: op.id ?? genTransitionId(),
+				// Mint via the batch's makeId — genTransitionId() is time-based, and a
+				// wall-clock id inside the executor breaks applyTimelineOps' determinism
+				// contract (same input + same makeId ⇒ same output; the fuzz suite
+				// replays recorded batches and caught this).
+				id: op.id ?? makeId(),
 				fromClipId: from.id,
 				toClipId: to.id,
 			};

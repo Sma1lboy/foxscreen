@@ -22,3 +22,4 @@ export * from "./textAnimation";
 export * from "./textModel";
 export * from "./trackModel";
 export * from "./transitionModel";
+export * from "./validateProjectFile";

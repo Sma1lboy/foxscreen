@@ -76,6 +76,7 @@ import {
 	cmdEditReorderTracks,
 	cmdEditSync,
 	cmdEditUnlink,
+	cmdEditValidate,
 	EDIT_OPS_HELP,
 	parseDuckAmount,
 	writeFreshEditorProject,
@@ -251,6 +252,7 @@ Usage:
       [--range start:end] [--clips id,id] [--track n,n] [--fold-captions] [--fold-gap 0.5] [--no-gaps]
   foxscreen edit apply        <project.foxscreen> <ops.json> [--out <project.foxscreen>] [--json]
       # --json emits the clip-id delta (added/removed/changed) for the mutate→verify loop
+  foxscreen edit validate     <project.foxscreen> [--json] [--strict]   # schema 校验(精确 path 报错;--strict 把 warning 也算失败)
   foxscreen edit ops
   foxscreen edit add-media    <project.foxscreen> <sourcePath> [--name x] [--duration secs]
       [--origin <kind>:<composition path>] [--no-probe] [--peaks N] [--out p]
@@ -422,6 +424,12 @@ async function main(): Promise<void> {
 					foldCaptions: args.includes("--fold-captions"),
 					foldGap,
 					noGaps: args.includes("--no-gaps"),
+				});
+			}
+			if (sub === "validate" && args[0]) {
+				return cmdEditValidate(args[0], {
+					json: args.includes("--json"),
+					strict: args.includes("--strict"),
 				});
 			}
 			if (sub === "apply" && args[0] && args[1]) {

@@ -153,6 +153,15 @@ describe("applyTimelineOps — clip speed", () => {
 			TimelineOpError,
 		);
 	});
+
+	it("setClip rejects a speed that leaves the timeline span under MIN_CLIP_LENGTH", () => {
+		// 0.3s of source at 4x = 0.075s on the timeline — below the same floor
+		// trim/split enforce (found by the fuzz harness).
+		const s = state({ clips: [clip({ inSec: 0, outSec: 0.3 })] });
+		expect(() => apply(s, { op: "setClip", clipId: "c1", patch: { speed: 4 } })).toThrow(
+			/below the .*minimum/,
+		);
+	});
 	it("addClip carries speed; timeline placement uses the sped-up duration", () => {
 		const { state: next } = apply(
 			state(),
@@ -1242,6 +1251,15 @@ describe("applyTimelineOps — linkClips / unlinkClips", () => {
 		expect(() => apply(avState(), { op: "linkClips", clipIds: ["v", "a"], groupId: "" })).toThrow(
 			/groupId must be a non-empty string/,
 		);
+	});
+
+	it("removeTrack that consumes one member dissolves the stranded survivor", () => {
+		// v on track 0, a on track 1, linked; removing track 1 kills a — v must
+		// come out of the (now 1-member) group. Found by the fuzz harness.
+		const s = linked();
+		const { state: next } = apply(s, { op: "removeTrack", trackIndex: 1 });
+		expect(next.clips.find((c) => c.id === "a")).toBeUndefined();
+		expect(next.clips.find((c) => c.id === "v")?.linkGroupId).toBeUndefined();
 	});
 
 	it("rippleDeleteRanges that consumes one member dissolves the stranded survivor", () => {

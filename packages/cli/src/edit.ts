@@ -23,7 +23,6 @@ import {
 	clipHandles,
 	clipSourceTimeAt,
 	clipsTotalDuration,
-	defaultTracksForClips,
 	diffClips,
 	foldCaptionGroups,
 	KARAOKE_PRESETS,
@@ -44,6 +43,7 @@ import {
 	type Transition,
 	timelineToFcpxml,
 	trackGaps,
+	validateProjectFile,
 	type WordTiming,
 } from "@foxscreen/cutti-core/timeline";
 import { loadBeatAnalysis, snapRangesToBeats } from "./beats";
@@ -169,26 +169,94 @@ export async function writeFreshEditorProject(
 	await writeFile(outPath, JSON.stringify(project, null, 2), "utf8");
 }
 
+/** Joined error lines of a failed validation, ready to throw. */
+function validationErrorText(issues: ReturnType<typeof validateProjectFile>["issues"]): string {
+	return issues
+		.filter((i) => i.severity === "error")
+		.map((i) => `${i.path}: ${i.message}`)
+		.join("; ");
+}
+
 export async function loadEditorProject(path: string): Promise<EditorProjectFile> {
-	const data = JSON.parse(await readFile(path, "utf8")) as EditorProjectFile;
-	if (!data || typeof data !== "object") throw new Error(`${path}: not a JSON object`);
-	if (typeof data.editor !== "object" && !Array.isArray(data.timelineClips)) {
-		throw new Error(
-			`${path}: not a desktop editor project (no "editor" state or "timelineClips"). ` +
-				`Segment projects from firstcut/ai use \`foxscreen inspect/apply\` instead.`,
-		);
-	}
-	return data;
+	const data: unknown = JSON.parse(await readFile(path, "utf8"));
+	// One shared, tested schema gate in front of EVERY edit subcommand — a
+	// malformed project fails at load with the same precise, path-addressed
+	// messages `edit validate` prints (warnings never block loading).
+	const res = validateProjectFile(data);
+	if (!res.ok) throw new Error(`${path}: ${validationErrorText(res.issues)}`);
+	return data as EditorProjectFile;
 }
 
 export function timelineStateOf(data: EditorProjectFile): TimelineState {
-	const clips = data.timelineClips ?? [];
-	return {
-		clips,
-		tracks: data.tracks && data.tracks.length > 0 ? data.tracks : defaultTracksForClips(clips),
-		transitions: data.transitions ?? [],
-		markers: data.markers ?? [],
-	};
+	const res = validateProjectFile(data);
+	if (!res.ok || !res.state) throw new Error(validationErrorText(res.issues));
+	return res.state;
+}
+
+/**
+ * `edit validate` — schema-check a project file without loading or writing
+ * anything. Prints one line per issue (`✗` error / `⚠` warning) with the
+ * agent-addressable path, or `{ ok, errors, warnings }` with `--json`. Exit 1
+ * on any error; `--strict` promotes warnings to failures (CI use) while the
+ * default keeps quirky-but-loadable projects passing.
+ */
+export async function cmdEditValidate(
+	projectPath: string,
+	opts: { json: boolean; strict: boolean },
+): Promise<void> {
+	let data: unknown;
+	try {
+		data = JSON.parse(await readFile(projectPath, "utf8"));
+	} catch (e) {
+		if (e instanceof SyntaxError) {
+			const issue = { path: "(file)", message: `invalid JSON: ${e.message}` };
+			if (opts.json) {
+				console.log(JSON.stringify({ ok: false, errors: [issue], warnings: [] }, null, 2));
+			} else {
+				console.log(`  ✗ ${issue.path}: ${issue.message}`);
+				console.log("1 errors, 0 warnings");
+			}
+			process.exitCode = 1;
+			return;
+		}
+		throw e; // unreadable file etc. — the normal CLI error path
+	}
+	const res = validateProjectFile(data);
+	const errors = res.issues.filter((i) => i.severity === "error");
+	const warnings = res.issues.filter((i) => i.severity === "warning");
+	const failed = errors.length > 0 || (opts.strict && warnings.length > 0);
+	if (opts.json) {
+		console.log(
+			JSON.stringify(
+				{
+					// `ok` mirrors the exit code — under --strict warnings fail too, so
+					// a JSON consumer keying off `ok` never misses a strict failure.
+					ok: !failed,
+					...(opts.strict ? { strict: true } : {}),
+					errors: errors.map(({ path, message }) => ({ path, message })),
+					warnings: warnings.map(({ path, message }) => ({ path, message })),
+				},
+				null,
+				2,
+			),
+		);
+	} else {
+		for (const i of res.issues) {
+			console.log(`  ${i.severity === "error" ? "✗" : "⚠"} ${i.path}: ${i.message}`);
+		}
+		if (res.ok) {
+			const state = res.state;
+			console.log(
+				`  ✓ ${projectPath} — ${state?.clips.length ?? 0} clips, ${state?.tracks.length ?? 0} tracks, ` +
+					`${state?.transitions.length ?? 0} transitions, ${state?.markers.length ?? 0} markers`,
+			);
+		}
+		console.log(
+			`${errors.length} errors, ${warnings.length} warnings` +
+				(failed && errors.length === 0 ? " (--strict: warnings fail)" : ""),
+		);
+	}
+	if (failed) process.exitCode = 1;
 }
 
 /**
@@ -2124,6 +2192,9 @@ Token-economy read/verify loop (chain without re-dumping the whole timeline):
       [--clips <id,id…>] [--track <n,n…>]   # scope to ids / lanes (AND); unknown id lists valid ids
       [--fold-captions] [--fold-gap 0.5]    # collapse adjacent same-track text clips into captionGroups
       [--no-gaps]               # omit per-track gap arrays
+  foxscreen edit validate <p> [--json] [--strict]   # schema-check a project file: one line per issue
+      # with a precise path (timelineClips[3].outSec …); warnings (dangling transition, off-lane clip)
+      # never block — --strict promotes them to failures; exit 1 on errors, nothing is written.
 
 Semantic commands built on these ops (prefer them over hand-computing ranges):
   foxscreen edit remove-words   <project> <transcript.json> --match "um,uh" | --indices "3,7,12-18"
