@@ -85,6 +85,19 @@
 	"terminal": {
 		"title": "Terminal"
 	},
+	"transcript": {
+		"title": "Transcription",
+		"sourceLabel": "Source",
+		"emptyTitle": "Aucune transcription",
+		"emptyHint": "Lancez la transcription pour générer un transcript.json à côté du fichier de projet, puis modifiez mot par mot ici.",
+		"tauriOnly": "La lecture de la transcription nécessite l'application de bureau (Tauri).",
+		"reload": "Recharger",
+		"clearFillers": "Supprimer toutes les hésitations",
+		"deleteSelected": "Supprimer la sélection ({{count}})",
+		"stats": "{{words}} mots · {{duration}}",
+		"alreadyCut": "Les mots sélectionnés sont déjà coupés de la timeline.",
+		"opError": "Échec de la suppression : {{message}}"
+	},
 	"grid": {
 		"dragBlock": "Glisser pour réorganiser le bloc"
 	},

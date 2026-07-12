@@ -85,6 +85,19 @@
 	"terminal": {
 		"title": "Terminal"
 	},
+	"transcript": {
+		"title": "Bản chép lời",
+		"sourceLabel": "Nguồn",
+		"emptyTitle": "Chưa có bản chép lời",
+		"emptyHint": "Chạy phiên âm để tạo transcript.json bên cạnh tệp dự án, rồi chỉnh sửa theo từng từ tại đây.",
+		"tauriOnly": "Đọc bản chép lời yêu cầu ứng dụng máy tính (Tauri).",
+		"reload": "Tải lại",
+		"clearFillers": "Xóa hết từ đệm",
+		"deleteSelected": "Xóa mục đã chọn ({{count}})",
+		"stats": "{{words}} từ · {{duration}}",
+		"alreadyCut": "Các từ đã chọn đã bị cắt khỏi dòng thời gian.",
+		"opError": "Xóa thất bại: {{message}}"
+	},
 	"grid": {
 		"dragBlock": "Kéo để sắp xếp lại khối"
 	},

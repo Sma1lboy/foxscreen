@@ -85,6 +85,19 @@
 	"terminal": {
 		"title": "Terminal"
 	},
+	"transcript": {
+		"title": "Deşifre",
+		"sourceLabel": "Kaynak",
+		"emptyTitle": "Deşifre yok",
+		"emptyHint": "Proje dosyanızın yanında bir transcript.json oluşturmak için deşifreyi çalıştırın, ardından burada kelime kelime düzenleyin.",
+		"tauriOnly": "Deşifreyi okumak masaüstü uygulamasını (Tauri) gerektirir.",
+		"reload": "Yeniden yükle",
+		"clearFillers": "Tüm dolgu sözcüklerini temizle",
+		"deleteSelected": "Seçilenleri sil ({{count}})",
+		"stats": "{{words}} kelime · {{duration}}",
+		"alreadyCut": "Seçilen kelimeler zaman çizelgesinden zaten kesildi.",
+		"opError": "Silme başarısız: {{message}}"
+	},
 	"grid": {
 		"dragBlock": "Bloğu yeniden düzenlemek için sürükleyin"
 	},

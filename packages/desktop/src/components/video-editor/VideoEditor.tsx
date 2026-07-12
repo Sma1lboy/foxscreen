@@ -737,6 +737,33 @@ export default function VideoEditor() {
 	const ts = useScopedT("settings");
 	const availableLocales = getAvailableLocales();
 
+	// Transcript panel channel: remove word-derived timeline ranges as ONE atomic
+	// rippleDeleteRanges (one undo step). Locked lanes / invalid ops surface as an
+	// i18n'd message the panel shows inline. Returns null on success.
+	const handleRemoveTimelineRanges = useCallback(
+		(ranges: Array<[number, number]>): string | null => {
+			if (ranges.length === 0) return null;
+			// Compute the op result up front so an invalid op (e.g. locked lane) is
+			// caught cleanly and no history entry is created on failure.
+			let next: ReturnType<typeof applyTimelineOps>;
+			try {
+				next = applyTimelineOps({ clips, tracks, transitions, markers: [] }, [
+					{ op: "rippleDeleteRanges", ranges },
+				]);
+			} catch (e) {
+				const message = e instanceof Error ? e.message : String(e);
+				return t("transcript.opError", { message });
+			}
+			pushState({
+				timelineClips: next.state.clips,
+				tracks: next.state.tracks,
+				transitions: next.state.transitions,
+			});
+			return null;
+		},
+		[clips, tracks, transitions, pushState, t],
+	);
+
 	const nextAnnotationIdRef = useRef(1);
 	const nextAnnotationZIndexRef = useRef(1);
 	const isAutoCaptioningRef = useRef(false);
@@ -4174,6 +4201,9 @@ export default function VideoEditor() {
 											selectedClipCount={selectedClipIds.length}
 											onSelectedClipsChange={handleSelectedClipsChange}
 											onSelectedClipsDelete={handleDeleteSelectedClips}
+											timelineClips={clips}
+											projectPath={currentProjectPath}
+											onRemoveTimelineRanges={handleRemoveTimelineRanges}
 										/>
 									</div>
 								</Panel>

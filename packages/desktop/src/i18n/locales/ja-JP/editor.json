@@ -85,6 +85,19 @@
 	"terminal": {
 		"title": "ターミナル"
 	},
+	"transcript": {
+		"title": "文字起こし",
+		"sourceLabel": "ソース",
+		"emptyTitle": "文字起こしがありません",
+		"emptyHint": "文字起こしを実行してプロジェクトファイルの隣に transcript.json を生成すると、ここで単語ごとに編集できます。",
+		"tauriOnly": "文字起こしの読み込みにはデスクトップ版(Tauri)が必要です。",
+		"reload": "再読み込み",
+		"clearFillers": "フィラーをすべて削除",
+		"deleteSelected": "選択を削除 ({{count}})",
+		"stats": "{{words}} 語 · {{duration}}",
+		"alreadyCut": "選択した単語はすでにタイムラインからカットされています。",
+		"opError": "削除に失敗しました: {{message}}"
+	},
 	"grid": {
 		"dragBlock": "ドラッグしてブロックを並べ替え"
 	},

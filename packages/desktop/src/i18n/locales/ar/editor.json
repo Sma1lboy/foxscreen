@@ -85,6 +85,19 @@
 	"terminal": {
 		"title": "الطرفية"
 	},
+	"transcript": {
+		"title": "النص المكتوب",
+		"sourceLabel": "المصدر",
+		"emptyTitle": "لا يوجد نص",
+		"emptyHint": "شغّل التفريغ لإنشاء transcript.json بجوار ملف المشروع، ثم حرّر كلمة بكلمة هنا.",
+		"tauriOnly": "قراءة النص تتطلب تطبيق سطح المكتب (Tauri).",
+		"reload": "إعادة التحميل",
+		"clearFillers": "إزالة كل الكلمات الحشوية",
+		"deleteSelected": "حذف المحدد ({{count}})",
+		"stats": "{{words}} كلمة · {{duration}}",
+		"alreadyCut": "الكلمات المحددة مقطوعة بالفعل من الخط الزمني.",
+		"opError": "فشل الحذف: {{message}}"
+	},
 	"grid": {
 		"dragBlock": "اسحب لإعادة ترتيب الكتلة"
 	},

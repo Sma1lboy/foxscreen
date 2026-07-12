@@ -23,5 +23,6 @@ export * from "./textAnimation";
 export * from "./textModel";
 export * from "./textPresets";
 export * from "./trackModel";
+export * from "./transcriptEdit";
 export * from "./transitionModel";
 export * from "./validateProjectFile";

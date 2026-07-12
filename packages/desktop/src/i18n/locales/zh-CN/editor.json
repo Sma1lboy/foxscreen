@@ -85,6 +85,19 @@
 	"terminal": {
 		"title": "终端"
 	},
+	"transcript": {
+		"title": "转写",
+		"sourceLabel": "来源",
+		"emptyTitle": "暂无转写",
+		"emptyHint": "运行转写为项目生成 transcript.json（放在项目文件旁),即可在这里逐词点删。",
+		"tauriOnly": "转写读取需要桌面版(Tauri)。",
+		"reload": "重新加载",
+		"clearFillers": "清掉全部口头禅",
+		"deleteSelected": "删除选中词 ({{count}})",
+		"stats": "{{words}} 词 · {{duration}}",
+		"alreadyCut": "选中的词已从时间线剪除。",
+		"opError": "删除失败:{{message}}"
+	},
 	"grid": {
 		"dragBlock": "拖动以重新排列区块"
 	},

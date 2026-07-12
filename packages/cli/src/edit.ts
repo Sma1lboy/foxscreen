@@ -35,6 +35,7 @@ import {
 	MAX_CLIP_VOLUME,
 	makeTrack,
 	markerEndSec,
+	normalizeWord,
 	type PersistableSequence,
 	padRanges,
 	resolveMarker,
@@ -787,11 +788,6 @@ export function resolveSourcePath(clips: TimelineClip[], explicit?: string): str
 			? "the timeline has no clips — nothing to edit"
 			: `the timeline uses ${paths.length} sources — pass --source <path>. Sources:\n  ${paths.join("\n  ")}`,
 	);
-}
-
-/** Lowercased, punctuation/whitespace-stripped token for word-face matching. */
-function normalizeWord(text: string): string {
-	return text.toLowerCase().replace(/[^\p{L}\p{N}']+/gu, "");
 }
 
 /** Parse "3,7,12-18" into segment indices (spans inclusive). */

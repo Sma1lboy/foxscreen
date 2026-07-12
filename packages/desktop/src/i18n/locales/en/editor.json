@@ -85,6 +85,19 @@
 	"terminal": {
 		"title": "Terminal"
 	},
+	"transcript": {
+		"title": "Transcript",
+		"sourceLabel": "Source",
+		"emptyTitle": "No transcript",
+		"emptyHint": "Run transcribe to generate a transcript.json next to your project file, then edit word-by-word here.",
+		"tauriOnly": "Reading the transcript requires the desktop app (Tauri).",
+		"reload": "Reload",
+		"clearFillers": "Clear all fillers",
+		"deleteSelected": "Delete selected ({{count}})",
+		"stats": "{{words}} words · {{duration}}",
+		"alreadyCut": "The selected words are already cut from the timeline.",
+		"opError": "Delete failed: {{message}}"
+	},
 	"grid": {
 		"dragBlock": "Drag to rearrange block"
 	},

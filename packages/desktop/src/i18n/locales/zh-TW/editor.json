@@ -85,6 +85,19 @@
 	"terminal": {
 		"title": "終端"
 	},
+	"transcript": {
+		"title": "轉寫",
+		"sourceLabel": "來源",
+		"emptyTitle": "尚無轉寫",
+		"emptyHint": "執行轉寫為專案產生 transcript.json(放在專案檔旁),即可在此逐字點刪。",
+		"tauriOnly": "讀取轉寫需要桌面版(Tauri)。",
+		"reload": "重新載入",
+		"clearFillers": "清掉全部口頭禪",
+		"deleteSelected": "刪除選取詞 ({{count}})",
+		"stats": "{{words}} 詞 · {{duration}}",
+		"alreadyCut": "選取的詞已從時間軸剪除。",
+		"opError": "刪除失敗:{{message}}"
+	},
 	"grid": {
 		"dragBlock": "拖曳以重新排列區塊"
 	},

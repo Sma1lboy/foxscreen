@@ -4,6 +4,7 @@ import {
 	Brackets,
 	Crop,
 	Download,
+	FileText,
 	Film,
 	Image,
 	Info,
@@ -74,6 +75,7 @@ import { BLUR_REGIONS_ENABLED } from "./featureFlags";
 import { KeyboardShortcutsHelp } from "./KeyboardShortcutsHelp";
 import { type MediaAsset, MediaBin } from "./MediaBin";
 import { StyleGalleryPanel } from "./StyleGalleryPanel";
+import { TranscriptPanel } from "./TranscriptPanel";
 import type { TimelineClip } from "./timeline/clipModel";
 import type {
 	AnnotationRegion,
@@ -379,6 +381,12 @@ interface SettingsPanelProps {
 	onApplyTextAnimation?: (anim: TextAnimation) => void;
 	onSetSessionCaptionAnimation?: (anim: TextAnimation) => void;
 	onApplyMotionGraphics?: (templateId: MotionGraphicsTemplateId) => void;
+	/** All timeline clips — drives the transcript panel's word liveness / source resolution. */
+	timelineClips?: TimelineClip[];
+	/** Loaded project file path — locates the transcript.json sidecar. */
+	projectPath?: string | null;
+	/** Remove timeline ranges as one atomic rippleDeleteRanges (one undo step); returns an error message or null. */
+	onRemoveTimelineRanges?: (ranges: Array<[number, number]>) => string | null;
 }
 
 export default SettingsPanel;
@@ -401,7 +409,8 @@ type SettingsPanelMode =
 	| "cursor"
 	| "export"
 	| "timeline"
-	| "terminal";
+	| "terminal"
+	| "transcript";
 
 const MP4_EXPORT_SHORT_SIDES = {
 	medium: 720,
@@ -546,6 +555,9 @@ export function SettingsPanel({
 	onApplyTextAnimation,
 	onSetSessionCaptionAnimation,
 	onApplyMotionGraphics,
+	timelineClips = [],
+	projectPath = null,
+	onRemoveTimelineRanges,
 }: SettingsPanelProps) {
 	const t = useScopedT("settings");
 	const tEditor = useScopedT("editor");
@@ -716,6 +728,7 @@ export function SettingsPanel({
 		{ id: "effects", label: t("effects.title"), icon: SlidersHorizontal },
 		{ id: "layout", label: t("layout.title"), icon: LayoutPanelTop, disabled: !hasWebcam },
 		{ id: "timeline", label: t("timeline.title"), icon: Brackets },
+		{ id: "transcript", label: tEditor("transcript.title"), icon: FileText },
 		{ id: "terminal", label: tEditor("terminal.title"), icon: Terminal },
 		...(hasCursorPanel
 			? [
@@ -1006,6 +1019,17 @@ export function SettingsPanel({
 							onSelect={onMediaSelect ?? (() => undefined)}
 							onRemove={onMediaRemove ?? (() => undefined)}
 							onImportPaths={onMediaImportPaths ?? (() => undefined)}
+						/>
+					</div>
+				) : activePanelMode === "transcript" && !hasTimelineSelection ? (
+					<div className="flex min-h-0 flex-1 flex-col">
+						<div className="flex items-center justify-between border-b border-border px-3 py-2.5">
+							<span className="text-sm font-semibold text-foreground">{activeModeLabel}</span>
+						</div>
+						<TranscriptPanel
+							clips={timelineClips}
+							projectPath={projectPath}
+							onRemoveRanges={onRemoveTimelineRanges ?? (() => null)}
 						/>
 					</div>
 				) : activePanelMode === "terminal" && !hasTimelineSelection ? (

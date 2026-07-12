@@ -85,6 +85,19 @@
 	"terminal": {
 		"title": "터미널"
 	},
+	"transcript": {
+		"title": "전사",
+		"sourceLabel": "소스",
+		"emptyTitle": "전사 없음",
+		"emptyHint": "전사를 실행해 프로젝트 파일 옆에 transcript.json을 생성하면 여기서 단어 단위로 편집할 수 있습니다.",
+		"tauriOnly": "전사 읽기는 데스크톱 앱(Tauri)이 필요합니다.",
+		"reload": "다시 불러오기",
+		"clearFillers": "필러 단어 모두 제거",
+		"deleteSelected": "선택 삭제 ({{count}})",
+		"stats": "{{words}} 단어 · {{duration}}",
+		"alreadyCut": "선택한 단어는 이미 타임라인에서 잘렸습니다.",
+		"opError": "삭제 실패: {{message}}"
+	},
 	"grid": {
 		"dragBlock": "드래그하여 블록 재배치"
 	},
