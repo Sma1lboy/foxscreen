@@ -166,6 +166,24 @@ $CLI edit apply <project.foxscreen> <ops.json> [--out <edited.foxscreen>]
   lane-scoped ripples and plain move/trim/split leave them put. `$CLI edit
   export-chapters <project> --format youtube|ffmpeg` emits chapters from
   kind:"chapter" markers.
+- A-V linking / clip groups: `$CLI edit link <project> <clipId> <clipId>…` (or
+  the `linkClips { clipIds }` op) groups clips so move / delete / rippleDelete /
+  trim on ONE member fans the same change out to every partner (a J-cut's audio
+  lead offset survives; a locked partner aborts the whole op; pass
+  `linked:false` on the op to edit just the target). `edit unlink <project>
+  (<clipId>… | --group <id>)` dissolves. Groups are derived from
+  `clip.linkGroupId` — 1-member groups auto-dissolve on every deleting path.
+- Karaoke / text animations: `setClip { textAnimation: { preset } }` on a text
+  clip — entrance fadeIn|popIn|slideUp, karaoke wordReveal|wordPop|wordCycle|
+  highlightPop|highlightBlock (karaoke needs `wordTimings`, clip-relative
+  seconds). One-shot from a transcript: `$CLI edit add-captions <project>
+  <transcript.json> --animate wordReveal [--highlight "#FFD900"]` writes both
+  the animation and mapped word timings. Renders in EXPORT (per-word draw);
+  preview shows plain text. Any edit that moves a text clip's left source edge
+  (split right-half / start-trim / range-cut) drops its wordTimings with a ⚠.
+- Validation: `$CLI edit validate <project> [--strict] [--json]` — pure schema
+  check with precise paths ("timelineClips[3].outSec: …"); `--strict` fails on
+  warnings too. Run it before editing a hand-authored/foreign project file.
 - Keyframes: `setKeyframes` animates volume/opacity/scale/rotationDeg/posX/
   posY (clip-relative seconds, linear|hold|smooth). Export applies them per
   frame; setClip on a property clears its animation.

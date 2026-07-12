@@ -75,6 +75,22 @@ keep/cut 初剪(启发式去口头禅 / 自带 key LLM)→ 标准 NLE 多轨时�
    ⑤ **transition-types** `Transition.kind`(crossfade/dip-to-black/wipe-left|right/slide-left|right)+ 可选 `durationSec`
    (锚在 overlap 中心裁窄,过宽 clamp+warn)+ `setTransition`;导出 `sequenceExporter` 按 kind 混合(wipe 硬边/slide 位移/dip 黑场),
    预览仍 export-only(时间线只标区间)。默认值(crossfade/未设 durationSec)存储与 inspect 皆省略,老项目 byte 不变。
+   **pro NLE wave-2(同一 recipe:纯 core + 单测 + 对抗验证)**:
+   ① **beat-detect** core `timeline/beats.ts` 纯 JS DSP(spectral flux onset + 自相关 BPM + downbeat 相位,零依赖)
+   → `edit detect-beats <media>` 出 beats.json sidecar(SOURCE 秒,类比 transcript.json);`remove-silence/remove-words`
+   加 `--snap-beats <beats.json> [--snap-tol 0.12]` 把剪点吸到节拍(snap 在源时间、映射前做)。无 op、无模型变更。
+   ② **av-linking** `TimelineClip.linkGroupId`(组 id 分布在 clip 上,组是派生的)+ `linkClips/unlinkClips` op;
+   move/delete/rippleDelete/trim 对整组扇出(同 delta,J-cut 偏移保留;锁轨伙伴 = 拒绝整批;`linked:false` 逃逸);
+   所有删除路径(deleteClip/rippleDeleteClip/rippleDeleteRanges/removeTrack)自动解散 1 人组。CLI `edit link/unlink`。
+   ③ **text-animations** `clip.textAnimation`(入场 fadeIn/popIn/slideUp + 卡拉 OK wordReveal/wordPop/wordCycle/
+   highlightPop/highlightBlock)+ `wordTimings`(clip 相对秒);`add-captions --animate <preset> [--highlight #hex]`
+   一键卡拉 OK 字幕(源词时间自动映射);导出逐词绘制,预览 export-only。**不变量**:任何移动 clip 左源边的编辑
+   (split 右半/start-trim/range-cut 幸存段)在纯层丢 wordTimings(ops 层额外 ⚠);typewriter/exit 推迟 wave3。
+   ④ **ops-fuzz** `ops.fuzz.test.ts`(fast-check,固定 seed 400 runs 进 gate,FUZZ_RUNS=N 环境变量做长狩猎)
+   数据驱动生成器覆盖全 op 面 + 8 不变量属性(原子性/id 唯一/无重叠/组≥2 人/marker 有限非负);
+   `timeline/validateProjectFile.ts` 纯校验器(精确 path+message)统一 loadEditorProject 的门 + `edit validate [--strict]`。
+   fuzzer 实战战果:挖出并修掉 setClip{speed} 可压穿 MIN_CLIP_LENGTH、addTransition 默认 id 用 Date.now() 破坏
+   executor 确定性(改走批 makeId)、removeTrack 孤儿化 link 组三个真 bug。
    **文本/字幕 clip**:`kind:"text"` 的 clip 是画在画面之上的 overlay(不参与视频排序/音频,无需跨轨
    合成)——`addText` op 放置、`setClip {text,textStyle}` 改写;`textStyle` 有 fontSize(1080p 基准随
    canvas 缩放)/color/背景 pill/anchorV(top|center|bottom 带)/bold/italic,位置用 posX/posY 相对带偏移。
@@ -268,6 +284,13 @@ bun run packages/cli/src/cli.ts edit add-markers <project.foxscreen> markers.jso
 bun run packages/cli/src/cli.ts edit export-chapters marked.foxscreen --format youtube   # kind:"chapter" 标记 → YouTube/ffmpeg 章节
 # trimClip {ripple:true} 顺移 / slipClip {clipId,bySec} 滑源窗 / inspect --json 的 handles;
 # addTransition {kind,durationSec} 六种转场 + setTransition —— 见 `edit ops`
+
+# wave-2 pro NLE
+bun run packages/cli/src/cli.ts edit detect-beats music.mp4 --out beats.json     # 节拍分析 sidecar(SOURCE 秒)
+bun run packages/cli/src/cli.ts edit remove-silence <p> --snap-beats beats.json --out tight.foxscreen   # 剪点吸节拍
+bun run packages/cli/src/cli.ts edit link <p> <clipA> <clipB> --out linked.foxscreen   # A-V 编组(move/delete/trim 整组联动)
+bun run packages/cli/src/cli.ts edit add-captions <p> t.json --animate wordReveal --out karaoke.foxscreen  # 卡拉OK字幕
+bun run packages/cli/src/cli.ts edit validate <p> --strict --json               # 项目文件 schema 校验(精确 path+message)
 
 # 出片(headless):代理渲染真 mp4(顶轨剪切+变速+音量;transform/字幕/多层要 GUI 导出)+ Resolve/FCP 互通
 bun run packages/cli/src/cli.ts edit render final.foxscreen --out final.mp4
