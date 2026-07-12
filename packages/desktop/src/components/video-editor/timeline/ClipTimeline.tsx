@@ -40,7 +40,8 @@ import {
 	splitClipAt,
 	type TimelineClip,
 } from "./clipModel";
-import { getThumbnail, getWaveformPeaks } from "./mediaPreview";
+import { type Filmstrip, filmstripTiles, tileCountForWidth, windowPeaks } from "./clipVisuals";
+import { getFilmstrip, getWaveformPeaks, type WaveformData } from "./mediaPreview";
 import { defaultTracksForClips, isTrackLocked, type TimelineTrack } from "./trackModel";
 import {
 	activeTransitions,
@@ -105,6 +106,13 @@ interface ClipTimelineProps {
 	snapEnabled: boolean;
 	/** Flip snapping (magnet button + View → Toggle Snapping). */
 	onToggleSnap: () => void;
+	/**
+	 * Library assets — audio clips read persisted `peaks`/`duration` from here
+	 * before falling back to a Web Audio decode.
+	 */
+	mediaAssets?: MediaAsset[];
+	/** Persist lazily-decoded peaks back onto the matching library asset. */
+	onAssetPeaks?: (sourcePath: string, peaks: number[], durationSec: number) => void;
 }
 
 /**
@@ -197,24 +205,6 @@ function snap(value: number, points: number[], pxPerSec: number): number {
 }
 
 /**
- * Build a mirrored waveform polygon (`points` for an SVG `<polygon>`) from peaks
- * in [0,1], in a `0 0 N 100` viewBox: a top contour across the buckets, then the
- * bottom contour back, both flared from the 50 midline.
- */
-function waveformPoints(peaks: number[]): string {
-	const mid = 50;
-	const amp = 46;
-	const top: string[] = [];
-	const bottom: string[] = [];
-	for (let i = 0; i < peaks.length; i++) {
-		const h = Math.max(0.02, peaks[i]) * amp;
-		top.push(`${i},${mid - h}`);
-		bottom.push(`${i},${mid + h}`);
-	}
-	return [...top, ...bottom.reverse()].join(" ");
-}
-
-/**
  * Clip-based multi-track timeline — the standard-NLE foundation. Renders a time
  * ruler, a playhead at `currentTime`, stacked track lanes, and clips as
  * draggable blocks. Direct manipulation: click a clip to select, drag its body
@@ -247,6 +237,8 @@ export const ClipTimeline = forwardRef<ClipTimelineHandle, ClipTimelineProps>(fu
 		onRemoveTransition,
 		snapEnabled,
 		onToggleSnap,
+		mediaAssets,
+		onAssetPeaks,
 	},
 	ref,
 ) {
@@ -338,12 +330,14 @@ export const ClipTimeline = forwardRef<ClipTimelineHandle, ClipTimelineProps>(fu
 		[setPxPerSec],
 	);
 
-	// Lazy, cached media previews keyed by source path: a poster frame for video
-	// clips, downsampled peaks for audio clips. Decoding is best-effort and may
-	// resolve null (headless/Tauri); render falls back to the solid block.
-	const [thumbs, setThumbs] = useState<Record<string, string | null>>({});
-	const [waveforms, setWaveforms] = useState<Record<string, number[] | null>>({});
-	const thumbReqRef = useRef<Set<string>>(new Set());
+	// Lazy, cached media previews keyed by source path: a coarse FILMSTRIP for
+	// video clips, full-asset peaks for audio clips. Decoding is per-asset and
+	// best-effort — it may resolve null (headless/Tauri) and each clip slices its
+	// own source window out of the shared strip/peaks; render falls back to the
+	// solid graphite block when neither is available.
+	const [filmstrips, setFilmstrips] = useState<Record<string, Filmstrip | null>>({});
+	const [waveforms, setWaveforms] = useState<Record<string, WaveformData | null>>({});
+	const stripReqRef = useRef<Set<string>>(new Set());
 	const waveReqRef = useRef<Set<string>>(new Set());
 
 	const trackKind = useCallback(
@@ -356,18 +350,27 @@ export const ClipTimeline = forwardRef<ClipTimelineHandle, ClipTimelineProps>(fu
 			if (trackKind(clip.trackIndex) === "audio") {
 				if (waveReqRef.current.has(clip.sourcePath)) continue;
 				waveReqRef.current.add(clip.sourcePath);
-				getWaveformPeaks(clip.sourcePath).then((peaks) => {
-					setWaveforms((prev) => ({ ...prev, [clip.sourcePath]: peaks }));
+				// Persisted library peaks win (survive reloads); decode is the
+				// fallback, and its result is offered back for persistence.
+				const asset = mediaAssets?.find((a) => a.path === clip.sourcePath);
+				if (asset?.peaks && asset.peaks.length > 0 && asset.duration && asset.duration > 0) {
+					const stored: WaveformData = { peaks: asset.peaks, durationSec: asset.duration };
+					setWaveforms((prev) => ({ ...prev, [clip.sourcePath]: stored }));
+					continue;
+				}
+				getWaveformPeaks(clip.sourcePath).then((wave) => {
+					setWaveforms((prev) => ({ ...prev, [clip.sourcePath]: wave }));
+					if (wave) onAssetPeaks?.(clip.sourcePath, wave.peaks, wave.durationSec);
 				});
-			} else {
-				if (thumbReqRef.current.has(clip.sourcePath)) continue;
-				thumbReqRef.current.add(clip.sourcePath);
-				getThumbnail(clip.sourcePath).then((data) => {
-					setThumbs((prev) => ({ ...prev, [clip.sourcePath]: data }));
+			} else if (clip.kind !== "text" && clip.kind !== "image") {
+				if (stripReqRef.current.has(clip.sourcePath)) continue;
+				stripReqRef.current.add(clip.sourcePath);
+				getFilmstrip(clip.sourcePath).then((strip) => {
+					setFilmstrips((prev) => ({ ...prev, [clip.sourcePath]: strip }));
 				});
 			}
 		}
-	}, [clips, trackKind]);
+	}, [clips, trackKind, mediaAssets, onAssetPeaks]);
 
 	const lanesRef = useRef<HTMLDivElement | null>(null);
 	const dragRef = useRef<DragState | null>(null);
@@ -931,10 +934,12 @@ export const ClipTimeline = forwardRef<ClipTimelineHandle, ClipTimelineProps>(fu
 										const width = Math.max(2, clipDuration(clip) * pxPerSec);
 										const isAudio = track.kind === "audio";
 										const isText = clip.kind === "text";
+										const isImage = clip.kind === "image";
 										const locked = track.locked;
-										const thumb = isAudio || isText ? null : thumbs[clip.sourcePath];
-										const peaks = isAudio ? waveforms[clip.sourcePath] : null;
+										const strip = isAudio || isText || isImage ? null : filmstrips[clip.sourcePath];
+										const wave = isAudio ? waveforms[clip.sourcePath] : null;
 										const speed = clipSpeed(clip);
+										const hasStrip = !!strip && strip.frames.length > 0;
 										return (
 											<div
 												key={clip.id}
@@ -961,29 +966,27 @@ export const ClipTimeline = forwardRef<ClipTimelineHandle, ClipTimelineProps>(fu
 													else onSelectClip(clip);
 												}}
 											>
-												{/* Video poster frame as a cover background. */}
-												{thumb && (
-													<img
-														src={thumb}
-														alt=""
-														draggable={false}
-														className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-80"
+												{/* Video filmstrip: the asset frames covering THIS clip's source
+												    window, drawn on an offscreen-backed canvas (redrawn only on
+												    window/zoom-bucket change, never on playhead ticks). */}
+												{hasStrip && strip && (
+													<ClipFilmstrip
+														strip={strip}
+														inSec={clip.inSec}
+														outSec={clip.outSec}
+														widthPx={width}
 													/>
 												)}
-												{/* Audio waveform from downsampled peaks. */}
-												{peaks && peaks.length > 0 && (
-													<svg
-														className="pointer-events-none absolute inset-0 h-full w-full text-[hsl(var(--audio))]"
-														viewBox={`0 0 ${peaks.length} 100`}
-														preserveAspectRatio="none"
-														aria-hidden="true"
-													>
-														<polygon
-															fill="currentColor"
-															fillOpacity={0.55}
-															points={waveformPoints(peaks)}
-														/>
-													</svg>
+												{/* Audio waveform: only the clip's own source-window slice of the
+												    full-asset peaks (trim/speed-aware), not the whole file. */}
+												{isAudio && wave && (
+													<ClipWaveform
+														peaks={wave.peaks}
+														durationSec={wave.durationSec}
+														inSec={clip.inSec}
+														outSec={clip.outSec}
+														widthPx={width}
+													/>
 												)}
 												{/* Left trim handle (hidden on locked lanes) */}
 												{!locked && (
@@ -994,7 +997,9 @@ export const ClipTimeline = forwardRef<ClipTimelineHandle, ClipTimelineProps>(fu
 												)}
 												<span
 													className={`pointer-events-none z-[1] mx-2 flex min-w-0 items-center gap-1 text-foreground ${
-														thumb ? "rounded bg-background/55 px-1 py-0.5 backdrop-blur-[1px]" : ""
+														hasStrip
+															? "rounded bg-background/55 px-1 py-0.5 backdrop-blur-[1px]"
+															: ""
 													}`}
 												>
 													{isText && (
@@ -1128,6 +1133,162 @@ export const ClipTimeline = forwardRef<ClipTimelineHandle, ClipTimelineProps>(fu
 		</div>
 	);
 });
+
+/**
+ * Video filmstrip painted onto a clip. The strip is per-ASSET; this draws only
+ * the tiles covering the clip's SOURCE window `[inSec, outSec)` (via the pure
+ * {@link filmstripTiles}), each tile the nearest captured frame. Speed is already
+ * folded into `widthPx` (speed rescales the clip's timeline width), so passing
+ * the raw source window is correct at any speed.
+ *
+ * PERF: the draw runs in an effect keyed on (strip identity | window | tile
+ * count) — never on the playhead — so scrub/drag/trim stay 60fps. Tile count
+ * buckets the zoom (see {@link tileCountForWidth}) so a small width change that
+ * doesn't add a tile skips the redraw entirely.
+ */
+/**
+ * Element width tracked via ResizeObserver so the draw effects re-key on real
+ * layout size — without this, a strip/peaks promise resolving while the lane is
+ * measured at 0 width would leave a 1px bitmap CSS-stretched forever.
+ */
+function useMeasuredWidth(ref: { current: HTMLCanvasElement | null }): number {
+	const [width, setWidth] = useState(0);
+	useEffect(() => {
+		const el = ref.current;
+		if (!el || typeof ResizeObserver === "undefined") return;
+		const ro = new ResizeObserver((entries) => {
+			const w = Math.round(entries[0]?.contentRect.width ?? 0);
+			setWidth((prev) => (prev === w ? prev : w));
+		});
+		ro.observe(el);
+		return () => ro.disconnect();
+	}, [ref]);
+	return width;
+}
+
+function ClipFilmstrip({
+	strip,
+	inSec,
+	outSec,
+	widthPx,
+}: {
+	strip: Filmstrip;
+	inSec: number;
+	outSec: number;
+	widthPx: number;
+}) {
+	const canvasRef = useRef<HTMLCanvasElement | null>(null);
+	const tileCount = tileCountForWidth(widthPx);
+	const measuredW = useMeasuredWidth(canvasRef);
+
+	useEffect(() => {
+		// measuredW re-keys the draw when real layout width lands (ResizeObserver).
+		void measuredW;
+		const canvas = canvasRef.current;
+		if (!canvas) return;
+		const rect = canvas.getBoundingClientRect();
+		const w = Math.max(1, Math.round(rect.width));
+		const h = Math.max(1, Math.round(rect.height));
+		const dpr = window.devicePixelRatio || 1;
+		canvas.width = Math.round(w * dpr);
+		canvas.height = Math.round(h * dpr);
+		const ctx = canvas.getContext("2d");
+		if (!ctx) return;
+		ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+		ctx.clearRect(0, 0, w, h);
+		const tiles = filmstripTiles(strip, inSec, outSec, tileCount);
+		for (const tile of tiles) {
+			const frame = strip.frames[tile.frameIndex];
+			if (!frame) continue;
+			const x = tile.xFrac * w;
+			// Overdraw each tile by 1px so sub-pixel gaps between tiles don't show.
+			const tw = tile.wFrac * w + 1;
+			try {
+				ctx.drawImage(frame, x, 0, tw, h);
+			} catch {
+				// A tainted/again-detached frame — skip; graphite shows through.
+			}
+		}
+	}, [strip, inSec, outSec, tileCount, measuredW]);
+
+	return (
+		<canvas
+			ref={canvasRef}
+			aria-hidden="true"
+			className="pointer-events-none absolute inset-0 h-full w-full opacity-85"
+		/>
+	);
+}
+
+/**
+ * Audio waveform for a clip: only the `[inSec, outSec)` slice of the asset's
+ * full peaks (via the pure {@link windowPeaks}), drawn as a mirrored fill in the
+ * gold `--audio` token. A trimmed clip shows its own slice — not the whole file
+ * stretched to fit. Redraws only on window/width/token change (effect, not
+ * playhead), same 60fps guarantee as the filmstrip.
+ */
+function ClipWaveform({
+	peaks,
+	durationSec,
+	inSec,
+	outSec,
+	widthPx,
+}: {
+	peaks: number[];
+	durationSec: number;
+	inSec: number;
+	outSec: number;
+	widthPx: number;
+}) {
+	const canvasRef = useRef<HTMLCanvasElement | null>(null);
+	const measuredW = useMeasuredWidth(canvasRef);
+	// One bucket per ~2px of clip width, capped — coarse enough to stay cheap,
+	// dense enough to read as a waveform.
+	const buckets = Math.max(1, Math.min(240, Math.round(widthPx / 2)));
+
+	useEffect(() => {
+		// measuredW re-keys the draw when real layout width lands (ResizeObserver).
+		void measuredW;
+		const canvas = canvasRef.current;
+		if (!canvas) return;
+		const rect = canvas.getBoundingClientRect();
+		const w = Math.max(1, Math.round(rect.width));
+		const h = Math.max(1, Math.round(rect.height));
+		const dpr = window.devicePixelRatio || 1;
+		canvas.width = Math.round(w * dpr);
+		canvas.height = Math.round(h * dpr);
+		const ctx = canvas.getContext("2d");
+		if (!ctx) return;
+		ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+		ctx.clearRect(0, 0, w, h);
+		const sliced = windowPeaks(peaks, durationSec, inSec, outSec, buckets);
+		if (sliced.length === 0) return;
+		// Resolve the gold audio token to a concrete color for canvas fill.
+		const audio = getComputedStyle(canvas).getPropertyValue("--audio").trim();
+		ctx.fillStyle = audio ? `hsl(${audio} / 0.55)` : "rgba(212,160,60,0.55)";
+		const mid = h / 2;
+		const amp = h * 0.46;
+		const dx = w / sliced.length;
+		ctx.beginPath();
+		ctx.moveTo(0, mid);
+		for (let i = 0; i < sliced.length; i++) {
+			ctx.lineTo(i * dx, mid - Math.max(0.02, sliced[i]) * amp);
+		}
+		for (let i = sliced.length - 1; i >= 0; i--) {
+			ctx.lineTo(i * dx, mid + Math.max(0.02, sliced[i]) * amp);
+		}
+		ctx.closePath();
+		ctx.fill();
+	}, [peaks, durationSec, inSec, outSec, buckets, measuredW]);
+
+	return (
+		<canvas
+			ref={canvasRef}
+			aria-hidden="true"
+			className="pointer-events-none absolute inset-0 h-full w-full"
+		/>
+	);
+}
 
 interface ToolButtonProps {
 	icon: ReactNode;

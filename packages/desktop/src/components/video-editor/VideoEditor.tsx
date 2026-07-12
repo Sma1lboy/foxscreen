@@ -359,6 +359,21 @@ export default function VideoEditor() {
 					],
 		);
 	}, []);
+	// Timeline waveforms decode lazily; persist the peaks onto the matching
+	// library asset so reopened projects skip the re-decode (mediaLibrary is
+	// saved with the project). Non-undoable by design, like all asset enrichment.
+	const handleAssetPeaks = useCallback(
+		(sourcePath: string, peaks: number[], durationSec: number) => {
+			setMediaAssets((prev) =>
+				prev.map((a) =>
+					a.path === sourcePath && (!a.peaks || a.peaks.length === 0)
+						? { ...a, peaks, duration: a.duration ?? durationSec }
+						: a,
+				),
+			);
+		},
+		[],
+	);
 	// `clips` (timelineClips) and `tracks` are read from the undo-stack present
 	// above; every mutation routes through pushState/updateState/replacePresent so
 	// clip + track edits are undoable. Clips are seeded from library assets and
@@ -4284,6 +4299,8 @@ export default function VideoEditor() {
 									onToggleClip={handleToggleClipSelection}
 									onMarqueeSelect={handleSelectClipIds}
 									onAddClip={handleAddClipFromBin}
+									mediaAssets={mediaAssets}
+									onAssetPeaks={handleAssetPeaks}
 								/>
 							</div>
 						</Panel>
