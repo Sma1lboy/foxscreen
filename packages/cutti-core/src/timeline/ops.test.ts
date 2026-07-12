@@ -1542,16 +1542,66 @@ describe("applyTimelineOps — text animations", () => {
 		expect(applied[0]).toContain("setClip t1");
 	});
 
-	it("setClip rejects an unknown preset listing all 8", () => {
+	it("setClip rejects an unknown preset listing all 9", () => {
 		expect(() =>
 			apply(state({ clips: [textClip()] }), {
 				op: "setClip",
 				clipId: "t1",
-				patch: { textAnimation: { preset: "typewriter" as never } },
+				patch: { textAnimation: { preset: "sparkle" as never } },
 			}),
 		).toThrow(
-			/preset must be one of: fadeIn, popIn, slideUp, wordReveal, wordPop, wordCycle, highlightPop, highlightBlock \(got "typewriter"\)/,
+			/preset must be one of: fadeIn, popIn, slideUp, typewriter, wordReveal, wordPop, wordCycle, highlightPop, highlightBlock \(got "sparkle"\)/,
 		);
+	});
+
+	it("setClip accepts typewriter (entrance slot — no karaoke warning, no wordTimings needed)", () => {
+		const { state: next, applied } = apply(state({ clips: [textClip()] }), {
+			op: "setClip",
+			clipId: "t1",
+			patch: { textAnimation: { preset: "typewriter" } },
+		});
+		expect(next.clips[0].textAnimation).toEqual({ preset: "typewriter" });
+		expect(applied[0]).not.toContain("⚠");
+	});
+
+	it("setClip stores textAnimation.out and null clears both slots", () => {
+		const s = state({ clips: [textClip()] });
+		const { state: withOut } = apply(s, {
+			op: "setClip",
+			clipId: "t1",
+			patch: { textAnimation: { preset: "typewriter", out: "fadeOut" } },
+		});
+		expect(withOut.clips[0].textAnimation).toEqual({ preset: "typewriter", out: "fadeOut" });
+		const { state: cleared } = apply(withOut, {
+			op: "setClip",
+			clipId: "t1",
+			patch: { textAnimation: null },
+		});
+		expect(cleared.clips[0].textAnimation).toBeUndefined();
+	});
+
+	it("setClip rejects an unknown out preset listing the exit enum", () => {
+		expect(() =>
+			apply(state({ clips: [textClip()] }), {
+				op: "setClip",
+				clipId: "t1",
+				patch: { textAnimation: { preset: "fadeIn", out: "vanish" as never } },
+			}),
+		).toThrow(/textAnimation\.out must be one of: fadeOut, popOut, slideDown \(got "vanish"\)/);
+	});
+
+	it("addText carries textAnimation.out and notes it", () => {
+		const { state: next, applied } = apply(state(), {
+			op: "addText",
+			text: "bye now",
+			startSec: 2,
+			endSec: 5,
+			trackIndex: 0,
+			textAnimation: { preset: "fadeIn", out: "slideDown" },
+		});
+		const added = next.clips[next.clips.length - 1];
+		expect(added.textAnimation).toEqual({ preset: "fadeIn", out: "slideDown" });
+		expect(applied[0]).toContain("+anim:fadeIn+out:slideDown");
 	});
 
 	it("setClip rejects rampSec out of [0.05, 2]", () => {

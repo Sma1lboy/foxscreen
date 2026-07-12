@@ -6,7 +6,7 @@ import { LAYOUT_NAMES, LAYOUT_TEMPLATES } from "./layouts";
 import { linkGroupIds } from "./linkModel";
 import { MARKER_KINDS } from "./markerModel";
 import { applyTimelineOps, type TimelineOp, TimelineOpError, type TimelineState } from "./ops";
-import { TEXT_ANIM_PRESETS } from "./textAnimation";
+import { TEXT_ANIM_OUT_PRESETS, TEXT_ANIM_PRESETS } from "./textAnimation";
 import { makeTrack } from "./trackModel";
 import { clipsOverlap, TRANSITION_KINDS } from "./transitionModel";
 
@@ -508,7 +508,15 @@ const OP_GENERATORS: Array<[TimelineOp["op"], OpGen]> = [
 				op: "setClip",
 				clipId: t.id,
 				patch: it.flag
-					? { textAnimation: { preset: TEXT_ANIM_PRESETS[it.alt % TEXT_ANIM_PRESETS.length] } }
+					? {
+							textAnimation: {
+								preset: TEXT_ANIM_PRESETS[it.alt % TEXT_ANIM_PRESETS.length],
+								// Sometimes attach a wave-3 exit preset so the out slot is fuzzed too.
+								...(it.alt % 3 === 0
+									? { out: TEXT_ANIM_OUT_PRESETS[it.sel % TEXT_ANIM_OUT_PRESETS.length] }
+									: {}),
+							},
+						}
 					: { textAnimation: null },
 			};
 		},

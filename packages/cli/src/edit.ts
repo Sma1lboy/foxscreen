@@ -33,8 +33,10 @@ import {
 	padRanges,
 	resolveMarker,
 	sourceRangesToTimeline,
+	TEXT_ANIM_OUT_PRESETS,
 	TEXT_ANIM_PRESETS,
 	type TextAnimation,
+	type TextAnimOutPreset,
 	type TextAnimPreset,
 	type TimelineClip,
 	type TimelineMarker,
@@ -1305,8 +1307,10 @@ export function groupCaptionSegments(
  * `--animate <preset>` adds a text animation to every caption clip; karaoke
  * presets also get per-clip `wordTimings` (each word's SOURCE span mapped to
  * the edited timeline, then made clip-relative — cut words simply produce no
- * timing, the survivors still animate). `--highlight #hex` alone implies
- * `highlightBlock`.
+ * timing, the survivors still animate). `typewriter` reveals per character
+ * and needs no word timings. `--highlight #hex` alone implies
+ * `highlightBlock`. `--exit <fadeOut|popOut|slideDown>` adds an out
+ * animation over the last rampSec of each caption (requires `--animate`).
  */
 export async function cmdEditAddCaptions(
 	projectPath: string,
@@ -1319,14 +1323,15 @@ export async function cmdEditAddCaptions(
 		source?: string;
 		animate?: string;
 		highlight?: string;
+		exit?: string;
 		outPath: string;
 	},
 ): Promise<void> {
 	let preset: TextAnimPreset | undefined;
 	if (opts.animate !== undefined && opts.animate !== "off") {
-		if (opts.animate === "typewriter" || opts.animate === "wordSlide") {
+		if (opts.animate === "wordSlide") {
 			throw new Error(
-				`--animate ${opts.animate} is deferred, not yet supported — presets: ${TEXT_ANIM_PRESETS.join(", ")}`,
+				`--animate wordSlide is deferred, not yet supported — presets: ${TEXT_ANIM_PRESETS.join(", ")}`,
 			);
 		}
 		if (!(TEXT_ANIM_PRESETS as readonly string[]).includes(opts.animate)) {
@@ -1339,6 +1344,20 @@ export async function cmdEditAddCaptions(
 		// Setting a highlight colour clearly implies karaoke.
 		preset = "highlightBlock";
 	}
+	let outPreset: TextAnimOutPreset | undefined;
+	if (opts.exit !== undefined) {
+		if (!(TEXT_ANIM_OUT_PRESETS as readonly string[]).includes(opts.exit)) {
+			throw new Error(
+				`--exit must be one of: ${TEXT_ANIM_OUT_PRESETS.join(", ")} (got "${opts.exit}")`,
+			);
+		}
+		if (preset === undefined) {
+			throw new Error(
+				`--exit requires --animate <preset> (the out slot rides textAnimation; presets: ${TEXT_ANIM_PRESETS.join(", ")})`,
+			);
+		}
+		outPreset = opts.exit as TextAnimOutPreset;
+	}
 	// Validate the colour up front — an op-level failure after the summary line
 	// would print a success-looking delta for a batch that never applied.
 	if (opts.highlight !== undefined && !/^#[0-9a-fA-F]{6}$/.test(opts.highlight)) {
@@ -1347,7 +1366,11 @@ export async function cmdEditAddCaptions(
 		);
 	}
 	const textAnimation: TextAnimation | undefined = preset
-		? { preset, ...(opts.highlight !== undefined ? { highlightColor: opts.highlight } : {}) }
+		? {
+				preset,
+				...(opts.highlight !== undefined ? { highlightColor: opts.highlight } : {}),
+				...(outPreset ? { out: outPreset } : {}),
+			}
 		: undefined;
 	const wantWordTimings = preset !== undefined && KARAOKE_PRESETS.has(preset);
 
@@ -1414,7 +1437,9 @@ export async function cmdEditAddCaptions(
 		return;
 	}
 	const textOpCount = ops.filter((o) => o.op === "addText").length;
-	const animNote = preset ? `  +anim:${preset}${wantWordTimings ? " (word-timed)" : ""}` : "";
+	const animNote = preset
+		? `  +anim:${preset}${outPreset ? `+out:${outPreset}` : ""}${wantWordTimings ? " (word-timed)" : ""}`
+		: "";
 	// Apply FIRST — the summary must never claim captions a failed batch never added.
 	await applyOpsAndSave(data, ops, opts.outPath);
 	console.log(
@@ -2101,16 +2126,22 @@ Coordinate systems — the one thing to get right:
                               "trackIndex"?: 1, "textStyle"?: { fontSize?: 48, color?: "#FFF",
                               backgroundColor?: "rgba(0,0,0,.55)", anchorV?: "top"|"center"|"bottom",
                               bold?, italic?, fontFamily? },
-                              "textAnimation"?: { preset, rampSec?: 0.25, highlightColor?: "#FFD900" },
+                              "textAnimation"?: { preset, rampSec?: 0.25, highlightColor?: "#FFD900",
+                              out?: "fadeOut"|"popOut"|"slideDown" },
                               "wordTimings"?: [{ "text": "Hello", "startSec": 0, "endSec": 0.4 }, …] }
       // text clips draw ON TOP of the picture (excluded from video sequencing/audio);
       // position with setClip posX/posY relative to the anchorV band. fontSize is px at
       // 1080p height and scales with the export canvas.
       // textAnimation presets: entrance fadeIn|popIn|slideUp (whole block ramps on at clip
-      // start) and karaoke wordReveal|wordPop|wordCycle|highlightPop|highlightBlock (per
+      // start), typewriter (per-CHARACTER reveal over rampSec — an entrance, needs no
+      // wordTimings, never composes with karaoke since both share the one preset slot) and
+      // karaoke wordReveal|wordPop|wordCycle|highlightPop|highlightBlock (per
       // word, driven by wordTimings in CLIP-RELATIVE seconds, half-open per word). A
       // karaoke preset without wordTimings renders as plain text (warned, never fatal);
       // prefer \`edit add-captions --animate <preset>\` which writes both in one shot.
+      // out?: fadeOut|popOut|slideDown mirrors the entrance over the LAST rampSec —
+      // composes with ANY preset; both ramps share rampSec and each window clamps to
+      // half the clip duration, so entrance and exit never cross the midpoint.
       // splitClip / start-edge trimClip clear wordTimings with a ⚠ (they'd misalign).
       // Rendered by the GUI export; the live preview and CLI proxy don't draw text.
   { "op": "addImage",         "sourcePath": "/abs.png", "startSec": 0, "endSec": 4,
@@ -2239,9 +2270,11 @@ Semantic commands built on these ops (prefer them over hand-computing ranges):
       # music clip (rest → duck under speech → rest); honored by GUI export, warns for CLI proxy.
   foxscreen edit inspect-audio  <project> (--clip <id> | --track <N> | --at <sec>)   # LUFS/peak + level hint
   foxscreen edit add-captions   <project> <transcript.json> [--max-words 5] [--track 1]
-      [--animate <preset>] [--highlight "#FFD900"]   # entrance or karaoke captions; karaoke
-      # presets also write per-clip wordTimings mapped through the edited timeline.
+      [--animate <preset>] [--highlight "#FFD900"]   # entrance, typewriter or karaoke captions;
+      # karaoke presets also write per-clip wordTimings mapped through the edited timeline.
       # --highlight alone implies highlightBlock.
+      [--exit fadeOut|popOut|slideDown]   # out animation over each caption's last rampSec
+      # (requires --animate; entrance/exit never cross the clip midpoint).
   foxscreen edit highlights     <transcript.json> [--project <p>] [--count 5] [--min 20] [--max 60]
       [--json]                            # rank clippable moments (SOURCE seconds, half-open;
       # scores ORDER candidates, they are not calibrated truth — ~40% discard is normal).

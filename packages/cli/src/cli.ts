@@ -292,9 +292,10 @@ Usage:
   foxscreen edit unlink         <project.foxscreen> (<clipId>… | --group <id>) [--out p]   # 解组(剩 1 员自动解)
   foxscreen edit add-captions   <project.foxscreen> <transcript.json>
       [--max-words 5] [--track 1] [--font-size 48] [--color "#FFF"] [--source <path>]
-      [--animate fadeIn|popIn|slideUp|wordReveal|wordPop|wordCycle|highlightPop|highlightBlock]
-      [--highlight "#FFD900"] [--out p]   # karaoke presets also write per-word timings;
-      # --highlight alone implies highlightBlock
+      [--animate fadeIn|popIn|slideUp|typewriter|wordReveal|wordPop|wordCycle|highlightPop|highlightBlock]
+      [--highlight "#FFD900"] [--exit fadeOut|popOut|slideDown] [--out p]
+      # karaoke presets also write per-word timings; --highlight alone implies highlightBlock;
+      # --exit adds an out ramp at each caption's end (requires --animate)
   foxscreen edit highlights     <transcript.json> [--project p.foxscreen]
       [--count 5] [--min 20] [--max 60] [--json]   # rank clippable moments (SOURCE秒;分数只排序)
       [--make N --out short.foxscreen] [--anchor-x 0.5] [--anchor-y 0.5] [--source <video>]
@@ -543,6 +544,7 @@ async function main(): Promise<void> {
 					source: flagOpt(args, "--source"),
 					animate: flagOpt(args, "--animate"),
 					highlight: flagOpt(args, "--highlight"),
+					exit: flagOpt(args, "--exit"),
 					outPath: flag(args, "--out", args[0]),
 				});
 			}

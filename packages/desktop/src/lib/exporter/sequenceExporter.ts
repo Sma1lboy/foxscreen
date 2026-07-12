@@ -28,7 +28,7 @@
 import {
 	activeTextClips,
 	animatedValueAt,
-	clipEntryState,
+	clipBlockState,
 	hasKeyframes,
 	isTextClip,
 	KARAOKE_PRESETS,
@@ -36,6 +36,7 @@ import {
 	TEXT_REFERENCE_HEIGHT,
 	textAnimationOf,
 	textStyleOf,
+	typewriterVisibleChars,
 	wordState,
 } from "@foxscreen/cutti-core/timeline";
 import {
@@ -311,6 +312,10 @@ function drawTextOverlays(
 		const firstLineY = blockCenterY - ((lines.length - 1) * lineHeight) / 2;
 		const anim = textAnimationOf(clip);
 		const tRel = timelineSec - clip.startSec;
+		// A text clip's on-screen lifespan is its raw window (activeTextClips
+		// ignores speed — overlays have no source timeline), so animation
+		// windows must use the same span, not the speed-rescaled clipDuration.
+		const lifespanSec = Math.max(0, clip.outSec - clip.inSec);
 		ctx.save();
 		ctx.globalAlpha = clipOpacity(clip);
 		ctx.globalCompositeOperation = "source-over";
@@ -319,15 +324,52 @@ function drawTextOverlays(
 		ctx.textAlign = "center";
 		ctx.textBaseline = "middle";
 		if (anim) {
-			// Entrance ramp: fade/scale/slide the WHOLE block about its centre
-			// (identity for karaoke presets — the pure evaluator decides).
-			const entry = clipEntryState(anim, tRel);
-			ctx.globalAlpha *= entry.opacity;
-			if (entry.scale !== 1 || entry.dy !== 0) {
-				ctx.translate(cx, blockCenterY + entry.dy * lineHeight);
-				ctx.scale(entry.scale, entry.scale);
+			// Entrance × exit ramps: fade/scale/slide the WHOLE block about its
+			// centre (entrance is identity for karaoke/typewriter presets, the exit
+			// applies to every preset — the pure evaluator decides; windows are
+			// clamped so they never cross the clip midpoint).
+			const block = clipBlockState(anim, tRel, lifespanSec);
+			ctx.globalAlpha *= block.opacity;
+			if (block.scale !== 1 || block.dy !== 0) {
+				ctx.translate(cx, blockCenterY + block.dy * lineHeight);
+				ctx.scale(block.scale, block.scale);
 				ctx.translate(-cx, -blockCenterY);
 			}
+		}
+		if (anim?.preset === "typewriter") {
+			// Per-character progressive reveal: draw each line's revealed prefix
+			// left-anchored at the FULL line's start so text doesn't recenter as it
+			// types; the background pill stays full-size for a stable backdrop.
+			// ponytail: measureText per line per frame; cache per clip if profiling shows it.
+			const totalChars = lines.reduce((n, l) => n + l.length, 0);
+			const shown = typewriterVisibleChars(anim, totalChars, tRel, lifespanSec);
+			let taken = 0;
+			lines.forEach((line, idx) => {
+				const y = firstLineY + idx * lineHeight;
+				const part = line.slice(0, Math.max(0, Math.min(line.length, shown - taken)));
+				taken += line.length;
+				const fullW = ctx.measureText(line).width;
+				if (style.backgroundColor) {
+					const padX = fontSize * 0.4;
+					const padY = fontSize * 0.1;
+					ctx.fillStyle = style.backgroundColor;
+					ctx.fillRect(
+						cx - fullW / 2 - padX,
+						y - lineHeight / 2 - padY,
+						fullW + padX * 2,
+						lineHeight + padY * 2,
+					);
+				}
+				if (part.length > 0) {
+					const prevAlign = ctx.textAlign;
+					ctx.textAlign = "left";
+					ctx.fillStyle = style.color;
+					ctx.fillText(part, cx - fullW / 2, y);
+					ctx.textAlign = prevAlign;
+				}
+			});
+			ctx.restore();
+			continue;
 		}
 		// Karaoke = per-word draw pass; without wordTimings it degrades to the
 		// plain line path (karaokeMissingTimings — warned at edit time).

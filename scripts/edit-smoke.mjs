@@ -342,6 +342,52 @@ assert(
 	"setClip textAnimation:null must clear the animation",
 );
 
+// text-anim-wave3: typewriter entrance (per-character, no wordTimings) + --exit
+// out preset ride the same textAnimation field; setClip null clears both slots.
+const taw3Project = join(dir, "captions-taw3.foxscreen");
+run(
+	"edit",
+	"add-captions",
+	project,
+	transcript,
+	"--animate",
+	"typewriter",
+	"--exit",
+	"fadeOut",
+	"--out",
+	taw3Project,
+);
+const taw3Clips = JSON.parse(readFileSync(taw3Project, "utf8")).timelineClips.filter(
+	(c) => c.kind === "text",
+);
+assert(taw3Clips.length > 0, "add-captions --animate typewriter must create text clips");
+assert(
+	taw3Clips.every(
+		(c) => c.textAnimation?.preset === "typewriter" && c.textAnimation?.out === "fadeOut",
+	),
+	"typewriter captions must carry both the preset and the out slot",
+);
+assert(
+	taw3Clips.every((c) => c.wordTimings === undefined),
+	"typewriter needs no wordTimings — none must be written",
+);
+const taw3ClearOps = join(dir, "taw3-clear-ops.json");
+writeFileSync(
+	taw3ClearOps,
+	JSON.stringify({
+		ops: [{ op: "setClip", clipId: taw3Clips[0].id, patch: { textAnimation: null } }],
+	}),
+);
+const taw3Cleared = join(dir, "captions-taw3-cleared.foxscreen");
+run("edit", "apply", taw3Project, taw3ClearOps, "--out", taw3Cleared);
+const taw3ClearedClip = JSON.parse(readFileSync(taw3Cleared, "utf8")).timelineClips.find(
+	(c) => c.id === taw3Clips[0].id,
+);
+assert(
+	taw3ClearedClip && taw3ClearedClip.textAnimation === undefined,
+	"setClip textAnimation:null must clear preset AND out",
+);
+
 // gap-track-ops: close-gaps / insert-gap / reorder-tracks / rename-track on a
 // pure fixture (no ffmpeg). A mid gap must close; a rename must persist; the
 // media bin must round-trip untouched.
@@ -1634,7 +1680,7 @@ try {
 }
 
 console.log(
-	"cli edit smoke: inspect/apply/apply-json-delta/inspect-scope/fold-captions/snapshots/add-media/remove-media/atomicity/validate/firstcut-timeline/remove-words/track-ops/markers/chapters/trim-suite/transition-types/av-linking/text-animations/auto-shorts" +
+	"cli edit smoke: inspect/apply/apply-json-delta/inspect-scope/fold-captions/snapshots/add-media/remove-media/atomicity/validate/firstcut-timeline/remove-words/track-ops/markers/chapters/trim-suite/transition-types/av-linking/text-animations/text-anim-wave3/auto-shorts" +
 		(hasFfmpeg ? "/render/fcpxml" : "") +
 		(hasFfmpeg ? "/remove-silence/duck/inspect-audio/probe/render-presets/frame" : "") +
 		(hasFfmpeg ? "/detect-beats/snap-beats" : "") +

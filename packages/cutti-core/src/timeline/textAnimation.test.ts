@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { TimelineClip } from "./clipModel";
 import {
+	clipBlockState,
 	clipEntryState,
+	clipExitState,
 	karaokeMissingTimings,
 	matchWordTimings,
 	normalizeWordTimings,
 	textAnimationOf,
+	typewriterVisibleChars,
 	type WordTiming,
 	wordState,
 } from "./textAnimation";
@@ -40,9 +43,20 @@ function textClip(over: Partial<TimelineClip> = {}): TimelineClip {
 }
 
 describe("textAnimationOf", () => {
-	it("fills rampSec=0.25 and highlightColor=#FFD900 defaults", () => {
+	it("fills rampSec=0.25, highlightColor=#FFD900 and out=null defaults", () => {
 		const resolved = textAnimationOf(textClip({ textAnimation: { preset: "wordReveal" } }));
-		expect(resolved).toEqual({ preset: "wordReveal", rampSec: 0.25, highlightColor: "#FFD900" });
+		expect(resolved).toEqual({
+			preset: "wordReveal",
+			rampSec: 0.25,
+			highlightColor: "#FFD900",
+			out: null,
+		});
+	});
+
+	it("resolves the out slot when set", () => {
+		expect(
+			textAnimationOf(textClip({ textAnimation: { preset: "fadeIn", out: "popOut" } }))?.out,
+		).toBe("popOut");
 	});
 
 	it("clamps rampSec into [0.05, 2]", () => {
@@ -81,9 +95,105 @@ describe("clipEntryState (entrance presets)", () => {
 		expect(clipEntryState(a, 0.25).dy).toBe(0);
 	});
 
-	it("returns identity after the ramp and for non-entrance presets", () => {
+	it("returns identity after the ramp and for non-entrance presets (incl. typewriter)", () => {
 		expect(clipEntryState(anim("fadeIn"), 5)).toEqual({ opacity: 1, scale: 1, dy: 0 });
 		expect(clipEntryState(anim("wordReveal"), 0)).toEqual({ opacity: 1, scale: 1, dy: 0 });
+		expect(clipEntryState(anim("typewriter"), 0)).toEqual({ opacity: 1, scale: 1, dy: 0 });
+	});
+});
+
+describe("clipExitState (out presets)", () => {
+	const IDENTITY = { opacity: 1, scale: 1, dy: 0 };
+
+	it("is identity without an out preset and before the exit window", () => {
+		expect(clipExitState({ out: null, rampSec: 0.4 }, 2.9, 3)).toEqual(IDENTITY);
+		expect(clipExitState({ out: "fadeOut", rampSec: 0.4 }, 2.0, 3)).toEqual(IDENTITY);
+	});
+
+	it("fadeOut ramps opacity 1→0 over the last rampSec (smoothstep midpoint = 0.5)", () => {
+		const a = { out: "fadeOut" as const, rampSec: 0.4 };
+		expect(clipExitState(a, 2.6, 3).opacity).toBe(1);
+		expect(clipExitState(a, 2.8, 3).opacity).toBeCloseTo(0.5, 10);
+		expect(clipExitState(a, 3, 3).opacity).toBe(0);
+	});
+
+	it("popOut shrinks scale toward 0.6 at the clip's right edge", () => {
+		const a = { out: "popOut" as const, rampSec: 0.4 };
+		expect(clipExitState(a, 2.6, 3).scale).toBeCloseTo(1, 10);
+		expect(clipExitState(a, 3, 3).scale).toBeCloseTo(0.6, 10);
+	});
+
+	it("slideDown pushes dy to +0.05 while fading out", () => {
+		const a = { out: "slideDown" as const, rampSec: 0.4 };
+		expect(clipExitState(a, 2.6, 3).dy).toBeCloseTo(0, 10);
+		const end = clipExitState(a, 3, 3);
+		expect(end.dy).toBeCloseTo(0.05, 10);
+		expect(end.opacity).toBe(0);
+	});
+});
+
+describe("clipBlockState (entrance × exit composition)", () => {
+	it("clamps both ramps to half the clip on a short clip — windows never cross the midpoint", () => {
+		// 0.5s clip with 0.3s ramps → entrance [0, 0.25), exit [0.25, 0.5).
+		const a = { preset: "fadeIn" as const, rampSec: 0.3, out: "fadeOut" as const };
+		expect(clipBlockState(a, 0, 0.5).opacity).toBe(0); // entrance start
+		expect(clipBlockState(a, 0.25, 0.5).opacity).toBe(1); // midpoint: entrance done, exit not begun
+		expect(clipBlockState(a, 0.5, 0.5).opacity).toBe(0); // exit end
+		// Mid-entrance: the exit contributes nothing yet (multiplication by 1).
+		expect(clipBlockState(a, 0.125, 0.5).opacity).toBeCloseTo(0.5, 10);
+		// Mid-exit: the entrance is long done.
+		expect(clipBlockState(a, 0.375, 0.5).opacity).toBeCloseTo(0.5, 10);
+	});
+
+	it("multiplies scales and sums dy across the two slots", () => {
+		const a = { preset: "slideUp" as const, rampSec: 0.4, out: "slideDown" as const };
+		expect(clipBlockState(a, 0, 3).dy).toBeCloseTo(0.05, 10); // entering from below
+		expect(clipBlockState(a, 1.5, 3).dy).toBe(0); // steady state
+		expect(clipBlockState(a, 3, 3).dy).toBeCloseTo(0.05, 10); // leaving downward
+		const pop = { preset: "popIn" as const, rampSec: 0.4, out: "popOut" as const };
+		expect(clipBlockState(pop, 1.5, 3).scale).toBeCloseTo(1, 10);
+		expect(clipBlockState(pop, 3, 3).scale).toBeCloseTo(0.6, 10);
+	});
+
+	it("is identity mid-clip for typewriter and karaoke presets (their state is per-char/per-word)", () => {
+		expect(clipBlockState({ preset: "typewriter", rampSec: 0.4 }, 0.1, 3)).toEqual({
+			opacity: 1,
+			scale: 1,
+			dy: 0,
+		});
+		expect(
+			clipBlockState({ preset: "wordReveal", rampSec: 0.4, out: "fadeOut" }, 3, 3).opacity,
+		).toBe(0); // …but the exit still applies to them
+	});
+});
+
+describe("typewriterVisibleChars", () => {
+	const a = { preset: "typewriter" as const, rampSec: 1 };
+
+	it("reveals 0 chars at the left edge, all once the ramp ends, linearly between", () => {
+		expect(typewriterVisibleChars(a, 10, 0, 5)).toBe(0);
+		expect(typewriterVisibleChars(a, 10, 0.5, 5)).toBe(5);
+		expect(typewriterVisibleChars(a, 10, 1, 5)).toBe(10);
+		expect(typewriterVisibleChars(a, 10, 4.9, 5)).toBe(10);
+	});
+
+	it("is monotonic non-decreasing over time", () => {
+		let prev = 0;
+		for (let t = 0; t <= 1.2; t += 0.05) {
+			const n = typewriterVisibleChars(a, 17, t, 5);
+			expect(n).toBeGreaterThanOrEqual(prev);
+			prev = n;
+		}
+		expect(prev).toBe(17);
+	});
+
+	it("clamps the ramp to half the clip so a trailing exit never overlaps the reveal", () => {
+		// 1s clip, 1s ramp → effective ramp 0.5: fully revealed by the midpoint.
+		expect(typewriterVisibleChars(a, 10, 0.5, 1)).toBe(10);
+	});
+
+	it("returns totalChars for non-typewriter presets", () => {
+		expect(typewriterVisibleChars({ preset: "fadeIn", rampSec: 1 }, 10, 0, 5)).toBe(10);
 	});
 });
 
@@ -164,6 +274,9 @@ describe("karaokeMissingTimings", () => {
 			),
 		).toBe(false);
 		expect(karaokeMissingTimings(textClip({ textAnimation: { preset: "fadeIn" } }))).toBe(false);
+		expect(karaokeMissingTimings(textClip({ textAnimation: { preset: "typewriter" } }))).toBe(
+			false,
+		); // typewriter needs no wordTimings
 		expect(karaokeMissingTimings(textClip())).toBe(false);
 	});
 });

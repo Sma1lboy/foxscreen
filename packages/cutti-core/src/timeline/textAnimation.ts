@@ -7,12 +7,19 @@
  * CLIP-RELATIVE timeline seconds (0 = the clip's left edge, half-open
  * `[startSec, endSec)` per word — same convention as clip keyframes).
  *
- * Deferred to wave2 (deliberate scope, not bugs): `typewriter` (needs
- * per-character layout, every shipped preset reuses the per-word run),
- * exit/out animations (mirror the entrance math at clip end), `wordSlide`
- * (wordReveal + a dy ramp), and a pure `sliceWordTimings` re-shifter —
- * split/trim currently clears wordTimings with a warning instead of
- * silently misaligning them.
+ * Wave-3 additions: `typewriter` (per-CHARACTER progressive reveal in the
+ * entrance slot — needs no wordTimings, and being a `preset` value it can
+ * never compose with a karaoke preset) and the optional `out` slot
+ * (fadeOut/popOut/slideDown — the entrance math mirrored over the LAST
+ * `rampSec` of the clip). COMPOSITION RULE (see {@link clipBlockState}):
+ * both ramps share the one `rampSec` knob and each window is clamped to
+ * half the clip duration so entrance and exit never cross the midpoint;
+ * the combined block state multiplies opacities/scales and sums dy, so on
+ * a short clip at most one ramp is ever mid-flight.
+ *
+ * Still deferred (deliberate scope, not bugs): `wordSlide` (wordReveal + a
+ * dy ramp) and a pure `sliceWordTimings` re-shifter — split/trim currently
+ * clears wordTimings with a warning instead of silently misaligning them.
  */
 import type { TimelineClip } from "./clipModel";
 
@@ -30,6 +37,8 @@ export type TextAnimPreset =
 	| "fadeIn"
 	| "popIn"
 	| "slideUp"
+	// entrance, per-character progressive reveal (no wordTimings needed either)
+	| "typewriter"
 	// karaoke (per word; needs wordTimings, degrades to plain text without them)
 	| "wordReveal"
 	| "wordPop"
@@ -41,11 +50,21 @@ export const TEXT_ANIM_PRESETS: readonly TextAnimPreset[] = [
 	"fadeIn",
 	"popIn",
 	"slideUp",
+	"typewriter",
 	"wordReveal",
 	"wordPop",
 	"wordCycle",
 	"highlightPop",
 	"highlightBlock",
+] as const;
+
+/** Exit presets — the entrance math mirrored over the LAST rampSec of the clip. */
+export type TextAnimOutPreset = "fadeOut" | "popOut" | "slideDown";
+
+export const TEXT_ANIM_OUT_PRESETS: readonly TextAnimOutPreset[] = [
+	"fadeOut",
+	"popOut",
+	"slideDown",
 ] as const;
 
 export const ENTRANCE_PRESETS = new Set<TextAnimPreset>(["fadeIn", "popIn", "slideUp"]);
@@ -59,10 +78,17 @@ export const KARAOKE_PRESETS = new Set<TextAnimPreset>([
 
 export interface TextAnimation {
 	preset: TextAnimPreset;
-	/** Ramp/entrance duration in seconds (default 0.25). Clamped [0.05, 2]. */
+	/** Ramp duration in seconds, shared by the entrance AND `out` ramps (default 0.25). Clamped [0.05, 2]. */
 	rampSec?: number;
 	/** Karaoke tint, CSS hex (default "#FFD900"); ignored by entrance presets. */
 	highlightColor?: string;
+	/**
+	 * Optional exit over the LAST rampSec of the clip (fadeOut/popOut/slideDown).
+	 * Composes with any `preset` (entrance, typewriter or karaoke). Entrance and
+	 * exit windows are each clamped to half the clip duration so they never
+	 * cross the midpoint; block states multiply (see {@link clipBlockState}).
+	 */
+	out?: TextAnimOutPreset;
 }
 
 export const TEXT_ANIM_DEFAULT_RAMP_SEC = 0.25;
@@ -77,6 +103,8 @@ export interface ResolvedTextAnimation {
 	preset: TextAnimPreset;
 	rampSec: number;
 	highlightColor: string;
+	/** Exit preset, or null when the clip has none. */
+	out: TextAnimOutPreset | null;
 }
 
 const clamp01 = (u: number): number => (u < 0 ? 0 : u > 1 ? 1 : u);
@@ -108,6 +136,7 @@ export function normalizeTextAnimation(anim: TextAnimation): TextAnimation {
 	) {
 		next.highlightColor = anim.highlightColor;
 	}
+	if (anim.out !== undefined) next.out = anim.out;
 	return next;
 }
 
@@ -125,6 +154,7 @@ export function textAnimationOf(
 		preset: a.preset,
 		rampSec: ramp,
 		highlightColor: a.highlightColor || TEXT_ANIM_DEFAULT_HIGHLIGHT,
+		out: a.out ?? null,
 	};
 }
 
@@ -143,6 +173,85 @@ export function clipEntryState(
 		default: // fadeIn
 			return { opacity: u, scale: 1, dy: 0 };
 	}
+}
+
+/**
+ * Whole-block exit state at clip-relative sec `tRel` — the entrance math
+ * mirrored over the last `rampSec` of a `durationSec`-long clip. Identity
+ * ({1, 1, 0}) when the animation has no `out` or before the exit window.
+ * The window is clamped to the clip's second half (never crosses the
+ * midpoint — see {@link clipBlockState} for the composition rule).
+ */
+export function clipExitState(
+	anim: { out?: TextAnimOutPreset | null; rampSec: number },
+	tRel: number,
+	durationSec: number,
+): { opacity: number; scale: number; dy: number } {
+	if (!anim.out) return { opacity: 1, scale: 1, dy: 0 };
+	const ramp = Math.min(anim.rampSec, Math.max(0, durationSec) / 2);
+	// Mirror: evaluate "time remaining" against the ramp, like an entrance
+	// running backwards from the clip's right edge.
+	const remain = durationSec - tRel;
+	const u = smoothstep(ramp > 0 ? remain / ramp : remain > 0 ? 1 : 0);
+	switch (anim.out) {
+		case "popOut":
+			return {
+				opacity: u,
+				scale: 0.6 + 0.4 * easeOutBack(ramp > 0 ? clamp01(remain / ramp) : remain > 0 ? 1 : 0),
+				dy: 0,
+			};
+		case "slideDown":
+			return { opacity: u, scale: 1, dy: 0.05 * (1 - u) };
+		default: // fadeOut
+			return { opacity: u, scale: 1, dy: 0 };
+	}
+}
+
+/**
+ * Combined whole-block state at clip-relative sec `tRel` for a clip lasting
+ * `durationSec`: entrance × exit. COMPOSITION RULE — both ramps share the one
+ * `rampSec` knob, each window is clamped to `durationSec / 2` (a 0.5s clip
+ * with 0.3s ramps gets a [0, 0.25) entrance and a [0.25, 0.5) exit — they
+ * never cross the midpoint), opacities and scales multiply and dy sums, so at
+ * most one ramp is ever mid-flight. Typewriter's block state is identity here
+ * (its per-character reveal is {@link typewriterVisibleChars}); karaoke
+ * presets are identity too (their state is per-word) — the exit still applies
+ * to both.
+ */
+export function clipBlockState(
+	anim: { preset: TextAnimPreset; rampSec: number; out?: TextAnimOutPreset | null },
+	tRel: number,
+	durationSec: number,
+): { opacity: number; scale: number; dy: number } {
+	const ramp = Math.min(anim.rampSec, Math.max(0, durationSec) / 2);
+	const entry = clipEntryState({ preset: anim.preset, rampSec: ramp }, tRel);
+	const exit = clipExitState({ out: anim.out, rampSec: anim.rampSec }, tRel, durationSec);
+	return {
+		opacity: entry.opacity * exit.opacity,
+		scale: entry.scale * exit.scale,
+		dy: entry.dy + exit.dy,
+	};
+}
+
+/**
+ * Typewriter: how many of `totalChars` characters are revealed at
+ * clip-relative sec `tRel`. Linear + discrete (no per-char alpha): 0 at the
+ * clip's left edge, all of them once the entrance ramp ends. The ramp is
+ * clamped to `durationSec / 2` (same midpoint rule as {@link clipBlockState})
+ * so a trailing exit never overlaps the reveal. Returns `totalChars`
+ * (fully revealed) for every non-typewriter preset.
+ */
+export function typewriterVisibleChars(
+	anim: { preset: TextAnimPreset; rampSec: number },
+	totalChars: number,
+	tRel: number,
+	durationSec: number,
+): number {
+	if (anim.preset !== "typewriter") return totalChars;
+	const ramp = Math.min(anim.rampSec, Math.max(0, durationSec) / 2);
+	if (tRel <= 0) return 0;
+	if (ramp <= 0 || tRel >= ramp) return totalChars;
+	return Math.min(totalChars, Math.floor(totalChars * (tRel / ramp)));
 }
 
 /** Per-word render state (see {@link wordState}). */

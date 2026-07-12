@@ -67,6 +67,7 @@ import {
 	normalizeWordTimings,
 	TEXT_ANIM_MAX_RAMP_SEC,
 	TEXT_ANIM_MIN_RAMP_SEC,
+	TEXT_ANIM_OUT_PRESETS,
 	TEXT_ANIM_PRESETS,
 	type TextAnimation,
 	type WordTiming,
@@ -556,6 +557,12 @@ function validateTextAnimation(i: number, anim: TextAnimation): void {
 			`textAnimation.highlightColor must be a CSS hex colour like "#FFD900", got ${JSON.stringify(anim.highlightColor)}`,
 		);
 	}
+	if (anim.out !== undefined && !(TEXT_ANIM_OUT_PRESETS as readonly string[]).includes(anim.out)) {
+		throw new TimelineOpError(
+			i,
+			`textAnimation.out must be one of: ${TEXT_ANIM_OUT_PRESETS.join(", ")} (got ${JSON.stringify(anim.out)})`,
+		);
+	}
 }
 
 /** Validate a non-null wordTimings array (shared by setClip and addText). */
@@ -790,7 +797,9 @@ function applyOne(
 					? { wordTimings: normalizeWordTimings(op.wordTimings) }
 					: {}),
 			};
-			const animNote = op.textAnimation ? ` +anim:${op.textAnimation.preset}` : "";
+			const animNote = op.textAnimation
+				? ` +anim:${op.textAnimation.preset}${op.textAnimation.out ? `+out:${op.textAnimation.out}` : ""}`
+				: "";
 			const karaokeWarn = karaokeMissingTimings(clip) ? KARAOKE_NO_TIMINGS_WARNING : "";
 			return {
 				state: { ...state, clips: [...state.clips, clip] },
