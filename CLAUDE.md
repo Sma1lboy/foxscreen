@@ -222,11 +222,26 @@ desktop `video-editor/timeline/{clipModel,trackModel,transitionModel}.ts` 只是
   (名称/时长/clip 数/日期),点卡走 loadProjectFileFromPath;headless 用 `?seed=launcher` 出双 demo 卡。
 - 注:FormatSelector/GifOptionsPanel 是死代码(导出 UI 内联在 SettingsPanel),待删。
 
-**编辑器 v4 方向(设计已定稿,未实现)**:借鉴 ChatCut(chatcut.io)的 chat-first 布局——左侧 agent
-dock(bullets 直接吃 CLI per-op delta 行)+ 转写面板(Descript 式词级点删)+ 时间线 clip 内嵌缩略图/波形
-+ 字幕样式画廊。**抄布局不抄皮肤**:token 延续 v3(terracotta 交互/紫 text/金 audio)。真相源
-`docs/design/editor-v4-mockup.html`,借鉴清单与实施切片 `docs/design/chatcut-reference.md`,
-原站截图 `docs/design/ref-chatcut/`。
+**编辑器 v4(agent dock,四片已全部落地)**:借鉴 ChatCut(chatcut.io)布局、皮肤走 v3 token。真相源
+`docs/design/editor-v4-mockup.html` + 切片计划 `editor-v4-plan.md` + 借鉴清单 `chatcut-reference.md`(截图 `ref-chatcut/`)。
+- **S1 agent 终端 dock**(用户决策:terminal-first,不做 chat 气泡层):左侧 360px 可折叠 dock 装真 pty
+  `claude` 会话(`AgentDock` + 升级版 `ClaudeTerminal`,自 SettingsPanel 迁入;cwd=项目目录、折叠 CSS 隐藏
+  不杀会话、重启按钮、xterm 配色随亮暗主题、claude 缺失=输出嗅探出安装指引空态)。
+  **外部变更胶水**:`useProjectFileWatcher`(1.5s mtime 轮询,markSelfWrite 立即抓保存后 mtime)——agent
+  在终端里改盘上项目 → 无未保存编辑自动 reload(一条 history push),有则确认条不静默覆盖。
+  **随手修掉的先前真 bug:GUI saveProject 之前只写 `{version,media,editor}`,时间线/媒体库保存即丢**;
+  现在全量写 `timelineClips/tracks/transitions/mediaLibrary` + `loadedProjectExtrasRef` 把 GUI 不认识的键
+  (markers/sequences/canvas…)原样 round-trip(与 CLI 同一契约);snapshot/hasUnsavedChanges 同口径含时间线。
+- **S2 转写面板**(SettingsPanel「转写」tab):transcript.json sidecar 词级 span(已剪=划线灰、口头禅=红 pill、
+  多源项目带来源选择器默认最重源,映射永远锁单源),点删/清口头禅 = core sourceMap → 一次原子
+  rippleDeleteRanges(一条 undo);统计 footer 剪后口径。
+- **S3 时间线 clip 视觉**:video clip 内嵌 filmstrip(asset 级抽帧缓存、按源窗口切片、speed/trim aware)+
+  audio clip 金波形(优先读持久化 `MediaAsset.peaks`,缺则解码并回写资产);ResizeObserver 防零宽首绘;
+  headless 无媒体时回落石墨(`?seed=demo` 不回归)。
+- **S4 字幕样式画廊 + MG 模板**(「Caption Styles」tab):每 preset 一张 canvas 卡(core 求值器渲代表帧,
+  out 卡采样出场窗),选中 text clip 直接应用(styles tab 豁免单 clip 早退)/无选中设为 add-captions 默认;
+  MG 模板(标题卡/lower-third/章节页)= 纯 op 批放置。`textPresets.ts`(core)。
+- Pixi 预览边界不变(dock/面板均 headless-safe);终端与真 agent 回合需 Tauri 手测。
 
 **主题**:terracotta 暖橙(取自 kobe Claude 品牌色 + codefox shadcn 变量结构);`ThemeContext` + 工具栏
 `ThemeToggle`(light/dark/system,持久化 localStorage `foxscreen.theme`)。light 模式已基本补齐(media/preview/
