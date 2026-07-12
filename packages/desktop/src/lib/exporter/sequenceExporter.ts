@@ -469,19 +469,29 @@ class FramePump {
 	private ended = false;
 	private closed = false;
 
+	/** Reversed clips buffer the decoded window, then emit it back-to-front. */
+	private reverseBuffer: VideoFrame[] | null = null;
+
 	constructor(
 		url: string,
 		sourceStartSec: number,
 		sourceEndSec: number,
 		frameRate: number,
 		onWarning: (message: string) => void,
+		reversed = false,
 	) {
+		// A reversed clip's clipSourceTimeAt returns start > end; normalise the
+		// decode window and mark it so frames emit back-to-front (bounded buffer —
+		// forward clips stay O(1) streaming).
+		const sourceLo = Math.min(sourceStartSec, sourceEndSec);
+		const sourceHi = Math.max(sourceStartSec, sourceEndSec);
+		if (reversed) this.reverseBuffer = [];
 		void (async () => {
 			const decoder = new StreamingVideoDecoder();
 			try {
 				const info = await decoder.loadMetadata(url);
-				const sourceStart = Math.max(0, sourceStartSec);
-				const sourceEnd = Math.min(info.duration, sourceEndSec);
+				const sourceStart = Math.max(0, sourceLo);
+				const sourceEnd = Math.min(info.duration, sourceHi);
 				const trimRegions: TrimRegion[] = [];
 				if (sourceStart > 0.0001) {
 					trimRegions.push({ id: "head", startMs: 0, endMs: sourceStart * 1000 });
@@ -517,6 +527,11 @@ class FramePump {
 			frame.close();
 			return Promise.resolve();
 		}
+		// Reversed: collect the whole window; it's emitted back-to-front at finish.
+		if (this.reverseBuffer) {
+			this.reverseBuffer.push(frame);
+			return Promise.resolve();
+		}
 		if (this.taker) {
 			const take = this.taker;
 			this.taker = null;
@@ -530,16 +545,29 @@ class FramePump {
 	}
 
 	private finish(): void {
+		// Reversed: hand the buffered frames to the consumer newest-first.
+		if (this.reverseBuffer) {
+			this.reverseBuffer.reverse();
+		}
 		this.ended = true;
 		if (this.taker) {
 			const take = this.taker;
 			this.taker = null;
-			take(null);
+			take(this.reverseBuffer?.shift() ?? null);
 		}
 	}
 
 	/** Next decoded frame (caller owns/closes it), or null at end of window. */
 	next(): Promise<VideoFrame | null> {
+		// Reversed window: nothing is emitted until the whole window is decoded and
+		// finish() has reversed the buffer; then it drains newest-first.
+		if (this.reverseBuffer) {
+			if (this.closed) return Promise.resolve(null);
+			if (this.ended) return Promise.resolve(this.reverseBuffer.shift() ?? null);
+			return new Promise((resolve) => {
+				this.taker = resolve;
+			});
+		}
 		if (this.queued) {
 			const frame = this.queued;
 			this.queued = null;
@@ -558,6 +586,10 @@ class FramePump {
 		this.closed = true;
 		this.queued?.close();
 		this.queued = null;
+		if (this.reverseBuffer) {
+			for (const f of this.reverseBuffer) f.close();
+			this.reverseBuffer = [];
+		}
 		this.release?.();
 		this.release = null;
 		if (this.taker) {
@@ -880,6 +912,7 @@ export class SequenceVideoExporter {
 						clipSourceTimeAt(clip, segment.endSec),
 						this.config.frameRate,
 						onWarning,
+						clip.reversed === true,
 					),
 		);
 		const imageBitmaps = await Promise.all(

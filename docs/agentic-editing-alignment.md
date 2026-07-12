@@ -71,6 +71,16 @@ MCP/live 协作**不在本轮范围**——我们只保证 CLI 提供能力,重�
   (停/拖可看、导出正常);CLI 代理 render / FCPXML 暂不出图(打 warning,GUI 导出才合成)。
 - ✅ 第三梯队:keyframes 六属性(linear/hold/smooth)/ inspect-color 量化读色 / 特效子集(blur/vignette/grain)/
   edit sync 多机位音频对齐 / CLI 出片(render 代理 mp4 + export-fcpxml)
+- ✅ **speed-ramps(变速斜坡 / 定格 / 倒放)**:R0 speed 夹取放宽 `0.25–4 → 0.1–10`(render `atempoChain`
+  把速度分解成 ffmpeg 安全的 [0.5,2] 链)。R1 `freezeFrame` op(纯宏:split + 插入 image 定格帧,同轨顺移;
+  CLI `edit freeze-frame` 先 ffmpeg 抽帧到 assets/,speed/trim/reverse-aware)。R2 `rampSpeed` op(纯
+  `rampClipSpeed`:N 段定速分区源窗、首段继承 id,按净 delta 顺移下游;CLI `edit ramp --points`/`--preset
+  ramp-to-slow|ramp-from-slow`)。R3 `reversed?` 布尔(单点镜像 `clipSourceTimeAt`,split/trim/insert/ripple/
+  导出/inspect-color 全继承;`gainAt` 倒放静音;FCPXML 发递减 timeMap;导出 FramePump 缓冲反序出帧;
+  CLI `edit reverse [--off]`)。freeze/ramp 对链接组按同 delta 扇出下游(锁轨伙伴拒绝整批)。
+  **R4(逐点 timeMap 平滑曲线)= 门开着但不做**:FCP 几十年都是分段定速;真需要平滑再单独立项
+  (`timeMap?: Array<{timelineSec, sourceSec}>` 二分+lerp,与 speed/reversed 快路互斥)。R2 留下的是普通
+  clip,R4 可无迁移采纳。
 - ⏸ **后置专项 1 — 像素级视觉管线**:完整调色(色轮/曲线/hue 曲线/LUT)、glow/锐化/绿幕抠像都需要逐像素/卷积
   处理,canvas filter 架构到顶;正确做法是导出与预览共用一条 WebGL(或 WebGPU)shader 管线,单独立项。
 - ⏸ **后置专项 2 — detect-beats 卡点**:需要真节拍检测(onset/spectral flux);PCM 提取管线已就绪

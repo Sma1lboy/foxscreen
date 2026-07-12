@@ -20,6 +20,7 @@ import {
 	type ClipBlendMode,
 	clipDuration,
 	clipEndSec,
+	clipReversed,
 	clipSourceTimeAt,
 	duplicateClip,
 	genClipId,
@@ -28,6 +29,8 @@ import {
 	MIN_CLIP_LENGTH,
 	MIN_CLIP_SPEED,
 	normalizeTimeRanges,
+	type RampPoint,
+	rampClipSpeed,
 	rippleDeleteClip,
 	rippleDeleteRanges,
 	shiftClipsAfter,
@@ -115,6 +118,12 @@ export interface ClipPatch {
 	 * the clip's TIMELINE length rescales, so its right edge moves.
 	 */
 	speed?: number;
+	/**
+	 * Play the source window backwards (video clips only). Timeline span and
+	 * source window are unchanged — only the mapping flips (see clipReversed).
+	 * Audio is muted while reversed; `false` (or omit) plays forward again.
+	 */
+	reversed?: boolean;
 	posX?: number;
 	posY?: number;
 	scale?: number;
@@ -317,6 +326,54 @@ export type TimelineOp =
 	  }
 	| { op: "duplicateClip"; clipId: string }
 	| { op: "setClip"; clipId: string; patch: ClipPatch }
+	| {
+			/**
+			 * Freeze a moment as a still image clip (FCP "Add Freeze Frame"). Splits
+			 * the target VIDEO clip at TIMELINE `atSec` and inserts a still `image`
+			 * clip of `durationSec` on the SAME track, rippling later same-track
+			 * material right by `durationSec`. TIMELINE seconds; the still spans the
+			 * half-open `[atSec, atSec+durationSec)`.
+			 *
+			 * The frame PNG must already exist on disk — the CLI `edit freeze-frame`
+			 * extracts it with ffmpeg (speed/trim/REVERSE-aware via clipSourceTimeAt)
+			 * and passes `imagePath`; the pure op is IO-free (node+browser safe,
+			 * unit-testable) and only places the clip. When the target is in a link
+			 * group, partners' later same-track material ripples by the same delta
+			 * (a locked partner aborts the whole batch); markers do NOT move (a
+			 * single-lane ripple leaves global time in place).
+			 */
+			op: "freezeFrame";
+			clipId: string;
+			/** TIMELINE seconds; must fall strictly inside the clip (the split point). */
+			atSec: number;
+			/** Absolute path to the extracted still (the image clip's sourcePath). */
+			imagePath: string;
+			/** Held duration in TIMELINE seconds (default 3, FCP's default). */
+			durationSec?: number;
+	  }
+	| {
+			/**
+			 * Speed ramp = piecewise-constant stepped speeds inside one clip (FCP
+			 * "Blade Speed"). Splits `clipId` at each SOURCE point, sets each
+			 * segment's `speed`, then ripples later same-track material so the
+			 * timeline stays abutted. HONEST APPROXIMATION: segment boundaries are
+			 * hard rate cuts, not eased curves (the smooth-curve timeMap is a
+			 * deliberately-deferred later project).
+			 *
+			 * Coordinate note: `points[].sourceSec` are SOURCE seconds (clip media
+			 * time, source = inSec + (t−startSec)×speed), NOT timeline — called out
+			 * because speed makes them differ. Ascending; the first MUST equal the
+			 * clip's `inSec` (the segment before it is the clip's head), and each
+			 * segment carries the constant speed for the run STARTING at that point.
+			 * Because speed rescales timeline length, the op reports the net delta.
+			 * Link partners' later same-track material ripples by the same net delta
+			 * (a locked partner aborts). Video clips only.
+			 */
+			op: "rampSpeed";
+			clipId: string;
+			/** Ascending SOURCE-second boundaries with the speed for the segment at each. */
+			points: RampPoint[];
+	  }
 	| {
 			/**
 			 * Animate ONE property of a clip. Keyframe times are CLIP-RELATIVE
@@ -608,6 +665,45 @@ function assertFinite(opIndex: number, label: string, value: number): void {
 
 function replaceClip(clips: TimelineClip[], next: TimelineClip): TimelineClip[] {
 	return clips.map((c) => (c.id === next.id ? next : c));
+}
+
+/**
+ * Fan a net-timeline-delta ripple out to a target's link partners (the
+ * freezeFrame / rampSpeed twin of trimClip's ripple fan-out): each partner's
+ * later same-lane material — every clip on the partner's lane whose
+ * `startSec >= editPointSec`, on OTHER lanes than the target's own — shifts by
+ * the same `deltaSec` the target lane already moved. A partner on a locked lane
+ * that would move aborts the whole batch (silent skips desync A/V, mirroring
+ * insertClip / ripple trim). Returns the shifted clips array; a no-op when the
+ * target is ungrouped or `delta === 0`.
+ */
+function rippleLinkPartners(
+	state: TimelineState,
+	i: number,
+	target: TimelineClip,
+	editPointSec: number,
+	deltaSec: number,
+	clips: TimelineClip[],
+): TimelineClip[] {
+	if (deltaSec === 0) return clips;
+	const partners = linkedClips(state.clips, target.id).filter((c) => c.id !== target.id);
+	if (partners.length === 0) return clips;
+	const partnerLanes = new Set(partners.map((p) => p.trackIndex));
+	partnerLanes.delete(target.trackIndex); // the target lane already rippled
+	if (partnerLanes.size === 0) return clips;
+	for (const lane of partnerLanes) {
+		if (!isTrackLocked(state.tracks, lane)) continue;
+		const blocked = state.clips.find(
+			(c) => c.trackIndex === lane && c.startSec >= editPointSec && c.id !== target.id,
+		);
+		if (blocked) {
+			throw new TimelineOpError(
+				i,
+				`link fan-out would shift clip "${blocked.id}" on locked track ${lane} — unlock it first (setTrack) or pass linked:false`,
+			);
+		}
+	}
+	return shiftClipsAfter(clips, editPointSec, deltaSec, partnerLanes, target.id);
 }
 
 /** Edit-point tolerance for trimClip's link fan-out (TIMELINE seconds). */
@@ -1228,6 +1324,7 @@ function applyOne(
 				const isKnown =
 					key === "name" ||
 					key === "muted" ||
+					key === "reversed" ||
 					key === "blendMode" ||
 					key === "crop" ||
 					key === "flipH" ||
@@ -1241,7 +1338,7 @@ function applyOne(
 				if (!isKnown) {
 					throw new TimelineOpError(
 						i,
-						`setClip does not accept "${key}" — patchable fields: name, muted, blendMode, crop, flipH, flipV, effects, text, textStyle, textAnimation, wordTimings, ${CLIP_PATCH_NUMERIC_KEYS.join(", ")} (use trimClip/moveClip for edges & position)`,
+						`setClip does not accept "${key}" — patchable fields: name, muted, reversed, blendMode, crop, flipH, flipV, effects, text, textStyle, textAnimation, wordTimings, ${CLIP_PATCH_NUMERIC_KEYS.join(", ")} (use trimClip/moveClip for edges & position)`,
 					);
 				}
 			}
@@ -1274,6 +1371,18 @@ function applyOne(
 				throw new TimelineOpError(
 					i,
 					`speed ${patch.speed} leaves clip "${clip.id}" ${((clip.outSec - clip.inSec) / patch.speed).toFixed(3)}s on the timeline — below the ${MIN_CLIP_LENGTH}s minimum (trim less or slow down)`,
+				);
+			}
+			if (
+				patch.reversed !== undefined &&
+				patch.reversed !== false &&
+				(clip.kind === "text" || clip.kind === "image")
+			) {
+				// Reverse only means anything for a source timeline; a still/overlay
+				// has none. Clearing (reversed:false) is always allowed.
+				throw new TimelineOpError(
+					i,
+					`clip "${clip.id}" is a ${clip.kind} clip — reversed only applies to video clips (no source timeline to run backwards)`,
 				);
 			}
 			if (patch.effects !== undefined && patch.effects !== null) {
@@ -1341,6 +1450,8 @@ function applyOne(
 			if (patch.textAnimation === null) delete next.textAnimation;
 			if (patch.wordTimings === null || next.wordTimings?.length === 0) delete next.wordTimings;
 			if (patch.effects === null) delete next.effects;
+			// reversed serializes only when true (the speed-omitted-when-1 idiom).
+			if (next.reversed === false) delete next.reversed;
 			// Writing a static value takes the property back off its animation.
 			if (clip.keyframes) {
 				const kfs = { ...clip.keyframes };
@@ -1367,6 +1478,167 @@ function applyOne(
 			return {
 				state: { ...state, clips: replaceClip(state.clips, next) },
 				note: `setClip ${clip.id} { ${Object.keys(patch).join(", ")} }${karaokeWarn}`,
+			};
+		}
+		case "freezeFrame": {
+			const clip = findClip(state, i, op.clipId);
+			assertUnlocked(state, i, clip);
+			if (clip.kind === "text") {
+				throw new TimelineOpError(
+					i,
+					`cannot freeze a text clip "${clip.id}" — freezeFrame needs a video/image clip`,
+				);
+			}
+			assertFinite(i, "atSec", op.atSec);
+			if (typeof op.imagePath !== "string" || op.imagePath.length === 0) {
+				throw new TimelineOpError(
+					i,
+					"freezeFrame requires a non-empty imagePath (the extracted still)",
+				);
+			}
+			const durationSec = op.durationSec ?? 3;
+			if (op.durationSec !== undefined) {
+				assertFinite(i, "durationSec", op.durationSec);
+				if (op.durationSec < MIN_CLIP_LENGTH) {
+					throw new TimelineOpError(
+						i,
+						`durationSec must be >= ${MIN_CLIP_LENGTH}s, got ${op.durationSec}`,
+					);
+				}
+			}
+			// Split the source clip at atSec (validates the interior cut point).
+			const halves = splitClipAt(clip, op.atSec, makeId);
+			if (!halves) {
+				throw new TimelineOpError(
+					i,
+					`cannot freeze "${clip.id}" at ${op.atSec}s — the cut must fall inside [${clip.startSec}, ${clipEndSec(clip)}] leaving both halves >= ${MIN_CLIP_LENGTH}s`,
+				);
+			}
+			const [left, right] = halves;
+			if (clip.wordTimings) {
+				delete left.wordTimings;
+				delete right.wordTimings;
+			}
+			const withSplit = state.clips.flatMap((c) => (c.id === clip.id ? [left, right] : [c]));
+			const imgName = op.imagePath.split(/[\\/]/).pop() || op.imagePath;
+			const still: TimelineClip = {
+				id: makeId(),
+				kind: "image",
+				assetId: "",
+				name: imgName,
+				sourcePath: op.imagePath,
+				trackIndex: clip.trackIndex,
+				startSec: op.atSec,
+				inSec: 0,
+				outSec: durationSec,
+			};
+			// Insert on the clip's own lane: the split right-half + downstream shift
+			// right by durationSec. Markers stay put (single-lane insert).
+			let clips = insertClipAt(withSplit, still, op.atSec, new Set([clip.trackIndex]), makeId);
+			// Link partners: their later same-lane material shifts by the same delta.
+			clips = rippleLinkPartners(state, i, clip, op.atSec, durationSec, clips);
+			return {
+				state: { ...state, clips },
+				note: `freezeFrame ${still.id} held ${durationSec.toFixed(2)}s at ${op.atSec}s (split ${clip.id}, later material +${durationSec.toFixed(2)}s)`,
+			};
+		}
+		case "rampSpeed": {
+			const clip = findClip(state, i, op.clipId);
+			assertUnlocked(state, i, clip);
+			if (clip.kind !== undefined && clip.kind !== "video") {
+				throw new TimelineOpError(
+					i,
+					`rampSpeed needs a video clip; "${clip.id}" is kind ${clip.kind}`,
+				);
+			}
+			if (clipReversed(clip)) {
+				throw new TimelineOpError(
+					i,
+					`cannot ramp reversed clip "${clip.id}" — un-reverse it first (setClip reversed:false)`,
+				);
+			}
+			if (!Array.isArray(op.points) || op.points.length === 0) {
+				throw new TimelineOpError(i, "rampSpeed requires at least one {sourceSec, speed} point");
+			}
+			// Pass 1: each point is well-formed, in range, in the window, and strictly
+			// ascending (with the first anchored at inSec). Ascending is checked here
+			// so a duplicate/decreasing point reports "not ascending", never a
+			// downstream segment-length symptom.
+			let prevSource = Number.NEGATIVE_INFINITY;
+			op.points.forEach((pt, n) => {
+				if (!pt || typeof pt !== "object") {
+					throw new TimelineOpError(
+						i,
+						`points[${n}] must be { sourceSec, speed }, got ${JSON.stringify(pt)}`,
+					);
+				}
+				assertFinite(i, `points[${n}].speed`, pt.speed);
+				if (pt.speed < MIN_CLIP_SPEED || pt.speed > MAX_CLIP_SPEED) {
+					throw new TimelineOpError(
+						i,
+						`speed must be within [${MIN_CLIP_SPEED}, ${MAX_CLIP_SPEED}], got ${pt.speed}`,
+					);
+				}
+				assertFinite(i, `points[${n}].sourceSec`, pt.sourceSec);
+				if (n === 0 && pt.sourceSec !== clip.inSec) {
+					throw new TimelineOpError(
+						i,
+						`first ramp point sourceSec ${pt.sourceSec} must equal the clip's inSec ${clip.inSec}`,
+					);
+				}
+				if (
+					pt.sourceSec <= prevSource ||
+					pt.sourceSec < clip.inSec ||
+					pt.sourceSec >= clip.outSec
+				) {
+					throw new TimelineOpError(
+						i,
+						`ramp point ${pt.sourceSec} out of source window [${clip.inSec}, ${clip.outSec}) or not ascending`,
+					);
+				}
+				prevSource = pt.sourceSec;
+			});
+			// Pass 2: every segment is >= MIN in BOTH source and timeline seconds
+			// (a fast speed rescales sourceLen/speed below the floor — the same trap
+			// the fuzzer already caught for setClip{speed}).
+			op.points.forEach((pt, n) => {
+				const segEnd = n + 1 < op.points.length ? op.points[n + 1].sourceSec : clip.outSec;
+				const srcLen = segEnd - pt.sourceSec;
+				if (srcLen < MIN_CLIP_LENGTH) {
+					throw new TimelineOpError(
+						i,
+						`ramp point ${pt.sourceSec} leaves a segment shorter than MIN_CLIP_LENGTH (${MIN_CLIP_LENGTH}s)`,
+					);
+				}
+				if (srcLen / pt.speed < MIN_CLIP_LENGTH) {
+					throw new TimelineOpError(
+						i,
+						`ramp point ${pt.sourceSec} at ${pt.speed}x leaves a ${(srcLen / pt.speed).toFixed(3)}s timeline segment — below the ${MIN_CLIP_LENGTH}s minimum (slow it down or widen the segment)`,
+					);
+				}
+			});
+			const oldLen = clipDuration(clip);
+			const oldEnd = clipEndSec(clip);
+			const segments = rampClipSpeed(clip, op.points, makeId);
+			const newLen = segments.reduce((sum, s) => sum + clipDuration(s), 0);
+			const delta = newLen - oldLen;
+			// Replace the clip with its segments, then ripple ONLY the pre-existing
+			// downstream (later same-lane clips) by the net timeline delta. The new
+			// segments partition the old span so none has startSec >= oldEnd — but we
+			// exclude them by id anyway to stay robust to the last segment landing on
+			// the old right edge.
+			const segIds = new Set(segments.map((s) => s.id));
+			let clips = state.clips
+				.flatMap((c) => (c.id === clip.id ? segments : [c]))
+				.map((c) =>
+					!segIds.has(c.id) && c.trackIndex === clip.trackIndex && c.startSec >= oldEnd
+						? { ...c, startSec: Math.max(0, c.startSec + delta) }
+						: c,
+				);
+			clips = rippleLinkPartners(state, i, clip, oldEnd, delta, clips);
+			return {
+				state: { ...state, clips },
+				note: `rampSpeed ${clip.id} → ${segments.length} segments, timeline ${oldLen.toFixed(2)}s → ${newLen.toFixed(2)}s`,
 			};
 		}
 		case "applyLayout": {

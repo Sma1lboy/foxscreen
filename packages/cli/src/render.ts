@@ -258,6 +258,29 @@ function runFfmpeg(args: string[]): Promise<void> {
 	});
 }
 
+/**
+ * ffmpeg `atempo` filter chain for an arbitrary playback rate. A single atempo
+ * is only well-behaved within [0.5, 2]; to reach the clip-speed range (0.1–10)
+ * we chain factors, each kept inside [0.5, 2], whose product is `speed`. E.g.
+ * 0.1 → "atempo=0.5,atempo=0.5,atempo=0.4"; 10 → "atempo=2,atempo=2,atempo=2.5".
+ * Exported for a unit self-check on the factorisation.
+ */
+export function atempoChain(speed: number): string {
+	if (!(speed > 0)) return "atempo=1";
+	const factors: number[] = [];
+	let remaining = speed;
+	while (remaining < 0.5) {
+		factors.push(0.5);
+		remaining /= 0.5;
+	}
+	while (remaining > 2) {
+		factors.push(2);
+		remaining /= 2;
+	}
+	factors.push(remaining);
+	return factors.map((f) => `atempo=${f.toFixed(6)}`).join(",");
+}
+
 function probeHasStream(sourcePath: string, kind: "a" | "v"): Promise<boolean> {
 	return new Promise((resolve) => {
 		const proc = spawn(
@@ -345,7 +368,8 @@ export function buildFfmpegArgs(
 		if (clip.startSec - cursor > 1 / fps) gapSegment(clip.startSec - cursor);
 		const i = inputIndex.get(clip.sourcePath);
 		const speed = clipSpeed(clip);
-		const vol = clip.muted ? 0 : (clip.volume ?? 1);
+		// Reversed clips are muted (reverse audio = a later export buffer flip).
+		const vol = clip.muted || clip.reversed ? 0 : (clip.volume ?? 1);
 		if (!audioOnly) {
 			if (hasVideo.get(clip.sourcePath)) {
 				filters.push(
@@ -358,9 +382,9 @@ export function buildFfmpegArgs(
 			}
 		}
 		if (hasAudio.get(clip.sourcePath)) {
-			// ffmpeg's atempo accepts 0.5–100; our speed range (0.25–4) needs one chain step below 0.5.
-			const atempo =
-				speed >= 0.5 ? `atempo=${speed}` : `atempo=0.5,atempo=${(speed / 0.5).toFixed(6)}`;
+			// Chain atempo factors within [0.5,2] to reach the full 0.1–10 speed range
+			// (a single atempo out of that band drifts/distorts).
+			const atempo = atempoChain(speed);
 			filters.push(
 				`[${i}:a]atrim=start=${clip.inSec.toFixed(4)}:end=${clip.outSec.toFixed(4)},asetpts=PTS-STARTPTS,${atempo},volume=${vol},aresample=48000,aformat=channel_layouts=stereo[a${seg}]`,
 			);
@@ -455,6 +479,9 @@ export async function renderProxy(
 		)
 	) {
 		warnings.push("colour grade/opacity are not applied in the proxy");
+	}
+	if (originalTop.some((c) => c.reversed)) {
+		warnings.push("reverse: GUI export only (the proxy plays reversed clips forward, muted)");
 	}
 
 	const fullDuration = clipsTotalDuration(clips);
@@ -559,6 +586,27 @@ export async function renderFrame(
 		"-vf",
 		vf.join(","),
 		opts.outPath,
+	]);
+}
+
+/**
+ * Extract a single source frame at its NATIVE resolution (no scale/pad/label) —
+ * the still behind `edit freeze-frame`. `sourceSec` is SOURCE time (the caller
+ * maps timeline→source, speed/trim/reverse-aware, via clipSourceTimeAt).
+ */
+export async function extractStillFrame(
+	sourcePath: string,
+	sourceSec: number,
+	outPath: string,
+): Promise<void> {
+	await runFfmpeg([
+		"-ss",
+		Math.max(0, sourceSec).toFixed(3),
+		"-i",
+		sourcePath,
+		"-frames:v",
+		"1",
+		outPath,
 	]);
 }
 

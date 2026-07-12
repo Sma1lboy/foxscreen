@@ -15,6 +15,7 @@
 import {
 	clipCrop,
 	clipDuration,
+	clipReversed,
 	clipSpeed,
 	clipsTotalDuration,
 	hasCrop,
@@ -98,9 +99,13 @@ export function timelineToFcpxml(
 		const speed = clipSpeed(clip);
 		const dur = clipDuration(clip);
 		const parts: string[] = [];
+		// `start` names the source time of the FIRST shown frame in retimed clip
+		// seconds — for a reversed clip that is outSec, keeping the attr consistent
+		// with the decreasing timeMap below.
+		const firstShownSec = clipReversed(clip) ? clip.outSec : clip.inSec;
 		const attrs =
 			`ref="${assetIdOf.get(clip.sourcePath)}" name="${esc(clip.name)}" ` +
-			`offset="${rational(clip.startSec, fps)}" start="${rational(clip.inSec / speed, fps)}" ` +
+			`offset="${rational(clip.startSec, fps)}" start="${rational(firstShownSec / speed, fps)}" ` +
 			`duration="${rational(dur, fps)}"${laneAttr}`;
 		// Inner adjustments
 		const inner: string[] = [];
@@ -126,7 +131,19 @@ export function timelineToFcpxml(
 					`bottom="${(crop.bottom * 100).toFixed(4)}"/></adjust-crop>`,
 			);
 		}
-		if (speed !== 1) {
+		if (clipReversed(clip)) {
+			// Reverse retime: time ascends 0→dur while the source value DECREASES
+			// outSec→inSec (Resolve/FCP read a decreasing timeMap as reverse play).
+			inner.push(
+				`${indent}  <timeMap>` +
+					`<timept time="0s" value="${rational(clip.outSec, fps)}" interp="linear"/>` +
+					`<timept time="${rational(dur, fps)}" value="${rational(clip.inSec, fps)}" interp="linear"/>` +
+					`</timeMap>`,
+			);
+			warnings.push(
+				`clip ${clip.id}: reversed exported as a decreasing timeMap — verify reverse playback after import`,
+			);
+		} else if (speed !== 1) {
 			// Linear retime: source window [inSec, outSec] plays across `dur`.
 			inner.push(
 				`${indent}  <timeMap>` +

@@ -11,10 +11,12 @@ import {
 	clipEndSec,
 	clipHandles,
 	clipOpacity,
+	clipReversed,
 	clipRotationDeg,
 	clipScale,
 	clipSourceDuration,
 	clipSourceTimeAt,
+	clipSourceWindow,
 	clipSpeed,
 	clipsInMarquee,
 	clipsInTimeWindow,
@@ -35,6 +37,7 @@ import {
 	nudgeClip,
 	offsetClips,
 	pasteClipsAt,
+	rampClipSpeed,
 	rippleDeleteClip,
 	rippleDeleteRanges,
 	shiftClipsAfter,
@@ -74,7 +77,7 @@ describe("clipDuration / clipEndSec", () => {
 describe("clip speed", () => {
 	it("defaults to 1 and clamps to [MIN_CLIP_SPEED, MAX_CLIP_SPEED]", () => {
 		expect(clipSpeed(clip())).toBe(1);
-		expect(clipSpeed(clip({ speed: 8 }))).toBe(MAX_CLIP_SPEED);
+		expect(clipSpeed(clip({ speed: 20 }))).toBe(MAX_CLIP_SPEED);
 		expect(clipSpeed(clip({ speed: 0.01 }))).toBe(MIN_CLIP_SPEED);
 		expect(clipSpeed(clip({ speed: Number.NaN }))).toBe(1);
 	});
@@ -849,5 +852,104 @@ describe("shiftClipsAfter", () => {
 	it("clamps a shifted left edge at 0", () => {
 		const out = shiftClipsAfter([clip({ id: "a", startSec: 1 })], 0, -5, new Set([0]));
 		expect(out[0].startSec).toBe(0);
+	});
+});
+
+describe("clipReversed / reversed clipSourceTimeAt", () => {
+	it("clipReversed defaults false; true only for reversed===true", () => {
+		expect(clipReversed(clip())).toBe(false);
+		expect(clipReversed(clip({ reversed: false }))).toBe(false);
+		// biome-ignore lint/suspicious/noExplicitAny: guarding against truthy coercion
+		expect(clipReversed({ reversed: 1 as any })).toBe(false);
+		expect(clipReversed(clip({ reversed: true }))).toBe(true);
+	});
+
+	it("clipSourceTimeAt mirrors when reversed (outSec − span at t=start)", () => {
+		const c = clip({ startSec: 0, inSec: 2, outSec: 6, reversed: true });
+		expect(clipSourceTimeAt(c, 0)).toBe(6); // clip head plays the source tail
+		expect(clipSourceTimeAt(c, 4)).toBe(2); // clip tail plays the source head
+	});
+
+	it("clipSourceTimeAt reversed + speed 2 rescales the span", () => {
+		const c = clip({ startSec: 0, inSec: 0, outSec: 4, speed: 2, reversed: true });
+		// span = (1 − 0) × 2 = 2 → outSec − 2 = 2.
+		expect(clipSourceTimeAt(c, 1)).toBe(2);
+	});
+
+	it("gainAt returns 0 for a reversed clip even with volume 1", () => {
+		const c = clip({ startSec: 0, inSec: 0, outSec: 10, volume: 1, reversed: true });
+		expect(gainAt(c, 5)).toBe(0);
+	});
+});
+
+describe("clipSourceWindow (reversed-aware cut math)", () => {
+	it("forward clip: window endpoints map straight through, edges reuse stored bounds", () => {
+		const c = clip({ startSec: 10, inSec: 2, outSec: 8 });
+		expect(clipSourceWindow(c, 10, 16)).toEqual({ inSec: 2, outSec: 8 });
+		expect(clipSourceWindow(c, 13, 16)).toEqual({ inSec: 5, outSec: 8 });
+	});
+
+	it("reversed clip: the timeline-LEFT piece holds the LATER source range", () => {
+		const c = clip({ startSec: 0, inSec: 0, outSec: 6, reversed: true });
+		// Split at t=2: left piece [0,2) plays source [4,6), right [2,6) plays [0,4).
+		expect(clipSourceWindow(c, 0, 2)).toEqual({ inSec: 4, outSec: 6 });
+		expect(clipSourceWindow(c, 2, 6)).toEqual({ inSec: 0, outSec: 4 });
+	});
+});
+
+describe("splitClipAt on a reversed clip", () => {
+	it("left carries the LATER source range, both stay reversed, windows abut", () => {
+		const c = clip({ id: "r", startSec: 0, inSec: 0, outSec: 6, reversed: true });
+		const halves = splitClipAt(c, 2, () => "r2");
+		expect(halves).not.toBeNull();
+		const [left, right] = halves as [TimelineClip, TimelineClip];
+		expect(left).toMatchObject({ id: "r", startSec: 0, inSec: 4, outSec: 6, reversed: true });
+		expect(right).toMatchObject({ id: "r2", startSec: 2, inSec: 0, outSec: 4, reversed: true });
+		// both >= MIN_CLIP_LENGTH, no gap/overlap on the timeline
+		expect(clipDuration(left)).toBeGreaterThanOrEqual(MIN_CLIP_LENGTH);
+		expect(clipDuration(right)).toBeGreaterThanOrEqual(MIN_CLIP_LENGTH);
+		expect(clipEndSec(left)).toBe(right.startSec);
+		// source windows abut (no dropped/duplicated frames across the cut)
+		expect(left.inSec).toBe(right.outSec);
+	});
+});
+
+describe("rampClipSpeed", () => {
+	it("produces N abutting stepped-speed segments (source partitions, first inherits id)", () => {
+		const c = clip({ id: "ramp", startSec: 0, inSec: 0, outSec: 6, trackIndex: 2 });
+		let n = 0;
+		const segs = rampClipSpeed(
+			c,
+			[
+				{ sourceSec: 0, speed: 1 },
+				{ sourceSec: 2, speed: 0.25 },
+				{ sourceSec: 4, speed: 2 },
+			],
+			() => `s${++n}`,
+		);
+		expect(segs.map((s) => [s.inSec, s.outSec])).toEqual([
+			[0, 2],
+			[2, 4],
+			[4, 6],
+		]);
+		// timeline lengths = sourceLen / speed: 2/1=2, 2/0.25=8, 2/2=1
+		expect(segs.map((s) => clipDuration(s))).toEqual([2, 8, 1]);
+		// laid end-to-end from startSec 0: starts 0, 2, 10
+		expect(segs.map((s) => s.startSec)).toEqual([0, 2, 10]);
+		expect(segs.map((s) => s.id)).toEqual(["ramp", "s1", "s2"]);
+		expect(segs.every((s) => s.trackIndex === 2)).toBe(true);
+	});
+
+	it("a single point == a whole-clip speed set (degenerate case)", () => {
+		const c = clip({ startSec: 5, inSec: 1, outSec: 5 });
+		const segs = rampClipSpeed(c, [{ sourceSec: 1, speed: 2 }]);
+		expect(segs.length).toBe(1);
+		expect(segs[0]).toMatchObject({ startSec: 5, inSec: 1, outSec: 5, speed: 2 });
+	});
+
+	it("speed 1 segments carry no speed field (default omitted)", () => {
+		const c = clip({ inSec: 0, outSec: 4 });
+		const segs = rampClipSpeed(c, [{ sourceSec: 0, speed: 1 }]);
+		expect(segs[0].speed).toBeUndefined();
 	});
 });

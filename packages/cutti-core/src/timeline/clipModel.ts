@@ -43,6 +43,18 @@ export interface TimelineClip {
 	 * half as long on the timeline.
 	 */
 	speed?: number;
+	/**
+	 * Play the source window backwards (default false). The source window
+	 * `[inSec, outSec)` and the TIMELINE span are unchanged — only the mapping
+	 * flips: at timeline time t, source = reversed
+	 *   ? outSec − (t − startSec) × speed
+	 *   : inSec + (t − startSec) × speed.
+	 * Audio is muted while reversed (b-roll flourish; sample-reversal is a later
+	 * export-path buffer flip — see gainAt). Preview CANNOT play through a
+	 * reversed clip (browsers reject playbackRate < 0); scrub/still is correct.
+	 * Video clips only (text/image have no source timeline to run backwards).
+	 */
+	reversed?: boolean;
 
 	// --- v2 visual adjustments (Properties / Color inspector tabs) ---
 	// All optional + defaulted so older projects load unchanged. Applied in the
@@ -146,9 +158,9 @@ export type ClipBlendMode = (typeof CLIP_BLEND_MODES)[number];
 /** Scale clamp bounds (also the Transform slider range, expressed as ×). */
 export const MIN_CLIP_SCALE = 0.1;
 export const MAX_CLIP_SCALE = 2;
-/** Playback-rate clamp bounds (same range the segment engine allows). */
-export const MIN_CLIP_SPEED = 0.25;
-export const MAX_CLIP_SPEED = 4;
+/** Playback-rate clamp bounds (0.1× extreme slow-mo … 10× hyperlapse). */
+export const MIN_CLIP_SPEED = 0.1;
+export const MAX_CLIP_SPEED = 10;
 /** Volume clamp bounds — 1 = unity, 4 ≈ +12 dB ceiling (headroom for ducking/normalize). */
 export const MIN_CLIP_VOLUME = 0;
 export const MAX_CLIP_VOLUME = 4;
@@ -474,13 +486,50 @@ export function clipEndSec(clip: TimelineClip): number {
 	return clip.startSec + clipDuration(clip);
 }
 
+/** Whether the clip plays its source window backwards (default false). */
+export function clipReversed(clip: Pick<TimelineClip, "reversed">): boolean {
+	return clip.reversed === true;
+}
+
 /**
  * SOURCE time playing at an absolute TIMELINE time inside the clip:
- * `inSec + (timelineSec − startSec) × speed`. Not clamped — callers decide
- * how to treat times outside `[startSec, clipEndSec)`.
+ * `inSec + (timelineSec − startSec) × speed` — mirrored to
+ * `outSec − (timelineSec − startSec) × speed` for a {@link clipReversed} clip.
+ * Not clamped — callers decide how to treat times outside
+ * `[startSec, clipEndSec)`. The single source of truth for the timeline→source
+ * mapping (split/trim/ripple/export/inspect-color all route through it).
  */
 export function clipSourceTimeAt(clip: TimelineClip, timelineSec: number): number {
-	return clip.inSec + (timelineSec - clip.startSec) * clipSpeed(clip);
+	const span = (timelineSec - clip.startSec) * clipSpeed(clip);
+	return clipReversed(clip) ? clip.outSec - span : clip.inSec + span;
+}
+
+/**
+ * The SOURCE window `{inSec, outSec}` of the PIECE of `clip` spanning the
+ * TIMELINE range `[tlStartSec, tlEndSec)` — the write-side twin of
+ * {@link clipSourceTimeAt}, so every cut/trim path (split, trim, ripple-range,
+ * insert-straddle, window render) mirrors correctly for a reversed clip: the
+ * piece nearer the timeline LEFT edge holds the LATER source range when
+ * reversed. An endpoint exactly on the clip's own edge reuses the stored bound
+ * (no float drift on untouched edges). Always returns inSec < outSec.
+ */
+export function clipSourceWindow(
+	clip: TimelineClip,
+	tlStartSec: number,
+	tlEndSec: number,
+): { inSec: number; outSec: number } {
+	const startsAtEdge = tlStartSec === clip.startSec;
+	const endsAtEdge = tlEndSec === clipEndSec(clip);
+	if (clipReversed(clip)) {
+		return {
+			inSec: endsAtEdge ? clip.inSec : clipSourceTimeAt(clip, tlEndSec),
+			outSec: startsAtEdge ? clip.outSec : clipSourceTimeAt(clip, tlStartSec),
+		};
+	}
+	return {
+		inSec: startsAtEdge ? clip.inSec : clipSourceTimeAt(clip, tlStartSec),
+		outSec: endsAtEdge ? clip.outSec : clipSourceTimeAt(clip, tlEndSec),
+	};
 }
 
 /**
@@ -504,8 +553,7 @@ export function clipsInTimeWindow(
 		out.push({
 			...c,
 			startSec: overlapStart - fromSec,
-			inSec: clipSourceTimeAt(c, overlapStart),
-			outSec: clipSourceTimeAt(c, overlapEnd),
+			...clipSourceWindow(c, overlapStart, overlapEnd),
 		});
 	}
 	return out;
@@ -524,6 +572,9 @@ export function gainAt(clip: TimelineClip, timelineSec: number): number {
 	// Text overlays and still images carry no audio — the single-source-of-truth
 	// guard so audio planning never picks up phantom gain from a non-audio clip.
 	if (clip.kind === "text" || clip.kind === "image") return 0;
+	// Reversed clips are MUTED (reverse audio = a later export buffer flip);
+	// colocated here so preview and export both go silent from one guard.
+	if (clipReversed(clip)) return 0;
 	const start = clip.startSec;
 	const end = clipEndSec(clip);
 	if (timelineSec < start || timelineSec >= end) return 0;
@@ -787,11 +838,15 @@ export function insertClipAt(
 				// Too little on the right — the clip stays put.
 				next.push(clip);
 			} else {
-				const cutSource = clipSourceTimeAt(clip, atSec);
-				next.push({ ...clip, outSec: cutSource });
+				next.push({ ...clip, ...clipSourceWindow(clip, clip.startSec, atSec) });
 				next.push(
 					dropStaleWordTimings(
-						{ ...clip, id: makeId(), inSec: cutSource, startSec: atSec + shift },
+						{
+							...clip,
+							id: makeId(),
+							...clipSourceWindow(clip, atSec, end),
+							startSec: atSec + shift,
+						},
 						clip,
 					),
 				);
@@ -888,12 +943,12 @@ export function rippleDeleteRanges(
 				// The first surviving piece inherits the clip's id; a second gets a new one.
 				const pieces: TimelineClip[] = [];
 				if (start < a) {
-					pieces.push({ ...clip, outSec: clipSourceTimeAt(clip, a) });
+					pieces.push({ ...clip, ...clipSourceWindow(clip, start, a) });
 				}
 				if (end > b) {
 					// The right remainder resumes where the cut closed.
 					pieces.push(
-						dropStaleWordTimings({ ...clip, inSec: clipSourceTimeAt(clip, b), startSec: a }, clip),
+						dropStaleWordTimings({ ...clip, ...clipSourceWindow(clip, b, end), startSec: a }, clip),
 					);
 				}
 				const kept = pieces.filter((p) => clipDuration(p) >= MIN_CLIP_LENGTH);
@@ -964,18 +1019,64 @@ export function splitClipAt(
 	const offset = atSec - clip.startSec;
 	if (offset < MIN_CLIP_LENGTH) return null;
 	if (clipDuration(clip) - offset < MIN_CLIP_LENGTH) return null;
-	const cutSource = clipSourceTimeAt(clip, atSec);
-	const left: TimelineClip = { ...clip, outSec: cutSource };
+	// clipSourceWindow mirrors for a reversed clip: the LEFT piece carries the
+	// LATER source range `[cutSource, outSec)` (both halves stay reversed), so
+	// playback through the cut is seamless in either direction.
+	const left: TimelineClip = { ...clip, ...clipSourceWindow(clip, clip.startSec, atSec) };
 	const right: TimelineClip = dropStaleWordTimings(
 		{
 			...clip,
 			id: makeId(),
-			inSec: cutSource,
+			...clipSourceWindow(clip, atSec, clipEndSec(clip)),
 			startSec: clip.startSec + offset,
 		},
 		clip,
 	);
 	return [left, right];
+}
+
+/** One speed-ramp boundary: the segment STARTING at `sourceSec` plays at `speed`. */
+export interface RampPoint {
+	/** SOURCE seconds within the clip's `[inSec, outSec)` window, ascending. */
+	sourceSec: number;
+	/** Constant playback rate for the segment starting here. */
+	speed: number;
+}
+
+/**
+ * Expand a clip into N abutting stepped-speed segments (the engine under the
+ * `rampSpeed` op — FCP "Blade Speed"). `points` are ascending SOURCE-second
+ * boundaries partitioning `[inSec, outSec)`; the first must equal `inSec` and
+ * each carries the constant speed of the segment it starts. Segments are laid
+ * end-to-end on the TIMELINE from `clip.startSec` (each timeline length =
+ * sourceLen / speed); the first segment INHERITS the clip's id, the rest mint
+ * via `makeId`. Assumes validated input (the op layer rejects bad points);
+ * reversed clips are rejected upstream (segment order would flip). Pure.
+ */
+export function rampClipSpeed(
+	clip: TimelineClip,
+	points: RampPoint[],
+	makeId: () => string = genClipId,
+): TimelineClip[] {
+	const segments: TimelineClip[] = [];
+	let cursorSec = clip.startSec;
+	for (let k = 0; k < points.length; k++) {
+		const from = (points[k] as RampPoint).sourceSec;
+		const to = k + 1 < points.length ? (points[k + 1] as RampPoint).sourceSec : clip.outSec;
+		const speed = (points[k] as RampPoint).speed;
+		const piece: TimelineClip = {
+			...clip,
+			id: k === 0 ? clip.id : makeId(),
+			startSec: cursorSec,
+			inSec: from,
+			outSec: to,
+		};
+		if (speed !== 1) piece.speed = speed;
+		else delete piece.speed;
+		segments.push(k === 0 ? piece : dropStaleWordTimings(piece, clip));
+		cursorSec += (to - from) / clipSpeed(piece);
+	}
+	return segments;
 }
 
 /**

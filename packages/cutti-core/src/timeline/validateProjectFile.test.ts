@@ -140,9 +140,9 @@ describe("validateProjectFile — clip errors", () => {
 	});
 
 	it("rejects an out-of-range speed", () => {
-		const res = validateProjectFile(project({ timelineClips: [clip({ speed: 9 })] }));
+		const res = validateProjectFile(project({ timelineClips: [clip({ speed: 12 })] }));
 		expect(res.ok).toBe(false);
-		expect(res.issues[0]?.message).toMatch(/speed \(9\) out of range \[0.25, 4\]/);
+		expect(res.issues[0]?.message).toMatch(/speed \(12\) out of range \[0.1, 10\]/);
 	});
 
 	it("rejects an unknown kind listing the valid set", () => {

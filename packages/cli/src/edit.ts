@@ -13,7 +13,8 @@
  */
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import type { CaptionSegment } from "@foxscreen/cutti-core";
 import {
 	activeTransitions,
@@ -52,6 +53,7 @@ import {
 import { loadBeatAnalysis, snapRangesToBeats } from "./beats";
 import { extractPeaks, probeMedia } from "./probe";
 import {
+	extractStillFrame,
 	probeAudioStats,
 	probeColorStats,
 	type RenderOptions,
@@ -316,6 +318,7 @@ function slimClip(
 	if (c.textAnimation !== undefined) out.textAnimation = c.textAnimation;
 	if (c.wordTimings !== undefined) out.wordTimings = c.wordTimings;
 	if (c.speed !== undefined && c.speed !== 1) out.speed = c.speed;
+	if (c.reversed) out.reversed = true;
 	if (c.volume !== undefined && c.volume !== 1) out.volume = c.volume;
 	if (c.muted) out.muted = true;
 	if (c.fadeInSec) out.fadeInSec = c.fadeInSec;
@@ -1890,6 +1893,117 @@ export async function cmdEditUnlink(
 }
 
 /**
+ * `edit freeze-frame` — insert a still-image hold at a TIMELINE moment (FCP
+ * "Add Freeze Frame"). Resolves the video clip at `atSec`, maps to its SOURCE
+ * time (speed/trim/REVERSE-aware via clipSourceTimeAt), extracts that frame
+ * with ffmpeg into `<project-dir>/assets/`, then applies the pure freezeFrame
+ * op (split + insert the still, rippling later same-track material right).
+ */
+export async function cmdEditFreezeFrame(
+	projectPath: string,
+	opts: { clipId: string; atSec: number; durationSec: number; outPath: string },
+): Promise<void> {
+	const data = await loadEditorProject(projectPath);
+	const state = timelineStateOf(data);
+	const clip = state.clips.find((c) => c.id === opts.clipId);
+	if (!clip) {
+		const ids = state.clips.map((c) => c.id).join(", ") || "(timeline is empty)";
+		throw new Error(`no clip "${opts.clipId}" — existing clip ids: ${ids}`);
+	}
+	if (clip.kind === "text" || clip.kind === "image") {
+		throw new Error(`clip "${opts.clipId}" is a ${clip.kind} clip — freeze needs a video clip`);
+	}
+	const sourceSec = clipSourceTimeAt(clip, opts.atSec);
+	// Sit the still next to the project (assets/ per the default project space).
+	const assetsDir = join(dirname(projectPath), "assets");
+	await mkdir(assetsDir, { recursive: true });
+	const imagePath = join(assetsDir, `freeze-${opts.clipId}-${opts.atSec.toFixed(3)}.png`);
+	await extractStillFrame(clip.sourcePath, sourceSec, imagePath);
+	console.log(`  ✓ extracted still at source ${fmt(sourceSec)}s → ${imagePath}`);
+	await applyOpsAndSave(
+		data,
+		[
+			{
+				op: "freezeFrame",
+				clipId: opts.clipId,
+				atSec: opts.atSec,
+				imagePath,
+				durationSec: opts.durationSec,
+			},
+		],
+		opts.outPath,
+	);
+}
+
+/** FCP-style ramp presets → SOURCE-second points across the clip's window. */
+function rampPresetPoints(
+	preset: "ramp-to-slow" | "ramp-from-slow",
+	inSec: number,
+	outSec: number,
+): Array<{ sourceSec: number; speed: number }> {
+	// Four even source quarters, first anchored at inSec.
+	const span = outSec - inSec;
+	const q = (k: number) => inSec + (span * k) / 4;
+	const speeds = preset === "ramp-to-slow" ? [1, 0.5, 0.25, 0.1] : [0.1, 0.25, 0.5, 1];
+	return [0, 1, 2, 3].map((k) => ({ sourceSec: q(k), speed: speeds[k] }));
+}
+
+/**
+ * `edit ramp` — piecewise-constant speed ramp on one clip (FCP "Blade Speed").
+ * `--points "src:speed,src:speed"` are SOURCE seconds (first must equal the
+ * clip's inSec); `--preset ramp-to-slow|ramp-from-slow` expands to even
+ * quarters client-side. Applies the pure rampSpeed op (split + per-segment speed
+ * + downstream ripple). `--points` and `--preset` are mutually exclusive.
+ */
+export async function cmdEditRamp(
+	projectPath: string,
+	opts: {
+		clipId: string;
+		points?: Array<{ sourceSec: number; speed: number }>;
+		preset?: "ramp-to-slow" | "ramp-from-slow";
+		outPath: string;
+	},
+): Promise<void> {
+	const data = await loadEditorProject(projectPath);
+	let points = opts.points;
+	if (opts.preset) {
+		const state = timelineStateOf(data);
+		const clip = state.clips.find((c) => c.id === opts.clipId);
+		if (!clip) {
+			const ids = state.clips.map((c) => c.id).join(", ") || "(timeline is empty)";
+			throw new Error(`no clip "${opts.clipId}" — existing clip ids: ${ids}`);
+		}
+		points = rampPresetPoints(opts.preset, clip.inSec, clip.outSec);
+	}
+	if (!points || points.length === 0) {
+		throw new Error(
+			'edit ramp needs --points "src:speed,…" or --preset ramp-to-slow|ramp-from-slow',
+		);
+	}
+	await applyOpsAndSave(data, [{ op: "rampSpeed", clipId: opts.clipId, points }], opts.outPath);
+}
+
+/**
+ * `edit reverse` — play a clip's source window backwards (setClip reversed).
+ * `--off` flips it forward again. Audio is muted while reversed and the live
+ * preview can't play through it (scrub/still + GUI export are correct) — warned.
+ */
+export async function cmdEditReverse(
+	projectPath: string,
+	opts: { clipId: string; off: boolean; outPath: string },
+): Promise<void> {
+	const data = await loadEditorProject(projectPath);
+	await applyOpsAndSave(
+		data,
+		[{ op: "setClip", clipId: opts.clipId, patch: { reversed: !opts.off } }],
+		opts.outPath,
+	);
+	if (!opts.off) {
+		console.log("  ⚠ audio muted while reversed; preview can't play through (scrub/export ok)");
+	}
+}
+
+/**
  * Register a source file into the project's media bin (`mediaLibrary`), the
  * same list `MediaBin.tsx` renders and `addClip`'s `assetId` can reference.
  * Re-adding an existing `sourcePath` updates its `name`/`duration` in place
@@ -2173,7 +2287,7 @@ Coordinate systems — the one thing to get right:
       // cut TIMELINE ranges out and close the gaps; omit trackIndex = all tracks stay in sync
       // (the talking-head case). Overlapping ranges merge; straddled clips are trimmed/split.
   { "op": "duplicateClip",    "clipId": "…" }
-  { "op": "setClip",          "clipId": "…", "patch": { name?, volume?, muted?, fadeInSec?, fadeOutSec?,
+  { "op": "setClip",          "clipId": "…", "patch": { name?, volume?, muted?, reversed?, fadeInSec?, fadeOutSec?,
                                speed?, posX?, posY?, scale?, rotationDeg?, opacity?, blendMode?,
                                exposure?, contrast?, saturation?, temperature?,
                                crop?: {top?,right?,bottom?,left?} | null, flipH?, flipV?,
@@ -2181,6 +2295,9 @@ Coordinate systems — the one thing to get right:
                                text? (text clips only), textStyle? | null,
                                textAnimation? | null, wordTimings? | null (text clips only) } }
       // speed keeps the source window and rescales the clip's timeline length (right edge moves)
+      // reversed:true plays the source window BACKWARDS (video clips only); the timeline span
+      // and source window are unchanged. Audio is muted while reversed; the live preview can't
+      // play through it (scrub/still + GUI export/FCPXML are correct); reversed:false clears.
       // crop insets are 0–1 fractions of each SOURCE edge (crop trims in place, no re-fit);
       // crop: null clears. flipH/flipV mirror the picture. Preview renders flips; crop is
       // export-only for now (like crossfades). effects (blur px 0–100 / vignette 0–1 /
@@ -2193,6 +2310,20 @@ Coordinate systems — the one thing to get right:
       // rows are [t, value] or [t, value, "linear"|"hold"|"smooth"] (default smooth).
       // Replaces the whole track; [] clears. An animated property overrides its static
       // field; setClip on that field clears the track. Rendered in export (preview later).
+  { "op": "freezeFrame",      "clipId": "…", "atSec": 12.5, "imagePath": "/abs.png", "durationSec"?: 3 }
+      // FCP "Add Freeze Frame": splits the VIDEO clip at TIMELINE atSec and inserts a still
+      // "image" clip of durationSec (default 3) on the SAME track, rippling later same-track
+      // material right. The PNG must already exist — prefer \`edit freeze-frame\` which extracts
+      // it with ffmpeg (speed/trim/reverse-aware) first. Link partners' later material ripples
+      // by the same delta; markers stay put (single-lane insert).
+  { "op": "rampSpeed",        "clipId": "…", "points": [{ "sourceSec": 0, "speed": 1 },
+                                                        { "sourceSec": 2.5, "speed": 0.25 }, …] }
+      // FCP "Blade Speed": splits the clip at each SOURCE point and sets each segment's speed,
+      // then ripples later same-track material to keep the timeline abutted. points[].sourceSec
+      // are SOURCE seconds (clip media time, NOT timeline; source = inSec + (t−startSec)×speed),
+      // ascending; the FIRST must equal the clip's inSec. Each segment carries the constant speed
+      // for the run starting at that point (hard rate cuts, not eased curves). Video clips only;
+      // link partners ripple by the net timeline delta. Inspect after = N ordinary speed clips.
   { "op": "applyLayout",      "layout": "pip_bottom_right", "slots": { "main": "…", "inset": "…" },
                               "canvasWidth"?: 1920, "canvasHeight"?: 1080, "fit"?: "fill"|"fit" }
       // layouts: full, side_by_side, top_bottom, pip_{bottom,top}_{left,right}, grid_2x2,
@@ -2243,7 +2374,7 @@ Trim recipes (built from the atomic ops above — no dedicated op, so batch roll
   // Check "handles" in inspect --json before extending/slipping — headSec/tailSec = spare SOURCE room.
 
 Notes: blendMode ∈ normal|multiply|screen|overlay|darken|lighten|difference; color amounts ∈ [-100,100];
-scale ∈ [0.1,2]; speed ∈ [0.25,4]; edits on locked lanes are rejected. \`edit apply\` prints one line per
+scale ∈ [0.1,2]; speed ∈ [0.1,10]; edits on locked lanes are rejected. \`edit apply\` prints one line per
 applied op (the change delta) + the duration before→after — verify against \`edit inspect --json\`
 (which omits default-valued fields, lists each track's empty spans as gaps, and reports per-video-clip
 "handles":{headSec,tailSec} = unused SOURCE seconds each side when the media duration is known).
@@ -2285,6 +2416,11 @@ Semantic commands built on these ops (prefer them over hand-computing ranges):
       # chain add-captions, static crop only, canvas hint not yet consumed by export).
   foxscreen edit link           <project> <clipId> <clipId> [<clipId>…] [--group <id>]   # one linkClips op
   foxscreen edit unlink         <project> (<clipId>… | --group <id>)                     # one unlinkClips op
+  foxscreen edit freeze-frame   <project> --clip <id> --at <timelineSec> [--dur 3]   # ffmpeg-extract a
+      # still (speed/trim/reverse-aware) into assets/, then a freezeFrame op (split + insert hold)
+  foxscreen edit ramp           <project> --clip <id> (--points "0:1,2.5:0.25,4:2"     # SOURCE sec:speed
+      | --preset ramp-to-slow|ramp-from-slow)   # one rampSpeed op (stepped-speed segments)
+  foxscreen edit reverse        <project> --clip <id> [--off]   # setClip reversed (audio muted; GUI/scrub ok)
   foxscreen edit add-markers    <project> <markers.json>    # batch of addMarker specs: a JSON
       # array (or { "markers": [...] }) of { timeSec, durationSec?, name?, note?, color?, kind?, id? }
   foxscreen edit export-chapters <project> [--format youtube|ffmpeg] [--out FILE]

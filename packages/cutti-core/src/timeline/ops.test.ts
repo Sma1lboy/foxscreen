@@ -149,7 +149,7 @@ describe("applyTimelineOps — clip speed", () => {
 		const c = next.clips[0] as TimelineClip;
 		expect(c.speed).toBe(2);
 		expect(clipEndSec(c)).toBe(2.5); // 5s source at 2x
-		expect(() => apply(state(), { op: "setClip", clipId: "c1", patch: { speed: 10 } })).toThrow(
+		expect(() => apply(state(), { op: "setClip", clipId: "c1", patch: { speed: 11 } })).toThrow(
 			TimelineOpError,
 		);
 	});
@@ -1717,5 +1717,235 @@ describe("applyTimelineOps — text animations", () => {
 			},
 		});
 		expect(next.clips[0].textAnimation).toEqual({ preset: "wordReveal" });
+	});
+});
+
+describe("applyTimelineOps — speed ramps / freeze / reverse", () => {
+	it("freezeFrame splits and inserts a 3s image, rippling downstream", () => {
+		const s = state({
+			clips: [
+				clip({ id: "c1", trackIndex: 0, startSec: 0, inSec: 0, outSec: 10 }),
+				clip({ id: "c2", trackIndex: 0, startSec: 10, inSec: 0, outSec: 5 }),
+			],
+			markers: [{ id: "m1", timeSec: 12, name: "keep me put" }],
+		});
+		const { state: next, applied } = apply(s, {
+			op: "freezeFrame",
+			clipId: "c1",
+			atSec: 4,
+			imagePath: "/tmp/assets/freeze.png",
+		});
+		const byId = (id: string) => next.clips.find((c) => c.id === id);
+		// left half ends at 4, still fills [4,7), right half resumes at 7, c2 at 13.
+		expect(byId("c1")?.outSec).toBe(4);
+		const still = next.clips.find((c) => c.kind === "image");
+		expect(still).toMatchObject({ startSec: 4, inSec: 0, outSec: 3, trackIndex: 0 });
+		expect(byId("c2")?.startSec).toBe(13);
+		// markers do NOT move (single-lane insert).
+		expect(next.markers[0].timeSec).toBe(12);
+		expect(applied[0]).toMatch(/freezeFrame .* held 3\.00s at 4s/);
+	});
+
+	it("freezeFrame respects a custom durationSec", () => {
+		const { state: next } = apply(state({ clips: [clip({ id: "c1", outSec: 10 })] }), {
+			op: "freezeFrame",
+			clipId: "c1",
+			atSec: 5,
+			imagePath: "/f.png",
+			durationSec: 1.5,
+		});
+		expect(next.clips.find((c) => c.kind === "image")?.outSec).toBe(1.5);
+	});
+
+	it("freezeFrame rejects a text clip", () => {
+		const s = state({
+			clips: [
+				clip({
+					id: "t1",
+					kind: "text",
+					sourcePath: "",
+					trackIndex: 1,
+					inSec: 0,
+					outSec: 4,
+					text: "hi",
+				}),
+			],
+		});
+		expect(() =>
+			apply(s, { op: "freezeFrame", clipId: "t1", atSec: 2, imagePath: "/f.png" }),
+		).toThrow(/cannot freeze a text clip "t1"/);
+	});
+
+	it("freezeFrame at the clip edge errors with the split hint", () => {
+		expect(() =>
+			apply(state({ clips: [clip({ id: "c1", outSec: 10 })] }), {
+				op: "freezeFrame",
+				clipId: "c1",
+				atSec: 0,
+				imagePath: "/f.png",
+			}),
+		).toThrow(/cannot freeze "c1" at 0s .* leaving both halves/);
+	});
+
+	it("freezeFrame requires a non-empty imagePath", () => {
+		expect(() =>
+			apply(state({ clips: [clip({ id: "c1", outSec: 10 })] }), {
+				op: "freezeFrame",
+				clipId: "c1",
+				atSec: 4,
+				imagePath: "",
+			}),
+		).toThrow(/freezeFrame requires a non-empty imagePath/);
+	});
+
+	it("rampSpeed splits into stepped-speed segments and reports the timeline delta", () => {
+		const s = state({
+			clips: [
+				clip({ id: "c1", trackIndex: 0, startSec: 0, inSec: 0, outSec: 6 }),
+				clip({ id: "c2", trackIndex: 0, startSec: 6, inSec: 0, outSec: 2 }),
+			],
+		});
+		const { state: next, applied } = apply(s, {
+			op: "rampSpeed",
+			clipId: "c1",
+			points: [
+				{ sourceSec: 0, speed: 1 },
+				{ sourceSec: 2, speed: 0.5 },
+				{ sourceSec: 4, speed: 2 },
+			],
+		});
+		// segments: 2s@1x=2, 2s@0.5x=4, 2s@2x=1 → new len 7 (old 6), delta +1.
+		const segs = next.clips.filter((c) => c.id === "c1" || /^new-/.test(c.id));
+		expect(segs.length).toBe(3);
+		expect(next.clips.find((c) => c.id === "c2")?.startSec).toBe(7);
+		expect(applied[0]).toMatch(/rampSpeed c1 → 3 segments, timeline 6\.00s → 7\.00s/);
+	});
+
+	it("rampSpeed rejects out-of-range speed, non-ascending points, and a first != inSec", () => {
+		const s = state({ clips: [clip({ id: "c1", inSec: 0, outSec: 6 })] });
+		expect(() =>
+			apply(s, { op: "rampSpeed", clipId: "c1", points: [{ sourceSec: 0, speed: 11 }] }),
+		).toThrow(/speed must be within \[0\.1, 10\], got 11/);
+		expect(() =>
+			apply(s, {
+				op: "rampSpeed",
+				clipId: "c1",
+				points: [
+					{ sourceSec: 0, speed: 1 },
+					{ sourceSec: 0, speed: 2 },
+				],
+			}),
+		).toThrow(/not ascending/);
+		expect(() =>
+			apply(s, { op: "rampSpeed", clipId: "c1", points: [{ sourceSec: 1, speed: 1 }] }),
+		).toThrow(/first ramp point sourceSec 1 must equal the clip's inSec 0/);
+	});
+
+	it("rampSpeed rejects a segment shorter than MIN_CLIP_LENGTH", () => {
+		const s = state({ clips: [clip({ id: "c1", inSec: 0, outSec: 6 })] });
+		expect(() =>
+			apply(s, {
+				op: "rampSpeed",
+				clipId: "c1",
+				points: [
+					{ sourceSec: 0, speed: 1 },
+					{ sourceSec: 5.95, speed: 2 }, // last segment 0.05s < 0.1
+				],
+			}),
+		).toThrow(/leaves a segment shorter than MIN_CLIP_LENGTH/);
+	});
+
+	it("rampSpeed is atomic: a bad point leaves state untouched", () => {
+		const s = state({ clips: [clip({ id: "c1", inSec: 0, outSec: 6 })] });
+		expect(() =>
+			apply(
+				s,
+				{ op: "setClip", clipId: "c1", patch: { opacity: 0.5 } },
+				{ op: "rampSpeed", clipId: "c1", points: [{ sourceSec: 0, speed: 99 }] },
+			),
+		).toThrow(TimelineOpError);
+		// original state object never mutated (opacity from the first op discarded too).
+		expect(s.clips[0].opacity).toBeUndefined();
+	});
+
+	it("freezeFrame / rampSpeed on a locked track error with the unlock hint", () => {
+		const locked = state({
+			clips: [clip({ id: "c1", trackIndex: 0, inSec: 0, outSec: 6 })],
+			tracks: [{ ...makeTrack(0), locked: true }],
+		});
+		expect(() =>
+			apply(locked, { op: "freezeFrame", clipId: "c1", atSec: 3, imagePath: "/f.png" }),
+		).toThrow(/locked track 0 — unlock it first/);
+		expect(() =>
+			apply(locked, { op: "rampSpeed", clipId: "c1", points: [{ sourceSec: 0, speed: 2 }] }),
+		).toThrow(/locked track 0 — unlock it first/);
+	});
+
+	it("setClip { reversed:true } then false round-trips; false is omitted from the clip", () => {
+		const s = state({ clips: [clip({ id: "c1", inSec: 0, outSec: 6 })] });
+		const on = apply(s, { op: "setClip", clipId: "c1", patch: { reversed: true } }).state;
+		expect(on.clips[0].reversed).toBe(true);
+		const off = apply(on, { op: "setClip", clipId: "c1", patch: { reversed: false } }).state;
+		expect(off.clips[0].reversed).toBeUndefined();
+	});
+
+	it("setClip rejects reversed on a text/image clip", () => {
+		const s = state({
+			clips: [
+				clip({
+					id: "img",
+					kind: "image",
+					sourcePath: "/b.png",
+					trackIndex: 1,
+					inSec: 0,
+					outSec: 4,
+				}),
+			],
+		});
+		expect(() => apply(s, { op: "setClip", clipId: "img", patch: { reversed: true } })).toThrow(
+			/reversed only applies to video clips/,
+		);
+	});
+
+	it("freezeFrame fans the downstream ripple out to a linked partner's lane", () => {
+		let s = state({
+			clips: [
+				clip({ id: "v", trackIndex: 0, startSec: 0, inSec: 0, outSec: 10 }),
+				clip({ id: "a", trackIndex: 1, startSec: 0, inSec: 0, outSec: 10 }),
+				clip({ id: "aLater", trackIndex: 1, startSec: 10, inSec: 0, outSec: 3 }),
+			],
+		});
+		s = apply(s, { op: "linkClips", clipIds: ["v", "a"], groupId: "g1" }).state;
+		const { state: next } = apply(s, {
+			op: "freezeFrame",
+			clipId: "v",
+			atSec: 4,
+			imagePath: "/f.png",
+		});
+		// the partner lane's later clip shifts by the same +3s freeze delta.
+		expect(next.clips.find((c) => c.id === "aLater")?.startSec).toBe(13);
+	});
+
+	it("rampSpeed aborts when a linked partner sits on a locked lane in the ripple set", () => {
+		let s = state({
+			clips: [
+				clip({ id: "v", trackIndex: 0, startSec: 0, inSec: 0, outSec: 6 }),
+				clip({ id: "a", trackIndex: 1, startSec: 0, inSec: 0, outSec: 6 }),
+				clip({ id: "aLater", trackIndex: 1, startSec: 8, inSec: 0, outSec: 2 }),
+			],
+			tracks: [makeTrack(0), makeTrack(1)],
+		});
+		s = apply(s, { op: "linkClips", clipIds: ["v", "a"], groupId: "g1" }).state;
+		s = apply(s, { op: "setTrack", trackIndex: 1, locked: true }).state;
+		expect(() =>
+			apply(s, {
+				op: "rampSpeed",
+				clipId: "v",
+				points: [
+					{ sourceSec: 0, speed: 1 },
+					{ sourceSec: 3, speed: 0.5 },
+				],
+			}),
+		).toThrow(/on locked track 1/);
 	});
 });

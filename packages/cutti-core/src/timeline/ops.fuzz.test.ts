@@ -334,12 +334,50 @@ const OP_GENERATORS: Array<[TimelineOp["op"], OpGen]> = [
 			if (!c) return null;
 			const patches = [
 				{ opacity: r3(it.f1) },
-				{ speed: r3(0.25 + it.f1 * 3.75) },
+				{ speed: r3(0.1 + it.f1 * 9.9) },
 				{ volume: r3(it.f1 * 4) },
 				{ muted: it.flag2 },
 				{ posX: r3((it.f1 - 0.5) * 400), rotationDeg: r3((it.f2 - 0.5) * 90) },
+				{ reversed: it.flag },
 			];
 			return { op: "setClip", clipId: c.id, patch: patches[it.alt % patches.length] };
+		},
+	],
+	[
+		"freezeFrame",
+		(s, it) => {
+			const c = pickVideoClip(s, it.sel);
+			if (!c || clipDuration(c) < MIN_CLIP_LENGTH * 2 + 0.02) return null;
+			const atSec = r3(
+				lerp(c.startSec + MIN_CLIP_LENGTH + 0.005, clipEndSec(c) - MIN_CLIP_LENGTH - 0.005, it.f1),
+			);
+			// imagePath is a synthetic string — the pure op is IO-free (never touches disk).
+			return {
+				op: "freezeFrame",
+				clipId: c.id,
+				atSec,
+				imagePath: "/fz/freeze.png",
+				...(it.flag ? { durationSec: r3(0.1 + it.f2 * 4) } : {}),
+			};
+		},
+	],
+	[
+		"rampSpeed",
+		(s, it) => {
+			const c = pickVideoClip(s, it.sel);
+			// need source room for at least one MIN-length segment, and no reverse.
+			if (!c || c.reversed || c.outSec - c.inSec < MIN_CLIP_LENGTH) return null;
+			const points: Array<{ sourceSec: number; speed: number }> = [
+				{ sourceSec: c.inSec, speed: r3(0.1 + it.f1 * 9.9) },
+			];
+			// Optionally add a second boundary if there's room for two MIN segments.
+			if (it.flag && c.outSec - c.inSec >= MIN_CLIP_LENGTH * 2 + 0.02) {
+				const mid = r3(
+					lerp(c.inSec + MIN_CLIP_LENGTH + 0.005, c.outSec - MIN_CLIP_LENGTH - 0.005, it.f2),
+				);
+				points.push({ sourceSec: mid, speed: r3(0.1 + it.f3 * 9.9) });
+			}
+			return { op: "rampSpeed", clipId: c.id, points };
 		},
 	],
 	[

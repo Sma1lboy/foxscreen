@@ -69,4 +69,18 @@ describe("timelineToFcpxml", () => {
 		expect(warnings.some((w) => w.includes("flip"))).toBe(true);
 		expect(warnings.some((w) => w.includes("colour grade"))).toBe(true);
 	});
+
+	it("a reversed clip emits a decreasing-value timeMap (time ascending, value descending)", () => {
+		const { xml, warnings } = timelineToFcpxml([clip({ inSec: 0, outSec: 4, reversed: true })], {
+			fps: 30,
+		});
+		expect(xml).toContain("<timeMap>");
+		// first timept holds outSec (120/30s), last holds inSec (0s) → value DECREASES
+		expect(xml).toContain('<timept time="0s" value="120/30s" interp="linear"/>');
+		expect(xml).toContain('<timept time="120/30s" value="0s" interp="linear"/>');
+		// `start` follows the first SHOWN frame (outSec for reversed), matching the map…
+		expect(xml).toContain('start="120/30s"');
+		// …and the best-effort retime is called out for import verification.
+		expect(warnings.some((w) => w.includes("reversed"))).toBe(true);
+	});
 });

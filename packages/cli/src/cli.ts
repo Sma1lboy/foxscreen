@@ -61,6 +61,7 @@ import {
 	cmdEditExportChapters,
 	cmdEditExportFcpxml,
 	cmdEditFrame,
+	cmdEditFreezeFrame,
 	cmdEditInsertGap,
 	cmdEditInspect,
 	cmdEditInspectAudio,
@@ -68,12 +69,14 @@ import {
 	cmdEditLink,
 	cmdEditMediaStatus,
 	cmdEditProbe,
+	cmdEditRamp,
 	cmdEditRemoveMedia,
 	cmdEditRemoveSilence,
 	cmdEditRemoveWords,
 	cmdEditRenameTrack,
 	cmdEditRender,
 	cmdEditReorderTracks,
+	cmdEditReverse,
 	cmdEditSync,
 	cmdEditUnlink,
 	cmdEditValidate,
@@ -290,6 +293,10 @@ Usage:
   foxscreen edit rename-track   <project.foxscreen> --track N (--name "A-roll" | --clear) [--out p]   # 轨道命名
   foxscreen edit link           <project.foxscreen> <clipId> <clipId> [<clipId>…] [--group <id>] [--out p]   # 成组:move/trim/删除联动
   foxscreen edit unlink         <project.foxscreen> (<clipId>… | --group <id>) [--out p]   # 解组(剩 1 员自动解)
+  foxscreen edit freeze-frame   <project.foxscreen> --clip <id> --at <timelineSec> [--dur 3] [--out p]   # 定格:抽帧成 image clip 顺移
+  foxscreen edit ramp           <project.foxscreen> --clip <id> (--points "0:1,2.5:0.25,4:2"   # SOURCE 秒:速度
+      | --preset ramp-to-slow|ramp-from-slow) [--out p]   # 变速斜坡(分段定速)
+  foxscreen edit reverse        <project.foxscreen> --clip <id> [--off] [--out p]   # 倒放源窗(音频静音;预览穿不过,导出/拖动 ok)
   foxscreen edit add-captions   <project.foxscreen> <transcript.json>
       [--max-words 5] [--track 1] [--font-size 48] [--color "#FFF"] [--source <path>]
       [--animate fadeIn|popIn|slideUp|typewriter|wordReveal|wordPop|wordCycle|highlightPop|highlightBlock]
@@ -798,6 +805,68 @@ async function main(): Promise<void> {
 					clipIds: ids.length > 0 ? ids : undefined,
 					groupId,
 					outPath,
+				});
+			}
+			if (sub === "freeze-frame" && args[0]) {
+				const clipId = flagOpt(args, "--clip");
+				const atSec = flagNum(args, "--at");
+				if (clipId === undefined) throw new Error("edit freeze-frame needs --clip <id>");
+				if (atSec === undefined) throw new Error("edit freeze-frame needs --at <timelineSec>");
+				return cmdEditFreezeFrame(args[0], {
+					clipId,
+					atSec,
+					durationSec: flagNum(args, "--dur") ?? 3,
+					outPath: flag(args, "--out", args[0]),
+				});
+			}
+			if (sub === "ramp" && args[0]) {
+				const clipId = flagOpt(args, "--clip");
+				if (clipId === undefined) throw new Error("edit ramp needs --clip <id>");
+				const rawPoints = flagOpt(args, "--points");
+				const rawPreset = flagOpt(args, "--preset");
+				if (rawPoints !== undefined && rawPreset !== undefined) {
+					throw new Error("edit ramp: --points and --preset are mutually exclusive");
+				}
+				let preset: "ramp-to-slow" | "ramp-from-slow" | undefined;
+				if (rawPreset !== undefined) {
+					if (rawPreset !== "ramp-to-slow" && rawPreset !== "ramp-from-slow") {
+						throw new Error(
+							`--preset must be ramp-to-slow or ramp-from-slow, got ${JSON.stringify(rawPreset)}`,
+						);
+					}
+					preset = rawPreset;
+				}
+				let points: Array<{ sourceSec: number; speed: number }> | undefined;
+				if (rawPoints !== undefined) {
+					points = rawPoints.split(",").map((pair) => {
+						const [s, v] = pair.split(":").map((t) => Number(t.trim()));
+						if (!Number.isFinite(s) || !Number.isFinite(v)) {
+							throw new Error(
+								`--points expects "sourceSec:speed" pairs, got ${JSON.stringify(pair)}`,
+							);
+						}
+						return { sourceSec: s, speed: v };
+					});
+				}
+				if (points === undefined && preset === undefined) {
+					throw new Error(
+						'edit ramp needs --points "0:1,2.5:0.25" or --preset ramp-to-slow|ramp-from-slow',
+					);
+				}
+				return cmdEditRamp(args[0], {
+					clipId,
+					points,
+					preset,
+					outPath: flag(args, "--out", args[0]),
+				});
+			}
+			if (sub === "reverse" && args[0]) {
+				const clipId = flagOpt(args, "--clip");
+				if (clipId === undefined) throw new Error("edit reverse needs --clip <id>");
+				return cmdEditReverse(args[0], {
+					clipId,
+					off: args.includes("--off"),
+					outPath: flag(args, "--out", args[0]),
 				});
 			}
 			usage();

@@ -1679,8 +1679,77 @@ try {
 	asStub.kill();
 }
 
+// --- speed ramps / reverse (op-level; freeze-frame ffmpeg extract needs a real
+//     source, covered by the op unit test — here we drive rampSpeed + reverse) ---
+const srProject = join(dir, "speed-ramps.foxscreen");
+writeFileSync(
+	srProject,
+	JSON.stringify({
+		version: 1,
+		editor: { trimRegions: [] },
+		timelineClips: [
+			{
+				id: "SR",
+				assetId: "a",
+				name: "src.mp4",
+				sourcePath: "/tmp/src.mp4",
+				trackIndex: 0,
+				startSec: 0,
+				inSec: 0,
+				outSec: 6,
+			},
+			{
+				id: "SR_after",
+				assetId: "a",
+				name: "src.mp4",
+				sourcePath: "/tmp/src.mp4",
+				trackIndex: 0,
+				startSec: 6,
+				inSec: 0,
+				outSec: 2,
+			},
+		],
+		tracks: [{ index: 0 }],
+	}),
+);
+// edit ramp --points → 2 clips out of SR (whole clip split into two speed segments).
+const srRamped = join(dir, "speed-ramps-ramped.foxscreen");
+run("edit", "ramp", srProject, "--clip", "SR", "--points", "0:1,3:2", "--out", srRamped);
+const srAfterRamp = JSON.parse(readFileSync(srRamped, "utf8"));
+const srSegs = srAfterRamp.timelineClips.filter((c) => c.id === "SR" || /^clip-/.test(c.id));
+assert(
+	srSegs.length === 2,
+	`edit ramp --points "0:1,3:2" must produce 2 segments, got ${srSegs.length}`,
+);
+// second segment 3s source @2x = 1.5s timeline; first 3s@1x = 3s → SR_after at 4.5.
+assert(
+	srAfterRamp.timelineClips.find((c) => c.id === "SR_after")?.startSec === 4.5,
+	`ramp must ripple the downstream clip to 4.5s, got ${srAfterRamp.timelineClips.find((c) => c.id === "SR_after")?.startSec}`,
+);
+// edit reverse then inspect shows reversed:true; --off clears it.
+const srReversed = join(dir, "speed-ramps-reversed.foxscreen");
+run("edit", "reverse", srProject, "--clip", "SR", "--out", srReversed);
+const srRevInspect = JSON.parse(run("edit", "inspect", srReversed, "--json"));
+assert(
+	srRevInspect.clips.find((c) => c.id === "SR")?.reversed === true,
+	"edit reverse must set reversed:true on the clip (visible in inspect --json)",
+);
+const srUnreversed = join(dir, "speed-ramps-unreversed.foxscreen");
+run("edit", "reverse", srReversed, "--clip", "SR", "--off", "--out", srUnreversed);
+const srOffInspect = JSON.parse(run("edit", "inspect", srUnreversed, "--json"));
+assert(
+	srOffInspect.clips.find((c) => c.id === "SR")?.reversed === undefined,
+	"edit reverse --off must clear reversed (omitted from inspect --json)",
+);
+// atempoChain factorises the widened speed range into ffmpeg-safe [0.5,2] steps.
+const srChain = execSync(
+	'bun -e \'import { atempoChain } from "./packages/cli/src/render.ts"; const p=(s)=>atempoChain(s).split(",").map(x=>Number(x.slice(7))).reduce((a,b)=>a*b,1); if(Math.abs(p(0.1)-0.1)>1e-6||Math.abs(p(10)-10)>1e-6) throw new Error("atempoChain product mismatch"); if(atempoChain(0.1).split(",").some(x=>{const f=Number(x.slice(7));return f<0.5-1e-9||f>2+1e-9;})) throw new Error("atempoChain factor out of [0.5,2]"); console.log("ok")\'',
+	{ encoding: "utf8" },
+).trim();
+assert(srChain === "ok", `atempoChain self-check failed: ${srChain}`);
+
 console.log(
-	"cli edit smoke: inspect/apply/apply-json-delta/inspect-scope/fold-captions/snapshots/add-media/remove-media/atomicity/validate/firstcut-timeline/remove-words/track-ops/markers/chapters/trim-suite/transition-types/av-linking/text-animations/text-anim-wave3/auto-shorts" +
+	"cli edit smoke: inspect/apply/apply-json-delta/inspect-scope/fold-captions/snapshots/add-media/remove-media/atomicity/validate/firstcut-timeline/remove-words/track-ops/markers/chapters/trim-suite/transition-types/av-linking/text-animations/text-anim-wave3/auto-shorts/speed-ramps" +
 		(hasFfmpeg ? "/render/fcpxml" : "") +
 		(hasFfmpeg ? "/remove-silence/duck/inspect-audio/probe/render-presets/frame" : "") +
 		(hasFfmpeg ? "/detect-beats/snap-beats" : "") +
